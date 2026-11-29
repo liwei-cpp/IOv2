@@ -74,7 +74,7 @@ struct clocale_wrapper
         : c_locale([&name] {
               if (name.find('\0') != std::string::npos)
                   throw io_error("clocale_wrapper: locale name contains an embedded NUL");
-              detail::clocale_handle h = detail::clocale_create(name.c_str());
+              auto h = detail::clocale_create(name.c_str());
               if (!h)
                   throw io_error("Cannot construct a C locale: " + name);
               return h;
@@ -98,7 +98,7 @@ struct clocale_wrapper
     {
         if (this != &val)
         {
-            detail::clocale_handle tmp = val.c_locale ? detail::clocale_duplicate(val.c_locale) : nullptr;
+            auto tmp = val.c_locale ? detail::clocale_duplicate(val.c_locale) : nullptr;
             if (val.c_locale && !tmp)
                 throw io_error("clocale_wrapper: copying the locale failed during assignment");
 
