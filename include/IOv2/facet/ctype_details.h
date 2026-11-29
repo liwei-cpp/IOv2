@@ -237,7 +237,7 @@ public:
         , m_inter_locale(name)
     {
         // Build lookup tables with the C library's locale-taking functions (see ctype_backend.h)
-        const detail::clocale_handle loc = m_inter_locale.c_locale;
+        const detail::clocale_handle loc = m_inter_locale.handle();
         for (unsigned u = 0; u <= std::numeric_limits<unsigned char>::max(); ++u)
         {
             const auto c = static_cast<int>(u);
@@ -470,7 +470,7 @@ public:
 
         auto wctype_wrapper = [&](const char* category)
         {
-            const detail::ctype_wclass res = detail::ctype_wctype(category, m_inter_locale.c_locale);
+            const detail::ctype_wclass res = detail::ctype_wctype(category, m_inter_locale.handle());
             if (res == 0)
                 throw io_error(std::string("ctype_conf constructor failed: wctype_l returned 0 for category ") + category);
             return res;
@@ -518,7 +518,7 @@ public:
         base_ft<ctype>::mask res = 0;
         const auto c = static_cast<wchar_t>(_c);
         const auto in = [&](detail::ctype_wclass cls)
-        { return detail::ctype_iswctype(static_cast<wint_t>(c), cls, m_inter_locale.c_locale); };
+        { return detail::ctype_iswctype(static_cast<wint_t>(c), cls, m_inter_locale.handle()); };
         if (in(m_wmask_upper))  res |= base_ft<ctype>::upper;
         if (in(m_wmask_lower))  res |= base_ft<ctype>::lower;
         if (in(m_wmask_alpha))  res |= base_ft<ctype>::alpha;
@@ -556,7 +556,7 @@ public:
     [[nodiscard]] virtual CharT toupper(CharT c) const
     {
         if (out_of_wchar_range(c)) return c;
-        return static_cast<CharT>(detail::ctype_towupper(static_cast<wint_t>(c), m_inter_locale.c_locale));
+        return static_cast<CharT>(detail::ctype_towupper(static_cast<wint_t>(c), m_inter_locale.handle()));
     }
 
     /**
@@ -584,7 +584,7 @@ public:
     [[nodiscard]] virtual CharT tolower(CharT c) const
     {
         if (out_of_wchar_range(c)) return c;
-        return static_cast<CharT>(detail::ctype_towlower(static_cast<wint_t>(c), m_inter_locale.c_locale));
+        return static_cast<CharT>(detail::ctype_towlower(static_cast<wint_t>(c), m_inter_locale.handle()));
     }
 
     /**

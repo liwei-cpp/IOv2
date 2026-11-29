@@ -1185,7 +1185,7 @@ public:
         const detail::timeio_raw_data raw = [&name] {
             clocale_wrapper loc(name);
             clocale_user    guard(loc);
-            return detail::timeio_read_data(loc.c_locale);
+            return detail::timeio_read_data(loc.handle());
         }();
         const auto same = [](const std::string& src) { return src; };
         take_text(detail::timeio_text_from<char>(raw, same));
@@ -1504,7 +1504,7 @@ public:
         const detail::timeio_raw_data raw = [&name] {
             clocale_wrapper loc(name);
             clocale_user    guard(loc);
-            return detail::timeio_read_data(loc.c_locale);
+            return detail::timeio_read_data(loc.handle());
         }();
         if (raw.wide)
         {

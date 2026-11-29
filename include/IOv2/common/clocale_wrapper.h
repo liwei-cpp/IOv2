@@ -39,11 +39,6 @@ namespace IOv2
  */
 struct clocale_wrapper
 {
-    friend struct clocale_user;
-    template <typename CharT> friend class ctype_conf;
-    template <typename CharT> friend class collate_conf;
-    template <typename CharT> friend class timeio_conf;
-
     /**
      * @lang{ZH}
      * @brief 以 `newlocale(LC_ALL_MASK, name)` 构造。
@@ -226,6 +221,28 @@ struct clocale_wrapper
         return detail::clocale_ctype_is_utf8(c_locale);
     }
 
+    /**
+     * @lang{ZH}
+     * 返回底层 C 库 locale 的句柄，供 IOv2 的平台后端调用接受 locale 参数的函数。
+     *
+     * POSIX 上是 `locale_t`；Windows 上是库内部的结构体指针，带有 NLS 接口要用的名字与代码页，
+     * 只能交还给 IOv2 的后端。句柄仍归本对象所有：不得释放，本对象析构或被移走之后不得再用。
+     * @return 句柄；本对象处于 moved-from 状态时为空。
+     * @endif
+     *
+     * @lang{EN}
+     * Returns the handle of the underlying C library locale, for IOv2's platform backends to
+     * call the functions that take a locale.
+     *
+     * On POSIX it is a `locale_t`; on Windows it points to the library's own structure, which
+     * carries the names and code pages the NLS functions need, and is of use only to IOv2's
+     * backends. The handle stays owned by this object: do not free it, and do not use it once
+     * this object is destroyed or moved from.
+     * @return The handle; null if this object is in a moved-from state.
+     * @endif
+     */
+    [[nodiscard]] detail::clocale_handle handle() const noexcept { return c_locale; }
+
 private:
     detail::clocale_handle c_locale;
 };
@@ -291,9 +308,9 @@ struct clocale_user
      */
     explicit clocale_user(const clocale_wrapper& wrapper)
         : old([&wrapper] {
-              if (!wrapper.c_locale)
+              if (!wrapper.handle())
                   throw io_error("clocale_user: wrapper is in moved-from state");
-              return detail::clocale_use(wrapper.c_locale);
+              return detail::clocale_use(wrapper.handle());
           }())
     { }
 
