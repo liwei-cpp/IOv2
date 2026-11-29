@@ -120,6 +120,7 @@ namespace IOv2
  * @endif
  */
 template <typename T>
+    requires (std::is_class_v<T>)
 class sing_temp
 {
 public:
@@ -213,7 +214,8 @@ public:
     {
         init() noexcept
         {
-            static_assert(std::is_class_v<T>, "sing_temp: T must be a class type");
+            // Here, not in the class's requires-clause: T is still incomplete where it names
+            // sing_temp<T> as its base, and is_abstract needs a complete type.
             static_assert(!std::is_abstract_v<T>, "sing_temp: T cannot be abstract");
 
             // Only the first init constructs. A singleton whose exit hook left it alive
