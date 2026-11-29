@@ -64,7 +64,6 @@
 #include <cstddef>
 #include <cstdio>
 #include <cwchar>
-#include <cwctype>
 #include <iterator>
 #include <limits>
 #include <optional>
@@ -237,7 +236,7 @@ public:
         , m_inter_locale(name)
     {
         // Build lookup tables with the C library's locale-taking functions (see ctype_backend.h)
-        const detail::clocale_handle loc = m_inter_locale.handle();
+        const auto loc = m_inter_locale.handle();
         for (unsigned u = 0; u <= std::numeric_limits<unsigned char>::max(); ++u)
         {
             const auto c = static_cast<int>(u);
