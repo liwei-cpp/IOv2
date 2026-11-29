@@ -19,7 +19,6 @@
 #include <concepts>
 #include <cstddef>
 #include <forward_list>
-#include <functional>
 #include <iterator>
 #include <limits>
 #include <memory>
