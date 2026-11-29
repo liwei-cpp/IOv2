@@ -188,7 +188,7 @@ else()
   target_link_libraries(iov2_test_subject INTERFACE PkgConfig::IOV2_INSTALLED)
   set(IOV2_TEST_SUBJECT_INCLUDE_DIRS ${IOV2_INSTALLED_INCLUDE_DIRS})
   set(_iov2_found "pkg-config ${_iov2_pc}")
-  # libiov2.dylib's install name is CMake's default @rpath/libiov2.1.dylib, so the tests
+  # libiov2.dylib's install name is CMake's default @rpath/libiov2.<major>.dylib, so the tests
   # and the plugins they load carry the library's directory as an rpath.
   if(APPLE AND IOV2_TEST_CONSUMER STREQUAL "installed-shared")
     foreach(dir IN LISTS IOV2_INSTALLED_LIBRARY_DIRS)

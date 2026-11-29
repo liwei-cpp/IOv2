@@ -33,7 +33,7 @@ if(IOV2_BUILD_SHARED AND NOT CMAKE_BUILD_TYPE AND NOT DEFINED ENV{CMAKE_BUILD_TY
 endif()
 
 project(IOv2
-    VERSION 1.0.0
+    VERSION 2.0.0
     DESCRIPTION "C++23 I/O and localization library"
     HOMEPAGE_URL "https://github.com/liwei-cpp/IOv2"
     LANGUAGES CXX)

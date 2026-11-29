@@ -547,7 +547,7 @@ jobs:
         test ! -e /opt/iov2/share/licenses/IOv2
         test ! -e /opt/iov2/lib/cmake/IOv2
         test ! -e /opt/iov2/lib/libiov2.so
-        test ! -e /opt/iov2/lib/libiov2.so.1
+        test ! -e /opt/iov2/lib/libiov2.so.2
         test ! -e /opt/iov2/lib/pkgconfig/iov2-shared.pc
         test -e /opt/iov2/include/common/keep.h
         test -e /opt/iov2/share/licenses/OtherPackage/keep
