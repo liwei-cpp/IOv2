@@ -291,35 +291,26 @@ private:
 
     /**
      * @lang{ZH}
-     * @brief 默认构造：不登记退出钩子，init 对象析构时析构单例。
-     * @endif
-     * @lang{EN}
-     * @brief Default construction: no exit hook; the init object destroys the singleton.
-     * @endif
-     */
-    sing_temp() = default;
-
-    /**
-     * @lang{ZH}
-     * @brief 登记退出钩子。
+     * @brief 登记退出钩子；不给（默认的 `nullptr`）时不登记，init 对象析构时析构单例。
      *
      * 由派生类的构造函数在其初始化列表里调用；派生类的构造发生在 init 对象的构造函数
      * 内部，因此钩子一定先于 init 对象的析构登记完毕。
      *
-     * @param hook 退出钩子，见 `exit_hook`。
+     * @param hook 退出钩子，见 `exit_hook`；`nullptr` 表示不登记。
      * @endif
      *
      * @lang{EN}
-     * @brief Registers the exit hook.
+     * @brief Registers the exit hook; without one (the default `nullptr`) none is registered,
+     *        and the init object destroys the singleton.
      *
      * Called from the derived class's constructor in its initializer list; the derived
      * class is constructed inside the init object's constructor, so the hook is always
      * registered before the init object is destroyed.
      *
-     * @param hook The exit hook, see `exit_hook`.
+     * @param hook The exit hook, see `exit_hook`; `nullptr` registers none.
      * @endif
      */
-    explicit sing_temp(exit_hook hook) noexcept
+    explicit sing_temp(exit_hook hook = nullptr) noexcept
     {
         s_exit_hook = hook;
     }
