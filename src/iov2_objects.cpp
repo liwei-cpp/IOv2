@@ -312,31 +312,19 @@ IOV2_API copyable_mutex<std::recursive_mutex>& detail::stdin_io_mutex()
 
 /**
  * @lang{ZH}
- * `copyable_mutex` 的 fork 记录与回调登记：shared 模式下的唯一定义点，理由同上——全进程
- * 只有一份代数，`.so` 与可执行文件里内联的加锁代码比较的是同一个值，回调也只登记一次。
+ * `copyable_mutex` 的 fork 记录：shared 模式下的唯一定义点，理由同上——全进程只有一份代数，
+ * `.so` 与可执行文件里内联的加锁代码比较的是同一个值。回调由各模块自己登记，见 copyable_mutex.h。
  * @endif
  * @lang{EN}
- * The fork record of `copyable_mutex` and its handler registration: their single definition
- * point in shared mode, for the reason above -- one generation in the whole process, so the
- * lock code inlined into the `.so` and into the executable compares against the same value,
- * and the handler is registered once.
+ * The fork record of `copyable_mutex`: its single definition point in shared mode, for the
+ * reason above -- one generation in the whole process, so the lock code inlined into the `.so`
+ * and into the executable compares against the same value. Each module registers the handler
+ * itself; see copyable_mutex.h.
  * @endif
  */
 namespace detail
 {
-IOV2_API fork_state& copyable_mutex_fork_state() noexcept
-{
-    static constinit fork_state s;
-    return s;
-}
-
-IOV2_API void copyable_mutex_watch_fork() noexcept
-{
-#if defined(__unix__) || defined(__APPLE__)
-    [[maybe_unused]] static const int registered =
-        ::pthread_atfork(nullptr, nullptr, &copyable_mutex_on_fork_child);
-#endif
-}
+IOV2_API constinit fork_state copyable_mutex_fork_state;
 
 #if defined(__unix__) || defined(__APPLE__)
 IOV2_API void pin_module_of(const void* addr) noexcept

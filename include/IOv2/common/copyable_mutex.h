@@ -44,14 +44,10 @@ struct fork_state
 };
 
 #if defined(IOV2_SHARED)
-IOV2_API fork_state& copyable_mutex_fork_state() noexcept;   // defined in iov2_objects.cpp
-IOV2_API void        copyable_mutex_watch_fork() noexcept;   // defined in iov2_objects.cpp
+// Defined in iov2_objects.cpp and exported, so every module of the process shares one.
+extern IOV2_API fork_state copyable_mutex_fork_state;
 #else
-inline fork_state& copyable_mutex_fork_state() noexcept
-{
-    static constinit fork_state s;
-    return s;
-}
+inline constinit fork_state copyable_mutex_fork_state;
 #endif
 
 /**
@@ -68,29 +64,34 @@ inline fork_state& copyable_mutex_fork_state() noexcept
  */
 inline void copyable_mutex_on_fork_child() noexcept
 {
-    auto& s = copyable_mutex_fork_state();
-    s.generation.fetch_add(1, std::memory_order_relaxed);
-    std::construct_at(&s.refresh);
+    copyable_mutex_fork_state.generation.fetch_add(1, std::memory_order_relaxed);
+    std::construct_at(&copyable_mutex_fork_state.refresh);
 }
 
-#if !defined(IOV2_SHARED)
+#if defined(__unix__) || defined(__APPLE__)
 /**
  * @lang{ZH}
- * 登记 `copyable_mutex_on_fork_child`，每个进程一次。没有 `fork()` 的平台上什么也不做。
+ * 模块载入时登记 `copyable_mutex_on_fork_child`，每个模块一次；没有 `fork()` 的平台上不登记。
+ * 标准允许把这类初始化推迟到首次使用，GCC 与 Clang 都在载入时进行。
+ *
+ * 共享库模式下各模块各登记一次。这无害：子进程里多出的回调只是让代数多加几次、`refresh`
+ * 多重建几次，而互斥量只看代数变没变；包含 IOv2 头文件的模块载入后不可卸载（见
+ * `iov2_export.h`），登记的回调地址一直有效。
  * @endif
  *
  * @lang{EN}
- * Registers `copyable_mutex_on_fork_child`, once per process. Does nothing on platforms
- * without `fork()`.
+ * Registers `copyable_mutex_on_fork_child` when the module is loaded, once per module; not
+ * at all on platforms without `fork()`. The standard lets such an initialization be put off
+ * until first use; GCC and Clang both run it at load.
+ *
+ * In shared mode every module registers it once. That is harmless: the extra handlers in a
+ * child only bump the generation and rebuild `refresh` a few more times, and a mutex only
+ * asks whether the generation changed; a module that includes IOv2 headers cannot be
+ * unloaded (see `iov2_export.h`), so the registered handlers stay mapped.
  * @endif
  */
-inline void copyable_mutex_watch_fork() noexcept
-{
-#if defined(__unix__) || defined(__APPLE__)
-    [[maybe_unused]] static const int registered =
-        ::pthread_atfork(nullptr, nullptr, &copyable_mutex_on_fork_child);
-#endif
-}
+inline const int copyable_mutex_fork_watch =
+    ::pthread_atfork(nullptr, nullptr, &copyable_mutex_on_fork_child);
 #endif
 }
 
@@ -188,10 +189,8 @@ class copyable_mutex
 {
 public:
     copyable_mutex() noexcept
-        : m_generation(detail::copyable_mutex_fork_state().generation.load(std::memory_order_relaxed))
-    {
-        detail::copyable_mutex_watch_fork();
-    }
+        : m_generation(detail::copyable_mutex_fork_state.generation.load(std::memory_order_relaxed))
+    { }
 
     // Copy/move construct a fresh, unlocked mutex; no lock state is carried over.
     copyable_mutex(const copyable_mutex&) noexcept : copyable_mutex() {}
@@ -225,7 +224,7 @@ private:
     // the first lock there rebuilds it unlocked. Never taken in a process that has not forked.
     void refresh_after_fork()
     {
-        auto& fork_state = detail::copyable_mutex_fork_state();
+        auto& fork_state = detail::copyable_mutex_fork_state;
         const unsigned gen = fork_state.generation.load(std::memory_order_relaxed);
         if (m_generation.load(std::memory_order_acquire) == gen) [[likely]]
             return;

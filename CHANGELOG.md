@@ -22,6 +22,14 @@
   POSIX 上是 `locale_t`；Windows 上是库内部的结构体指针，只能交还给 IOv2 的后端。`ctype`、
   `collate`、`timeio` 的配置类与 `clocale_user` 改用它，不再是 `clocale_wrapper` 的友元。
 
+#### 变更
+
+- **共享库模式不兼容**：`libiov2` 不再导出 `detail::copyable_mutex_fork_state()` 与
+  `detail::copyable_mutex_watch_fork()`，改为导出数据 `detail::copyable_mutex_fork_state`，即
+  `copyable_mutex` 的进程级 fork 记录。按 2.0 以共享库模式编译的程序须重新编译；header-only
+  模式不受影响。`pthread_atfork` 的回调改在模块载入时登记，`copyable_mutex` 构造时不再调用任何
+  函数。
+
 ### [2.0.0] - 2026-11-29
 
 本版的主线是跨平台：各层除 Linux 外都可在 Windows（MSVC `cl` 与 clang-cl）与 macOS（Apple clang）
@@ -471,6 +479,15 @@ have no release line of their own.
   `locale_t`; on Windows it points to the library's own structure and is of use only to
   IOv2's backends. The `ctype`, `collate` and `timeio` configuration classes and
   `clocale_user` use it, and are no longer friends of `clocale_wrapper`.
+
+#### Changed
+
+- **Incompatible in shared-library mode**: `libiov2` no longer exports
+  `detail::copyable_mutex_fork_state()` and `detail::copyable_mutex_watch_fork()`; it
+  exports the data `detail::copyable_mutex_fork_state` instead, the process-wide fork
+  record of `copyable_mutex`. Programs built in shared-library mode against 2.0 have to
+  be rebuilt; header-only mode is unaffected. The `pthread_atfork` handler is registered
+  when a module is loaded, and constructing a `copyable_mutex` calls no function any more.
 
 ### [2.0.0] - 2026-11-29
 
