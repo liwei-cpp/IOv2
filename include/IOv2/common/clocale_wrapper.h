@@ -15,7 +15,6 @@
 #include <IOv2/common/defs.h>
 #include <IOv2/common/platform/clocale_backend.h>
 
-#include <clocale>
 #include <string>
 
 namespace IOv2
