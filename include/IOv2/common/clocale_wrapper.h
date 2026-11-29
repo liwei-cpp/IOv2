@@ -290,11 +290,12 @@ struct clocale_user
      * @endif
      */
     explicit clocale_user(const clocale_wrapper& wrapper)
-    {
-        if (!wrapper.c_locale)
-            throw io_error("clocale_user: wrapper is in moved-from state");
-        old = detail::clocale_use(wrapper.c_locale);
-    }
+        : old([&wrapper] {
+              if (!wrapper.c_locale)
+                  throw io_error("clocale_user: wrapper is in moved-from state");
+              return detail::clocale_use(wrapper.c_locale);
+          }())
+    { }
 
     // Non-copyable and non-movable to prevent cross-thread usage
     clocale_user(const clocale_user&) = delete;
@@ -318,6 +319,6 @@ struct clocale_user
         detail::clocale_restore(old);
     }
 private:
-    detail::clocale_saved old{};
+    detail::clocale_saved old;
 };
 }
