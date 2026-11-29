@@ -14,6 +14,14 @@
 配套代码的独立发布线（GPL-3.0-or-later），代码冻结在出版时的状态，版本号与本库无关，
 不在本文件记录。此后的书籍直接基于本库主线 1.x，不另设发布线。
 
+### [Unreleased]
+
+#### 新增
+
+- `clocale_wrapper::handle()`：底层 C 库 locale 的句柄，供平台后端调用接受 locale 参数的函数。
+  POSIX 上是 `locale_t`；Windows 上是库内部的结构体指针，只能交还给 IOv2 的后端。`ctype`、
+  `collate`、`timeio` 的配置类与 `clocale_user` 改用它，不再是 `clocale_wrapper` 的友元。
+
 ### [2.0.0] - 2026-11-29
 
 本版的主线是跨平台：各层除 Linux 外都可在 Windows（MSVC `cl` 与 clang-cl）与 macOS（Apple clang）
@@ -453,6 +461,16 @@ June 2026), under GPL-3.0-or-later and frozen as
 published. Its version numbers are unrelated to this library's and are not
 recorded here. Later books build directly on this library's 1.x mainline and
 have no release line of their own.
+
+### [Unreleased]
+
+#### Added
+
+- `clocale_wrapper::handle()`: the handle of the underlying C library locale, for the
+  platform backends to call the functions that take a locale. On POSIX it is a
+  `locale_t`; on Windows it points to the library's own structure and is of use only to
+  IOv2's backends. The `ctype`, `collate` and `timeio` configuration classes and
+  `clocale_user` use it, and are no longer friends of `clocale_wrapper`.
 
 ### [2.0.0] - 2026-11-29
 
@@ -1024,6 +1042,7 @@ and `PROVENANCE.md`.
 - macOS and Windows are not yet supported.
 - Decoupling "read returned 0" from EOF detection (#6) is outside this release.
 
+[Unreleased]: https://github.com/liwei-cpp/IOv2/compare/v2.0.0...HEAD
 [2.0.0]: https://github.com/liwei-cpp/IOv2/releases/tag/v2.0.0
 [1.0.2]: https://github.com/liwei-cpp/IOv2/releases/tag/v1.0.2
 [1.0.1]: https://github.com/liwei-cpp/IOv2/releases/tag/v1.0.1

@@ -123,7 +123,7 @@ public:
     {
         if constexpr (std::is_same_v<CharT, char8_t>)
         {
-            if (!detail::collate_is_utf8(m_inter_locale.c_locale))
+            if (!detail::collate_is_utf8(m_inter_locale.handle()))
                 throw io_error("collate_conf<char8_t>: inter locale is not UTF-8");
         }
     }
@@ -169,9 +169,9 @@ public:
     {
         std::optional<int> res;
         if constexpr (std::is_same_v<c_char, char>)
-            res = detail::collate_strcoll(to_c(s1), to_c(s2), m_inter_locale.c_locale);
+            res = detail::collate_strcoll(to_c(s1), to_c(s2), m_inter_locale.handle());
         else
-            res = detail::collate_wcscoll(to_c(s1), to_c(s2), m_inter_locale.c_locale);
+            res = detail::collate_wcscoll(to_c(s1), to_c(s2), m_inter_locale.handle());
 
         if (!res)
             throw io_error("collate_conf::compare: the locale cannot collate the string");
@@ -207,9 +207,9 @@ public:
     {
         std::optional<std::size_t> res;
         if constexpr (std::is_same_v<c_char, char>)
-            res = detail::collate_strxfrm(nullptr, to_c(src), 0, m_inter_locale.c_locale);
+            res = detail::collate_strxfrm(nullptr, to_c(src), 0, m_inter_locale.handle());
         else
-            res = detail::collate_wcsxfrm(nullptr, to_c(src), 0, m_inter_locale.c_locale);
+            res = detail::collate_wcsxfrm(nullptr, to_c(src), 0, m_inter_locale.handle());
 
         if (!res)
             throw io_error("collate_conf::transform_length: the locale cannot collate the string");
@@ -252,9 +252,9 @@ public:
     {
         std::optional<std::size_t> res;
         if constexpr (std::is_same_v<c_char, char>)
-            res = detail::collate_strxfrm(to_c(dest), to_c(src), n, m_inter_locale.c_locale);
+            res = detail::collate_strxfrm(to_c(dest), to_c(src), n, m_inter_locale.handle());
         else
-            res = detail::collate_wcsxfrm(to_c(dest), to_c(src), n, m_inter_locale.c_locale);
+            res = detail::collate_wcsxfrm(to_c(dest), to_c(src), n, m_inter_locale.handle());
 
         if (!res)
             throw io_error("collate_conf::transform: the locale cannot collate the string");
