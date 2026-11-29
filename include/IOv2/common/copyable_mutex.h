@@ -225,14 +225,12 @@ private:
     // the first lock there rebuilds it unlocked. Never taken in a process that has not forked.
     void refresh_after_fork()
     {
-        const unsigned gen = detail::copyable_mutex_fork_state().generation.load(std::memory_order_relaxed);
-        if (m_generation.load(std::memory_order_acquire) != gen) [[unlikely]]
-            rebuild(gen);
-    }
+        auto& fork_state = detail::copyable_mutex_fork_state();
+        const unsigned gen = fork_state.generation.load(std::memory_order_relaxed);
+        if (m_generation.load(std::memory_order_acquire) == gen) [[likely]]
+            return;
 
-    void rebuild(unsigned gen)
-    {
-        std::lock_guard guard(detail::copyable_mutex_fork_state().refresh);
+        std::lock_guard guard(fork_state.refresh);
         if (m_generation.load(std::memory_order_relaxed) != gen)
         {
             std::construct_at(&m_mutex);
