@@ -14,12 +14,16 @@
 配套代码的独立发布线（GPL-3.0-or-later），代码冻结在出版时的状态，版本号与本库无关，
 不在本文件记录。此后的书籍直接基于本库主线 1.x，不另设发布线。
 
-### [Unreleased]
+### [2.0.0] - 2026-11-29
+
+本版的主线是跨平台：各层除 Linux 外都可在 Windows（MSVC `cl` 与 clang-cl）与 macOS（Apple clang）
+上构建、运行，CI 在三个平台上都跑全部测试，共享库模式也在三个平台上可用。各平台在个别功能与行为上
+的差异，写在下面相应的条目和接口文档里。“变更”与“移除”中的条目大多与 1.x 不兼容，升级时请逐条对照。
 
 #### 新增
 
 - **设备层可在 Windows 与 macOS 上构建、运行**：Windows 上为 MSVC `cl` 与 clang-cl（x64、x86），
-  macOS 上为 Apple clang。其余各层尚未移植。
+  macOS 上为 Apple clang。
 - **common 层可在 macOS 与 Windows 上构建、运行**：`clocale_wrapper::name()` 在 macOS 上经
   `querylocale` 取名字，与 glibc 有两处不同：`"POSIX"` 仍报 `"POSIX"`，不规范化成 `"C"`；
   `LC_CTYPE=UTF-8` 时以 `""` 构造得到的 `"UTF-8"` 只有 `LC_CTYPE` 类别，不能再用来构造
@@ -244,7 +248,7 @@
   `char8_t` 字符串按 UTF-8，`wchar_t` 字符串在 Windows 上即 UTF-16。传入 `std::string` 与
   字符串字面量的代码不受影响；只能隐式转换为 `std::string` 的自定义类型不再能直接传入。
 - `file_device` 在所有平台上都以二进制打开文件，Windows 上也不做 `\r\n` 与 `\n` 的转换。
-  换行转换将由转换器层提供（#505）。
+  需要 Windows 文本模式的换行时，叠一层 `newline_cvt`（见上文“新增”）。
 - 转换器的 `get_main()`、`put_main()` 不再接收 `cvt_reader`、`cvt_writer` 参数：签名变为
   `get_main(internal_type*, size_t)`、`put_main(const internal_type*, size_t)`，函数里需要时经
   `kernel_reader()`、`kernel_writer()` 取得。自定义转换器要相应修改。
@@ -275,7 +279,8 @@
   `-DIOV2_BUILD_SHARED=ON` 并先 `cmake --build`；卸载为 `cmake --build <构建目录> --target uninstall`。
   安装布局不变（`include/IOv2/`、`share/licenses/IOv2/`、`.pc` 文件），另有三处不同：库目录随
   GNUInstallDirs（如 `lib64`），需要时传 `-DCMAKE_INSTALL_LIBDIR=lib`；`libiov2.so` 带 soname
-  `libiov2.so.<主版本号>`；卸载只删安装过的文件，IOv2 目录里有别的文件时保留该目录。
+  `libiov2.so.<主版本号>`；卸载只删安装过的文件，IOv2 目录里有别的文件时保留该目录。本版的
+  soname 为 `libiov2.so.2`（macOS 上为 `libiov2.2.dylib`），CMake 包按主版本判断兼容。
 - 单向的流（`istream`、`ostream` 等）构造时不再把转换器切换到所需方向，改在首次读或写时
   切换，与读写流一致。只写流在首次写入之前还可能重定位（如追加模式定位到末尾），而有的转换器
   只允许在末尾从读切换到写（如变长编码的 `code_cvt`）。因此以 UTF-8 `code_cvt` 打开已有内容的
@@ -449,13 +454,19 @@ published. Its version numbers are unrelated to this library's and are not
 recorded here. Later books build directly on this library's 1.x mainline and
 have no release line of their own.
 
-### [Unreleased]
+### [2.0.0] - 2026-11-29
+
+This release is about portability: beyond Linux, every layer builds and runs on
+Windows (MSVC `cl` and clang-cl) and macOS (Apple clang), CI runs the whole test
+suite on all three, and the shared-library mode works on all three as well. Where a
+platform differs in a feature or a behaviour, the entry below and the interface's
+documentation say so. Most entries under "Changed" and "Removed" are incompatible
+with 1.x; go through them when upgrading.
 
 #### Added
 
 - **The device layer builds and runs on Windows and macOS**: MSVC `cl` and
-  clang-cl (x64, x86) on Windows, Apple clang on macOS. The other layers are not
-  ported yet.
+  clang-cl (x64, x86) on Windows, Apple clang on macOS.
 - **The common layer builds and runs on macOS and Windows**: on macOS
   `clocale_wrapper::name()` gets the name from `querylocale`, which differs from glibc in
   two ways: `"POSIX"` comes back as `"POSIX"`, not normalized to `"C"`; and the `"UTF-8"`
@@ -773,8 +784,8 @@ have no release line of their own.
   user type that only converts implicitly to `std::string` can no longer be
   passed as is.
 - `file_device` opens files in binary on every platform; on Windows too there is
-  no translation between `\r\n` and `\n`. Newline translation is to come from
-  the converter layer (#505).
+  no translation between `\r\n` and `\n`. Where Windows text-mode newlines are
+  wanted, stack a `newline_cvt` (see "Added" above).
 - A converter's `get_main()` and `put_main()` no longer take a `cvt_reader` or
   `cvt_writer`: the signatures are now `get_main(internal_type*, size_t)` and
   `put_main(const internal_type*, size_t)`, and the functions get what they need
@@ -819,7 +830,9 @@ have no release line of their own.
   `.pc` files), with three differences: the library directory follows GNUInstallDirs
   (e.g. `lib64`), pass `-DCMAKE_INSTALL_LIBDIR=lib` where needed; `libiov2.so` has the
   soname `libiov2.so.<major>`; and uninstall removes only what was installed, keeping
-  an IOv2 directory that holds other files.
+  an IOv2 directory that holds other files. In this release the soname is
+  `libiov2.so.2` (`libiov2.2.dylib` on macOS), and the CMake package matches on the
+  major version.
 - The `code_cvt` encoding kernels' (`codecvt_kernel`) `out_helper` takes a run of
   characters, `(from, from_end, to, to_end)`, encodes as many as fit and advances
   both pointers; the single-character version is gone. Running out of room no
@@ -1011,7 +1024,7 @@ and `PROVENANCE.md`.
 - macOS and Windows are not yet supported.
 - Decoupling "read returned 0" from EOF detection (#6) is outside this release.
 
-[Unreleased]: https://github.com/liwei-cpp/IOv2/compare/v1.0.0...HEAD
+[2.0.0]: https://github.com/liwei-cpp/IOv2/releases/tag/v2.0.0
 [1.0.2]: https://github.com/liwei-cpp/IOv2/releases/tag/v1.0.2
 [1.0.1]: https://github.com/liwei-cpp/IOv2/releases/tag/v1.0.1
 [1.0.0]: https://github.com/liwei-cpp/IOv2/releases/tag/v1.0.0
