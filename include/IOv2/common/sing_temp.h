@@ -43,9 +43,6 @@ namespace IOv2
  * private:
  *     my_singleton_t() { ... }  // 私有构造函数
  *     ~my_singleton_t() { ... }
- *
- *     my_singleton_t(const my_singleton_t&) = delete;
- *     my_singleton_t& operator=(const my_singleton_t&) = delete;
  * };
  *
  * // 登记退出钩子：退出时只刷新、不析构（输出流一类的单例）
@@ -92,9 +89,6 @@ namespace IOv2
  * private:
  *     my_singleton_t() { ... }  // Private constructor
  *     ~my_singleton_t() { ... }
- *
- *     my_singleton_t(const my_singleton_t&) = delete;
- *     my_singleton_t& operator=(const my_singleton_t&) = delete;
  * };
  *
  * // Register an exit hook: flush at exit, never destroy (output-stream-like singletons)

@@ -26,15 +26,14 @@ namespace IOv2
 {
 /**
  * @lang{ZH}
- * stamp_input_iterator 的前向声明。
- *
- * @tparam TIter 底层迭代器类型
+ * 可以回滚到起始位置的输入迭代器包装。主模板只有声明：下面两个特化分别对应双向迭代器与
+ * `ichannel_iterator`，其它迭代器类型不能实例化。
  * @endif
  *
  * @lang{EN}
- * Forward declaration of stamp_input_iterator.
- *
- * @tparam TIter The underlying iterator type
+ * An input-iterator wrapper that can roll back to where it started. The primary template is
+ * only declared: the two specializations below cover bidirectional iterators and
+ * `ichannel_iterator`, and no other iterator type instantiates it.
  * @endif
  */
 template <typename TIter>

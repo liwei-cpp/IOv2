@@ -22,7 +22,7 @@
 //  共享库发行：安装步骤会把它解开注释（根目录 CMake 工程以 IOV2_BUILD_SHARED=ON
 //  配置时，安装的是解开这行的副本）。这样消费者只要
 //  #include 就自动进入 shared 模式，无需在命令行上自己加 -DIOV2_SHARED，
-//  从根上消除“漏宏 → 静默双实例”（方向 A）。构建 .so 时 iov2_objects.cpp 仍
+//  从根上消除“漏宏 → 静默双实例”。构建 .so 时 iov2_objects.cpp 仍
 //  自行 #define IOV2_SHARED/IOV2_EXPORTS；下面的 #ifndef 守卫保证两边不冲突。
 // @lang{EN}
 //  Header-only distribution (default): keep the line below commented out.
