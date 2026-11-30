@@ -77,17 +77,26 @@ using clocale_handle = windows_clocale*;
  * @lang{ZH}
  * 切换线程 locale 前的状态：线程的 locale 模式与 locale 名字。本线程原先就在 per-thread
  * 模式下（嵌套）时，恢复的也是原先的模式与 locale。
+ *
+ * 名字用宽字符的（`_wsetlocale`）。窄名字要经 ANSI 代码页转换，NLS 名字里代码页表示不了的字符
+ * 会换成形近的字符，交回去 CRT 就不认了：较新的 Windows 把 quc 的英文名写作 `Kʼicheʼ`（U+02BC），
+ * 窄名字成了读不回的 `"K'iche'_Guatemala.1252"`。
  * @endif
  * @lang{EN}
  * The state before switching the thread's locale: the thread's locale mode and locale
  * name. When the thread was already in per-thread mode (nesting), what comes back is that
  * mode and that locale.
+ *
+ * The name is the wide one (`_wsetlocale`). A narrow name goes through the ANSI code page,
+ * which swaps any character of the NLS name it cannot represent for a look-alike the CRT
+ * then does not take back: newer Windows spells quc's English name `Kʼicheʼ` (U+02BC), and
+ * the narrow name becomes `"K'iche'_Guatemala.1252"`, which reads back as no locale.
  * @endif
  */
 struct clocale_saved
 {
-    int         mode = _DISABLE_PER_THREAD_LOCALE;
-    std::string name;
+    int          mode = _DISABLE_PER_THREAD_LOCALE;
+    std::wstring name;
 };
 
 // Puts this thread in per-thread locale mode, where setlocale changes this thread alone,
@@ -98,7 +107,7 @@ inline clocale_saved clocale_enter_thread_mode()
     res.mode = _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
     try
     {
-        res.name = std::setlocale(LC_ALL, nullptr);
+        res.name = _wsetlocale(LC_ALL, nullptr);
     }
     catch (...)
     {
@@ -111,7 +120,7 @@ inline clocale_saved clocale_enter_thread_mode()
 // Puts back the thread locale and mode clocale_use (or clocale_enter_thread_mode) replaced.
 inline void clocale_restore(const clocale_saved& old) noexcept
 {
-    std::setlocale(LC_ALL, old.name.c_str());
+    _wsetlocale(LC_ALL, old.name.c_str());
     _configthreadlocale(old.mode);
 }
 
@@ -139,11 +148,11 @@ inline clocale_handle clocale_create(const char* name)
             {
                 res->time_bcp47 = bcp47;
                 // No ___lc_*_func reports LC_TIME's code page: let LC_CTYPE take LC_TIME's name.
-                // clocale_restore below puts LC_CTYPE back. A name the CRT cannot read back
-                // (see below) leaves LC_CTYPE's code page, the same for a locale named whole.
-                const std::string time_name = std::setlocale(LC_TIME, nullptr);
-                res->time_cp = std::setlocale(LC_CTYPE, time_name.c_str()) ? ___lc_codepage_func()
-                                                                           : res->ctype_cp;
+                // clocale_restore below puts LC_CTYPE back. The name is the wide one, as in
+                // clocale_saved.
+                const std::wstring time_name = _wsetlocale(LC_TIME, nullptr);
+                res->time_cp = _wsetlocale(LC_CTYPE, time_name.c_str()) ? ___lc_codepage_func()
+                                                                        : res->ctype_cp;
             }
         }
     }
@@ -159,9 +168,9 @@ inline clocale_handle clocale_create(const char* name)
     res->loc = _create_locale(LC_ALL, res->all_name.c_str());
     if (!res->loc)
     {
-        // The CRT reports some locales by a name it cannot read back: "quc" comes back as
-        // "K'iche'_Guatemala.1252", the apostrophe defeating its own parser. The caller's
-        // name was read just now, so that one is kept instead.
+        // The narrow name may not read back (see clocale_saved): on newer Windows "quc" comes
+        // back as "K'iche'_Guatemala.1252". The caller's name was read just now, so that one
+        // is kept instead.
         res->loc = _create_locale(LC_ALL, name);
         if (res->loc)
             res->all_name = res->ctype_name = name;
