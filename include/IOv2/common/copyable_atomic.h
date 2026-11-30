@@ -28,8 +28,8 @@ namespace IOv2
  *
  * 于是含有它的类型，其可拷贝/可移动性重新由**其余成员**决定，无需手写任何拷贝/移动逻辑。
  *
- * 只暴露 `load`/`store`/`exchange` 三个最常用的原子操作，均为 `noexcept` 且无锁（对通常的
- * 无锁类型而言），因此可安全地在析构等不应抛出的场景中调用。
+ * 只暴露少数常用的原子操作，均为 `noexcept` 且无锁（对通常的无锁类型而言），因此可安全地
+ * 在析构等不应抛出的场景中调用。
  *
  * @warning 拷贝/移动只保证对**本原子量自身**无数据竞争；若在拷贝的同时其它线程正在修改
  *          外层对象的其它非原子成员，那仍是对该对象的数据竞争。请勿在对象被并发使用期间
@@ -47,9 +47,9 @@ namespace IOv2
  * As a result, an enclosing type's copyability/movability is decided again by its **other**
  * members, with no hand-written copy/move logic required.
  *
- * It exposes only the three most common atomic operations `load`/`store`/`exchange`, all
- * `noexcept` and lock-free (for the usual lock-free types), so they may be called safely
- * from contexts that must not throw, such as destructors.
+ * It exposes only a few common atomic operations, all `noexcept` and lock-free (for the
+ * usual lock-free types), so they may be called safely from contexts that must not throw,
+ * such as destructors.
  *
  * @warning Copy/move is data-race-free only with respect to **this atomic itself**; if
  *          another thread is concurrently mutating other, non-atomic members of the

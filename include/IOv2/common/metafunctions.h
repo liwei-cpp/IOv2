@@ -25,9 +25,8 @@ namespace IOv2
      * @lang{ZH}
      * 用于 static_assert 的依赖型 false 值。
      *
-     * 在模板中使用 static_assert(false, ...) 会导致编译器在模板定义时
-     * 就报错，而不是等到模板实例化时。使用 dependent_false_v 可以延迟
-     * 断言失败到模板实例化时。
+     * C++23 之前，模板里直接写 `static_assert(false, ...)` 会在模板定义时就报错，要借它把
+     * 断言推迟到实例化时。C++23（P2593）起已可直接写 `static_assert(false, ...)`，效果相同。
      *
      * @tparam T 任意类型参数包，用于制造依赖性
      * @endif
@@ -35,9 +34,9 @@ namespace IOv2
      * @lang{EN}
      * Dependent false value for static_assert.
      *
-     * Using static_assert(false, ...) in a template causes the compiler to
-     * error at template definition time rather than instantiation time.
-     * Using dependent_false_v defers the assertion failure to instantiation.
+     * Before C++23, a plain `static_assert(false, ...)` in a template failed at definition
+     * time, and this deferred the failure to instantiation. Since C++23 (P2593) a plain
+     * `static_assert(false, ...)` does the same.
      *
      * @tparam T Any type parameter pack, used to create dependency
      * @endif

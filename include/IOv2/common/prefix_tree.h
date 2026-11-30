@@ -33,10 +33,7 @@ namespace IOv2
 {
 /**
  * @lang{ZH}
- * 前缀树（Trie）实现，用于 IOv2 内部组件。
- *
- * 此类实现了一个前缀树数据结构，用于高效的字符串前缀匹配。
- * 支持最长前缀匹配，可用于解析器等场景。
+ * 做最长前缀匹配的前缀树（Trie），用于 IOv2 内部组件。
  *
  * @tparam CharT 字符类型，必须可比较且可哈希
  * @tparam TValue 与字符串关联的值类型，必须可比较
@@ -64,11 +61,7 @@ namespace IOv2
  * @endif
  *
  * @lang{EN}
- * Prefix tree (Trie) implementation for internal IOv2 components.
- *
- * This class implements a prefix tree data structure for efficient string
- * prefix matching. Supports longest prefix matching, useful for parsers
- * and similar scenarios.
+ * A prefix tree (trie) for longest-prefix matching, used by IOv2's internal components.
  *
  * @tparam CharT Character type, must be equality comparable and hashable
  * @tparam TValue Value type associated with strings, must be equality comparable
