@@ -30,6 +30,13 @@
   模式不受影响。`pthread_atfork` 的回调改在模块载入时登记，`copyable_mutex` 构造时不再调用任何
   函数。
 
+#### 修复
+
+- Windows 上，线程处于 per-thread locale 模式、且所在 locale 的名字 CRT 报回后自己读不回时
+  （较新的 Windows 上的 `quc`），IOv2 临时切换这个线程的 locale 之后不再把它留在别的 locale 上。
+  涉及的操作有：构造 `clocale_wrapper`、`clocale_user` 结束（包括嵌套的内层），以及解析初始
+  locale。现在切换前线程的 locale 以宽名字保存。
+
 ### [2.0.0] - 2026-11-29
 
 本版的主线是跨平台：各层除 Linux 外都可在 Windows（MSVC `cl` 与 clang-cl）与 macOS（Apple clang）
@@ -488,6 +495,14 @@ have no release line of their own.
   record of `copyable_mutex`. Programs built in shared-library mode against 2.0 have to
   be rebuilt; header-only mode is unaffected. The `pthread_atfork` handler is registered
   when a module is loaded, and constructing a `copyable_mutex` calls no function any more.
+
+#### Fixed
+
+- On Windows, a thread in per-thread locale mode whose locale the CRT reports by a name it
+  cannot read back (`quc` on newer Windows) is no longer left in another locale after IOv2
+  switches the thread's locale for a moment: when a `clocale_wrapper` is constructed, when
+  a `clocale_user` ends (a nested inner one included), and when the initial locales are
+  resolved. The thread's locale is now saved by its wide name.
 
 ### [2.0.0] - 2026-11-29
 

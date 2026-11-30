@@ -299,19 +299,52 @@ TEST(ClocaleWrapperWindows, NameIsTheCrtSpelling)
 #endif
 }
 
-// The CRT reports quc as "K'iche'_Guatemala.1252" and cannot read that back, so the wrapper
-// keeps the name it was built from: it builds, copies, names itself and switches a thread
-// like any other locale.
+// On newer Windows the CRT reports quc as "K'iche'_Guatemala.1252" and cannot read that back,
+// so the wrapper keeps the name it was built from; older Windows reads it back, and the name
+// is the CRT's. Either way it builds, copies, names itself and switches a thread like any
+// other locale.
 TEST(ClocaleWrapperWindows, ALocaleTheCrtCannotNameBackStillBuilds)
 {
 #if IOV2_TEST_WINDOWS
     const clocale_wrapper loc("quc");
-    EXPECT_EQ(loc.name(), "quc");
-    EXPECT_EQ(clocale_wrapper(loc).name(), "quc");
-    EXPECT_EQ(clocale_wrapper(loc.name()).name(), "quc");
+    const std::string name = loc.name();
+    EXPECT_TRUE(name == "quc" || name == "K'iche'_Guatemala.1252") << name;
+    EXPECT_EQ(clocale_wrapper(loc).name(), name);
+    EXPECT_EQ(clocale_wrapper(name).name(), name);
     EXPECT_NO_THROW({ const clocale_user user(loc); });
 #else
     GTEST_SKIP() << "the CRT's locale names";
+#endif
+}
+
+// A thread in per-thread mode whose locale is quc gets it back after a wrapper is built and
+// after a clocale_user ends, whether its own setlocale or an outer clocale_user put quc
+// there; on newer Windows the narrow name quc reports does not read back.
+TEST(ClocaleWrapperWindows, ALocaleTheCrtCannotNameBackIsPutBack)
+{
+#if IOV2_TEST_WINDOWS
+    const clocale_wrapper quc("quc");
+    const clocale_wrapper german(kGerman);
+    std::thread t([&] {
+        _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+        ASSERT_NE(std::setlocale(LC_ALL, "quc"), nullptr);
+        const std::string before = thread_locale();
+        { const clocale_wrapper other(kGerman); }
+        EXPECT_EQ(thread_locale(), before);
+        { const clocale_user user(german); }
+        EXPECT_EQ(thread_locale(), before);
+
+        std::setlocale(LC_ALL, "C");
+        {
+            const clocale_user outer(quc);
+            { const clocale_user inner(german); }
+            EXPECT_EQ(thread_locale(), before);
+        }
+        EXPECT_EQ(thread_locale(), "C");
+    });
+    t.join();
+#else
+    GTEST_SKIP() << "the CRT's per-thread locale mode";
 #endif
 }
 
