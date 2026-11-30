@@ -206,9 +206,10 @@ TEST(SingTemp, TheLastInitToGoRunsTheExitHook)
     EXPECT_EQ(probe::destructions, 0);
 }
 
-// The hook left the singleton alive (as the standard streams' does): an init that comes
-// after the count fell to zero, during exit say, must not construct it again over itself.
-TEST(SingTemp, AnInitAfterTheHookDoesNotRebuildALiveSingleton)
+// The hook runs once and leaves the singleton alive: an init that comes after the count
+// fell to zero, during exit say, neither constructs it again over itself nor runs the hook
+// again, however often it happens.
+TEST(SingTemp, AnInitAfterTheHookOnlyMovesTheCount)
 {
     using probe = hooked_probe<2>;
     probe* observed = nullptr;
@@ -218,6 +219,7 @@ TEST(SingTemp, AnInitAfterTheHookDoesNotRebuildALiveSingleton)
         observed->state = 7;
     }
     EXPECT_EQ(probe::flushes, 1);
+    for (int round = 0; round < 2; ++round)
     {
         probe::init late;
         EXPECT_EQ(&late.get(), observed);
@@ -225,7 +227,7 @@ TEST(SingTemp, AnInitAfterTheHookDoesNotRebuildALiveSingleton)
     }
     EXPECT_EQ(probe::constructions, 1);
     EXPECT_EQ(probe::destructions, 0);
-    EXPECT_EQ(probe::flushes, 2);
+    EXPECT_EQ(probe::flushes, 1);
 }
 
 // Without a hook the last init destroys the singleton, and the next one starts afresh.

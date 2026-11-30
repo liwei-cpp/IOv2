@@ -122,10 +122,11 @@ public:
      * @lang{ZH}
      * @brief 退出钩子的类型：以单例指针调用、不抛出的函数指针。
      *
-     * 派生类通过 `sing_temp(exit_hook)` 构造函数登记它，最后一个 init 对象析构时以
-     * `T*` 调用一次；对单例做什么——析构、刷新、放着不管——由钩子自己决定。未登记
-     * （默认构造 `sing_temp`）时 init 对象析构单例（`~T()`）。
-     * 钩子不析构单例时，单例的存储（静态缓冲）与其持有的堆内存保持可达、由操作系统在
+     * 派生类通过 `sing_temp(exit_hook)` 构造函数登记它。计数第一次归零（最后一个 init
+     * 对象析构）时以 `T*` 调用，只调用这一次：此后再来的 init 对象只增减计数，`get()`
+     * 拿到的仍是这个单例。钩子可以刷新单例或什么都不做，但不得析构它；需要在退出时析构的
+     * 单例不登记钩子，未登记（默认构造 `sing_temp`）时 init 对象析构单例（`~T()`）。
+     * 登记了钩子时，单例的存储（静态缓冲）与其持有的堆内存保持可达、由操作系统在
      * 进程结束时回收，退出后既有引用仍然有效——这正是 libstdc++ 对
      * `std::cout` 等标准流对象的处理方式，也是需要在退出阶段被其它线程继续使用的
      * 进程级单例应当采用的方式。无捕获的 `noexcept` lambda 可直接转换为本类型。
@@ -138,17 +139,18 @@ public:
      * @brief Type of the exit hook: a non-throwing function pointer called with the
      * singleton pointer.
      *
-     * The derived class registers it through the `sing_temp(exit_hook)` constructor;
-     * it is called with a `T*` when the last init object is destroyed, and what
-     * it does to the singleton -- destroy it, flush it, leave it alone -- is up to the
-     * hook. Without a hook (default-constructed `sing_temp`) the init object destroys
-     * the singleton (`~T()`). When the hook does
-     * not destroy the singleton, its storage (a static buffer) and the heap it owns stay
-     * reachable and are reclaimed by the operating system at process end, and
-     * existing references remain valid after exit begins -- exactly how libstdc++
-     * treats `std::cout` and the other standard stream objects, and the right choice for
-     * any process-wide singleton that other threads may still use during exit. A
-     * captureless `noexcept` lambda converts to this type directly.
+     * The derived class registers it through the `sing_temp(exit_hook)` constructor. It is
+     * called with a `T*` when the count first falls to zero (the last init object is
+     * destroyed), and that once only: an init object that comes afterwards only moves the
+     * count, and its `get()` returns the same singleton. The hook may flush the singleton or
+     * do nothing, but must not destroy it; a singleton that is to be destroyed at exit
+     * registers no hook, and without one (default-constructed `sing_temp`) the init object
+     * destroys the singleton (`~T()`). With a hook, the singleton's storage (a static
+     * buffer) and the heap it owns stay reachable and are reclaimed by the operating system
+     * at process end, and existing references remain valid after exit begins -- exactly how
+     * libstdc++ treats `std::cout` and the other standard stream objects, and the right
+     * choice for any process-wide singleton that other threads may still use during exit.
+     * A captureless `noexcept` lambda converts to this type directly.
      *
      * A function pointer rather than `std::function`: constant-initialized and trivially
      * destructible, so it adds no static initialization / destruction ordering edge.
@@ -164,8 +166,8 @@ public:
      * 最后一个析构的 init 对象执行退出逻辑，其余的只增减计数。惯用法仍是在头文件里定义
      * 一个 inline init 对象；它先于包含该头文件的翻译单元里其后的静态对象初始化、晚于它们
      * 析构，因此用户另外构造的 init 对象（`static`、块作用域皆可）都落在它的生命期之内，
-     * 不会重建或提前收尾正在使用的单例。退出钩子没有析构单例时，计数归零之后再来的 init
-     * 对象也不会在它身上重新构造一次。
+     * 不会重建或提前收尾正在使用的单例。登记了退出钩子时，计数归零之后再来的 init 对象
+     * 既不在单例身上重新构造一次，也不再执行钩子，只增减计数。
      *
      * @warning 共享库模式下，各模块的 `sing_temp<T>` 静态量（存储、计数）是该模块私有的。
      *          本库的标准流与 `ori_facet_buf` 只在 `libiov2.so` 里构造；消费者模块里构造
@@ -186,9 +188,9 @@ public:
      * header; it is initialized before, and destroyed after, the statics that follow it in
      * any translation unit including that header, so an init object a user constructs on
      * top (`static` or at block scope alike) lies within its lifetime and neither rebuilds
-     * nor winds up the singleton in use. When the exit hook left the singleton alive, an
-     * init object that comes after the count fell to zero does not construct it again over
-     * itself either.
+     * nor winds up the singleton in use. With an exit hook registered, an init object that
+     * comes after the count fell to zero neither constructs the singleton again over itself
+     * nor runs the hook again; it only moves the count.
      *
      * @warning In shared-library mode each module has its own `sing_temp<T>` statics
      *          (storage and count). This library's standard streams and `ori_facet_buf` are
@@ -212,8 +214,8 @@ public:
             // sing_temp<T> as its base, and is_abstract needs a complete type.
             static_assert(!std::is_abstract_v<T>, "sing_temp: T cannot be abstract");
 
-            // Only the first init constructs. A singleton whose exit hook left it alive
-            // is not built again over itself when an init comes after the count fell to 0.
+            // Only the first init constructs. A singleton with an exit hook stays alive, so
+            // an init that comes after the count fell to 0 finds it and does not rebuild it.
             if (count().fetch_add(1) != 0 || sing_temp::s_instance != nullptr)
                 return;
             try {
@@ -229,12 +231,15 @@ public:
 
         ~init()
         {
-            // Only the last init runs the exit logic. A registered hook decides what
-            // happens to the singleton; without one it is destroyed.
+            // Only the last init runs the exit logic. A registered hook runs once: an init
+            // that comes after it only moves the count. Without a hook the singleton is
+            // destroyed.
             if (count().fetch_sub(1) != 1)
                 return;
             if (sing_temp::s_exit_hook != nullptr) {
-                sing_temp::s_exit_hook(sing_temp::s_instance);
+                static constinit std::atomic<bool> hook_ran{false};
+                if (!hook_ran.exchange(true))
+                    sing_temp::s_exit_hook(sing_temp::s_instance);
             } else {
                 sing_temp::s_instance->~T();
                 sing_temp::s_instance = nullptr;
