@@ -182,6 +182,17 @@ TEST(ClocaleWrapper, ClocaleUserAcceptsLiveWrapper)
     });
 }
 
+// A guard does not own its wrapper, so it takes only one that can outlive it: a temporary,
+// or a wrapper moved into it, is refused at compile time.
+TEST(ClocaleWrapper, ClocaleUserRefusesATemporary)
+{
+    static_assert(std::is_constructible_v<clocale_user, clocale_wrapper&>);
+    static_assert(std::is_constructible_v<clocale_user, const clocale_wrapper&>);
+    static_assert(!std::is_constructible_v<clocale_user, clocale_wrapper>);
+    static_assert(!std::is_constructible_v<clocale_user, clocale_wrapper&&>);
+    static_assert(!std::is_constructible_v<clocale_user, const clocale_wrapper&&>);
+}
+
 // ---------------------------------------------------------------------------
 // The name a clocale_wrapper reports is the C library's, and each library spells
 // and normalizes names its own way, so what is expected differs by platform.
