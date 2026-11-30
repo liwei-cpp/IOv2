@@ -44,6 +44,10 @@
   计数归零都会再调用钩子，析构单例的钩子（文档曾允许）会把单例析构两次。文档改为钩子不得析构单例
   （迟到的 init 对象的 `get()` 仍返回它），需要在退出时析构的单例不登记钩子即可。库里的标准流等
   单例不受影响。
+- `prefix_tree::max_match` 对别的字符类型的输入只比对 ASCII 字符。此前以转换前后数值是否不变来
+  判断，结果取决于 `char` 有无符号：`char` 无符号的平台上 U+00C3 U+00A9（"Ã©"）、Windows 的
+  `wchar_t` 输入里 U+FFC3 U+FFA9 都会匹配上以 UTF-8 存储的键 "é"。库里以字节为键、拿别的字符类型
+  来查的只有时区树，它的键全是 ASCII，行为不变。
 
 ### [2.0.0] - 2026-11-29
 
@@ -523,6 +527,12 @@ have no release line of their own.
   now say a hook must not destroy the singleton (a later init object's `get()` still returns
   it); a singleton to be destroyed at exit registers no hook. The standard streams and the
   library's other singletons are unaffected.
+- `prefix_tree::max_match` compares an input of another character type in ASCII only. It
+  used to check whether a character converted back to its own value, which depends on
+  whether `char` is signed: where `char` is unsigned, U+00C3 U+00A9 ("Ã©") matched a key
+  "é" stored in UTF-8, and so did U+FFC3 U+FFA9 in Windows `wchar_t` input. The only
+  byte-keyed tree the library looks up with another character type is the time-zone tree,
+  whose keys are all ASCII, so nothing changes there.
 
 ### [2.0.0] - 2026-11-29
 

@@ -40,11 +40,11 @@ namespace IOv2
  *
  * @note 此类供内部使用，不提供完整的公共接口（如 remove、clear、size）。
  * @note 此类不是线程安全的。
- * @note 查找用的迭代器不必以 `CharT` 为值类型：`max_match` 允许输入范围是更宽的字符
- *       类型，逐字符转换为 `CharT` 后比对，转换后转不回原值的字符不可能是树中的键，
- *       匹配就此结束。这让一棵以字节为键的树可以直接用于宽字符输入——但只有 ASCII
- *       范围内的条目能这样命中：非 ASCII 条目在树里是 UTF-8 的各个字节，与宽字符流里
- *       的单个码点对不上。`add` 不做这项检查，插入时的窄化是静默的。
+ * @note 查找用的迭代器不必以 `CharT` 为值类型：`max_match` 允许输入范围是别的字符类型，
+ *       逐字符转换为 `CharT` 后比对，但只比对 ASCII 字符（0 到 0x7F），遇到别的字符匹配就此
+ *       结束。这让一棵以字节为键的树可以直接用于宽字符输入，只是只有 ASCII 条目能这样命中：
+ *       非 ASCII 条目在树里是 UTF-8 的各个字节，宽字符流里没有哪个码点代表其中一个字节，窄化
+ *       后数值碰巧相同的码点也不是同一个字符。`add` 不做这项检查，插入时的窄化是静默的。
  *
  * @par 示例
  * @code
@@ -70,13 +70,13 @@ namespace IOv2
  *       set of public interfaces (e.g., remove, clear, size).
  * @note This class is NOT thread-safe.
  * @note The iterators used for lookup need not have `CharT` as their value type:
- *       `max_match` accepts an input range of a wider character type, converting each
- *       character to `CharT` before comparing; a character that does not convert back to
- *       its own value cannot be one of the tree's keys, and the match ends there. This lets
- *       one byte-keyed tree serve wide input -- but only entries within ASCII can match that
- *       way: a non-ASCII entry sits in the tree as the individual bytes of its UTF-8 form,
- *       which no single code point of a wide stream will line up with. `add` performs no
- *       such check; narrowing on insertion is silent.
+ *       `max_match` accepts an input range of another character type, converting each
+ *       character to `CharT` before comparing, but compares ASCII characters (0 to 0x7F)
+ *       only: any other character ends the match. This lets one byte-keyed tree serve wide
+ *       input, with only its ASCII entries matching that way: a non-ASCII entry sits in the
+ *       tree as the individual bytes of its UTF-8 form, which no code point of a wide stream
+ *       stands for, not even one that narrows to the same number. `add` performs no such
+ *       check; narrowing on insertion is silent.
  *
  * @par Example
  * @code
@@ -203,7 +203,7 @@ public:
      * 向前缀树添加由迭代器范围指定的字符串及其关联值。
      *
      * @tparam TIter 迭代器类型。值类型不是 `CharT` 时按 `static_cast` 窄化，且**不做**
-     *               `max_match` 那样的往返检查：把宽字符串插进以字节为键的树里会静默截断。
+     *               `max_match` 那样的 ASCII 检查：把宽字符串插进以字节为键的树里会静默截断。
      * @param b 范围起始迭代器
      * @param e 范围结束迭代器
      * @param v 与字符串关联的值
@@ -215,9 +215,8 @@ public:
      * Adds a string specified by an iterator range and its associated value.
      *
      * @tparam TIter Iterator type. A value type other than `CharT` is narrowed by
-     *               `static_cast` with **no** round-trip check of the kind `max_match`
-     *               performs: inserting a wide string into a byte-keyed tree truncates
-     *               silently.
+     *               `static_cast` with **no** ASCII check of the kind `max_match` performs:
+     *               inserting a wide string into a byte-keyed tree truncates silently.
      * @param b Begin iterator of the range
      * @param e End iterator of the range
      * @param v The value associated with the string
@@ -312,14 +311,12 @@ public:
         {
             auto ch_real = *b;
             auto ch = static_cast<CharT>(ch_real);
-            // The input range may be spelled in a wider character type than the one the tree
-            // is keyed on (see the note on TIter): a character that does not survive the round
-            // trip is not one of the tree's keys, so it can only end the match. Note the
-            // comparison is written as a round trip rather than as `ch_real == ch`, which
-            // would promote both to int and so declare char(-1) and its own byte unequal.
+            // An input range spelled in another character type (see the note on TIter) is
+            // compared in ASCII only: past it, a character and the key unit it narrows to need
+            // not be the same character, so the character can only end the match.
             if constexpr (!std::same_as<CharT, std::iter_value_t<TIter>>)
             {
-                if (static_cast<std::iter_value_t<TIter>>(ch) != ch_real) break;
+                if (!(0 <= ch_real && ch_real <= 0x7F)) break;
             }
             auto it = node_ptr->children.find(ch);
             if (it == node_ptr->children.end()) break;
@@ -387,7 +384,8 @@ public:
         else
             out = nullptr;
 
-        std::forward_list<CharT> checking_chars;
+        // The characters read, as read: putting them back needs no conversion.
+        std::forward_list<std::iter_value_t<TIter>> checking_chars;
 
         if (m_root.val.has_value())
         {
@@ -404,11 +402,11 @@ public:
         {
             auto ch_real = *b;
             auto ch = static_cast<CharT>(ch_real);
-            // Same round-trip guard as the steppable_back overload; see the note there.
+            // Same ASCII guard as the steppable_back overload; see the note there.
             // Breaking here leaves the offending character unread, since `++b` is below.
             if constexpr (!std::same_as<CharT, std::iter_value_t<TIter>>)
             {
-                if (static_cast<std::iter_value_t<TIter>>(ch) != ch_real) break;
+                if (!(0 <= ch_real && ch_real <= 0x7F)) break;
             }
             auto it = node_ptr->children.find(ch);
             if (it == node_ptr->children.end()) break;
@@ -421,7 +419,7 @@ public:
                     out = &(*node_ptr->val);
                 found_depth = node_ptr->depth;
             }
-            checking_chars.push_front(ch);
+            checking_chars.push_front(ch_real);
             ++b;
         }
 

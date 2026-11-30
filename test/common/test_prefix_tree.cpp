@@ -424,3 +424,50 @@ TEST(PrefixTree, FullMatchLargeValueChannelAtEnd)
     EXPECT_EQ(*out, "value");
     EXPECT_EQ(it, end);
 }
+
+// An input range of another character type is compared in ASCII only. Past ASCII a wide
+// character and the byte it narrows to are not the same character, though both "U+FFC3
+// U+FFA9" (signed char) and "U+00C3 U+00A9" (unsigned char, as in a char8_t tree) narrow to
+// the UTF-8 bytes of "é" and once matched it.
+TEST(PrefixTree, AnotherCharacterTypeIsComparedInAsciiOnly)
+{
+    prefix_tree<char, int> tree;
+    tree.add("\xC3\xA9", 1);   // "é" in UTF-8
+    tree.add("abc", 2);
+    decltype(tree)::match_out_type out{};
+
+    const std::u16string halfwidth = u"ￃﾩ";
+    EXPECT_EQ(tree.max_match(halfwidth.begin(), halfwidth.end(), out), halfwidth.begin());
+    EXPECT_FALSE(out.has_value());
+
+    const std::wstring ascii = L"abcd";
+    EXPECT_EQ(tree.max_match(ascii.begin(), ascii.end(), out), ascii.begin() + 3);
+    ASSERT_TRUE(out.has_value());
+    EXPECT_EQ(*out, 2);
+
+    prefix_tree<char8_t, int> bytes;
+    bytes.add(u8"é", 1);   // C3 A9
+    decltype(bytes)::match_out_type bytes_out{};
+    const std::u32string latin1 = U"Ã©";
+    EXPECT_EQ(bytes.max_match(latin1.begin(), latin1.end(), bytes_out), latin1.begin());
+    EXPECT_FALSE(bytes_out.has_value());
+}
+
+// The channel overload applies the same guard, and leaves the character it stopped at
+// unread.
+TEST(PrefixTree, AChannelOfAnotherCharacterTypeIsComparedInAsciiOnly)
+{
+    prefix_tree<char8_t, int> tree;
+    tree.add(u8"é", 1);   // C3 A9
+
+    mem_device dev(U"Ã©x");
+    ichannel chan(dev);
+    ichannel_iterator beg(chan);
+    decltype(beg) end;
+
+    decltype(tree)::match_out_type out{};
+    auto it = tree.max_match(beg, end, out);
+
+    EXPECT_FALSE(out.has_value());
+    EXPECT_EQ(*it, U'Ã');
+}
