@@ -15,13 +15,18 @@
 
 打包 IOv2 的发行版时，不应包含本目录。
 
-### `checked.md`
+### `checked-epoch-*.md`
 
-审查的**工作记录**：列出已经审查过、结论为"当前代码在这一点上是正确的"的检查项，
-供后续审查跳过，避免重复劳动。
+审查的**工作记录**：列出已经审查过的检查项——结论为"当前代码在这一点上是正确的"，或发现
+问题并已修复的——供后续审查跳过，避免重复劳动。
 
-它是写给审查者的底稿，而不是面向使用者的文档：结论对应写作时的代码，条目中的行号
-会随代码改动漂移，引用的探针源码也已不再保留。文件开头说明了它的范围与读法。
+按"期"分文件，每一期是一次从头开始的审查，轮次各自编号：
+
+- `checked-epoch-01.md`（原 `checked.md`）：2026-08 至 10 月，`io/` 流的各头文件，第一至第三十四轮；
+- `checked-epoch-02.md`：2026-11-29 起，从 `common/` 开始。
+
+它们是写给审查者的底稿，而不是面向使用者的文档：结论对应写作时的代码，条目中的行号
+会随代码改动漂移，引用的探针源码也不一定保留。每个文件开头说明了它的范围与读法。
 
 ### `upstream-bugs/`
 
@@ -42,16 +47,24 @@ library**:
 
 A distribution package of IOv2 should not include this directory.
 
-### `checked.md`
+### `checked-epoch-*.md`
 
-A **working record** of review: the checks already carried out whose conclusion
-was "the current code is correct on this point", so later reviews can skip them
-instead of repeating the work. It is written in Chinese.
+A **working record** of review: the checks already carried out, whether the
+conclusion was "the current code is correct on this point" or a problem that has
+since been fixed, so later reviews can skip them instead of repeating the work.
+They are written in Chinese.
 
-It is a reviewer's worksheet, not user documentation: each conclusion refers to
+There is one file per epoch, each epoch a review started afresh, with its rounds
+numbered on their own:
+
+- `checked-epoch-01.md` (formerly `checked.md`): August to October 2026, the
+  headers of the `io/` streams, rounds one to thirty-four;
+- `checked-epoch-02.md`: from 2026-11-29, starting with `common/`.
+
+They are reviewers' worksheets, not user documentation: each conclusion refers to
 the code as it was when written, line numbers drift as the code changes, and the
-probe sources it mentions are no longer kept. Its opening section explains its
-scope and how to read it.
+probe sources they mention are not necessarily kept. Each file's opening section
+explains its scope and how to read it.
 
 ### `upstream-bugs/`
 
