@@ -36,6 +36,10 @@
   （较新的 Windows 上的 `quc`），IOv2 临时切换这个线程的 locale 之后不再把它留在别的 locale 上。
   涉及的操作有：构造 `clocale_wrapper`、`clocale_user` 结束（包括嵌套的内层），以及解析初始
   locale。现在切换前线程的 locale 以宽名字保存。
+- `clocale_user` 不再接受临时的或移入的 `clocale_wrapper`。守卫不持有 wrapper：POSIX 上守卫存续
+  期间，线程用的就是 wrapper 自己的 locale 对象，以临时量构造的守卫在语句结束时即悬空。
+  `clocale_user g(clocale_wrapper("C"));` 这样的写法现在编译不过（此前在 Windows 上碰巧可用）。
+  文档补上了要求：wrapper 须比守卫活得久，其间不得被赋值或移走。
 
 ### [2.0.0] - 2026-11-29
 
@@ -503,6 +507,12 @@ have no release line of their own.
   switches the thread's locale for a moment: when a `clocale_wrapper` is constructed, when
   a `clocale_user` ends (a nested inner one included), and when the initial locales are
   resolved. The thread's locale is now saved by its wide name.
+- `clocale_user` no longer takes a temporary `clocale_wrapper`, or one moved into it. The
+  guard does not own the wrapper: on POSIX, while the guard lives, the thread runs on the
+  wrapper's own locale object, so a guard built from a temporary dangles once the statement
+  ends. `clocale_user g(clocale_wrapper("C"));` now fails to compile (on Windows it happened
+  to work). The docs now state the requirement: the wrapper has to outlive the guard and
+  must not be assigned to or moved from meanwhile.
 
 ### [2.0.0] - 2026-11-29
 

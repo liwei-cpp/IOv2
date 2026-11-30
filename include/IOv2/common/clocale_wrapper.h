@@ -257,6 +257,11 @@ private:
  *       - 禁用复制和移动操作以防止跨线程使用
  *       - uselocale() 仅影响调用线程的语言环境
  *
+ * @warning 守卫不持有 wrapper：POSIX 上守卫存续期间，线程用的就是 wrapper 自己的 locale 对象。
+ *          wrapper 必须比守卫活得久，其间也不得被赋值或移走，否则线程用着已释放的 locale，属于
+ *          未定义行为。以临时量构造守卫在编译期即被拒绝。Windows 后端按名字切换，不受此影响，
+ *          但这条要求在各平台都成立。
+ *
  * @par 示例
  * @code
  *     clocale_wrapper zh_locale("zh_CN.UTF-8");
@@ -275,6 +280,13 @@ private:
  *       - Copy and move operations are disabled to prevent cross-thread usage
  *       - uselocale() only affects the calling thread's locale
  *
+ * @warning The guard does not own the wrapper: on POSIX, while the guard lives, the thread runs
+ *          on the wrapper's own locale object. The wrapper has to outlive the guard and must not
+ *          be assigned to or moved from meanwhile; otherwise the thread uses a freed locale,
+ *          which is undefined behavior. Constructing a guard from a temporary is rejected at
+ *          compile time. The Windows backend switches by name and is not affected, but the
+ *          requirement holds on every platform.
+ *
  * @par Example
  * @code
  *     clocale_wrapper zh_locale("zh_CN.UTF-8");
@@ -290,7 +302,7 @@ struct clocale_user
     /**
      * @lang{ZH}
      * 构造一个语言环境守卫，切换到指定的语言环境。
-     * @param wrapper 要切换到的语言环境
+     * @param wrapper 要切换到的语言环境；本守卫存续期间须保持存活，见类说明
      * @throws io_error 如果 wrapper 处于 moved-from 状态；Windows 上 `setlocale` 拒绝切换时也抛
      * @note 捕获当前线程的语言环境以便稍后恢复。POSIX 上用 `uselocale`；Windows 上让本线程进入
      *       per-thread locale 模式后 `setlocale`，只影响本线程，析构时连同模式一起恢复。
@@ -298,7 +310,8 @@ struct clocale_user
      *
      * @lang{EN}
      * Construct a locale guard that switches to the specified locale.
-     * @param wrapper The locale to switch to
+     * @param wrapper The locale to switch to; it has to stay alive while this guard does, see
+     *        the class
      * @throws io_error If wrapper is in moved-from state; on Windows also if `setlocale`
      *         refuses the switch
      * @note Captures the current thread's locale for later restoration. On POSIX this is
@@ -314,6 +327,9 @@ struct clocale_user
               return detail::clocale_use(wrapper.handle());
           }())
     { }
+
+    // A temporary wrapper would be freed while the thread still runs on its locale.
+    clocale_user(const clocale_wrapper&&) = delete;
 
     // Non-copyable and non-movable to prevent cross-thread usage
     clocale_user(const clocale_user&) = delete;
