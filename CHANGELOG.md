@@ -40,6 +40,10 @@
   期间，线程用的就是 wrapper 自己的 locale 对象，以临时量构造的守卫在语句结束时即悬空。
   `clocale_user g(clocale_wrapper("C"));` 这样的写法现在编译不过（此前在 Windows 上碰巧可用）。
   文档补上了要求：wrapper 须比守卫活得久，其间不得被赋值或移走。
+- `sing_temp` 的退出钩子只执行一次：计数第一次归零时执行，此后再来的 init 对象只增减计数。此前每次
+  计数归零都会再调用钩子，析构单例的钩子（文档曾允许）会把单例析构两次。文档改为钩子不得析构单例
+  （迟到的 init 对象的 `get()` 仍返回它），需要在退出时析构的单例不登记钩子即可。库里的标准流等
+  单例不受影响。
 
 ### [2.0.0] - 2026-11-29
 
@@ -513,6 +517,12 @@ have no release line of their own.
   ends. `clocale_user g(clocale_wrapper("C"));` now fails to compile (on Windows it happened
   to work). The docs now state the requirement: the wrapper has to outlive the guard and
   must not be assigned to or moved from meanwhile.
+- `sing_temp`'s exit hook runs once: when the count first falls to zero, after which an init
+  object only moves the count. It used to run again every time the count fell to zero, and a
+  hook that destroyed the singleton (which the docs allowed) destroyed it twice. The docs
+  now say a hook must not destroy the singleton (a later init object's `get()` still returns
+  it); a singleton to be destroyed at exit registers no hook. The standard streams and the
+  library's other singletons are unaffected.
 
 ### [2.0.0] - 2026-11-29
 
