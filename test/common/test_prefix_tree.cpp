@@ -7,6 +7,9 @@
 #include <IOv2/io/iochannel.h>
 #include <IOv2/io/iochannel_iterator.h>
 
+#include <support/platform.h>
+#include <support/test_child.h>
+
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -470,4 +473,26 @@ TEST(PrefixTree, AChannelOfAnotherCharacterTypeIsComparedInAsciiOnly)
 
     EXPECT_FALSE(out.has_value());
     EXPECT_EQ(*it, U'Ã');
+}
+
+// A tree used to be taken apart recursively, a few stack frames per character, so a key a few
+// thousand characters long overflowed a small stack (a thread's, or Windows' 1 MB). Here two such
+// branches are dropped on a 256 KB stack, by a move assignment and by the destructor. In a child,
+// so that an overflow fails this case instead of ending the suite.
+TEST(PrefixTree, ALongKeyIsTakenApartWithoutDeepRecursion)
+{
+    if (in_test_child())
+    {
+        iov2_test::sys::run_with_stack(256 * 1024, [] {
+            prefix_tree<char, int> tree;
+            tree.add(std::string(50000, 'a'), 1);
+            tree.add(std::string(50000, 'b'), 2);
+
+            prefix_tree<char, int> other;
+            other.add(std::string(50000, 'c'), 3);
+            tree = std::move(other);
+        });
+        return;
+    }
+    EXPECT_EQ(run_test_child("PrefixTree.ALongKeyIsTakenApartWithoutDeepRecursion"), 0);
 }

@@ -82,6 +82,9 @@
   以 `""` 构造的 `clocale_wrapper` 的 `name()` 报 BCP-47 名字（如 `"quc-Latn-GT"`），此前报 `""`；
   拷贝与守卫也不再按届时的用户缺省重新解析。解析初始 locale 时同样用 BCP-47 名字，此前
   `ori_facet_buf` 在这样的机器上把各类别的初始 locale 悄悄降成 `"C"`。
+- `prefix_tree` 析构时不再按键长递归。此前每个字符要几层栈帧，很长的键会让析构爆栈、进程终止：Linux
+  默认栈下键长几万字符，Windows 1 MB 栈的调试构建下一千多个字符就够了。`timeio` 的星期名、月份名、纪元
+  名等都以它为表，派生 `timeio_conf` 给出这样长的名字即可触发；真实 locale 的数据远不到这个长度。
 
 ### [2.0.0] - 2026-11-29
 
@@ -619,6 +622,11 @@ have no release line of their own.
   by the BCP-47 name (`"quc-Latn-GT"`, say) rather than `""`, and its copies and guards no
   longer resolve the user's default afresh. The initial locales are named the same way;
   `ori_facet_buf` used to degrade every category's initial locale to `"C"` on such a machine.
+- `prefix_tree` is no longer taken apart recursively, a few stack frames per character, which
+  let a long enough key overflow the stack and end the process: some tens of thousands of
+  characters on Linux's default stack, a little over a thousand in a debug build on Windows'
+  1 MB stack. `timeio` keeps its day, month and era names in such trees, so a `timeio_conf`
+  subclass giving names that long reached it; real locale data comes nowhere near.
 
 ### [2.0.0] - 2026-11-29
 
