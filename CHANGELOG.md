@@ -29,6 +29,11 @@
   `copyable_mutex` 的进程级 fork 记录。按 2.0 以共享库模式编译的程序须重新编译；header-only
   模式不受影响。`pthread_atfork` 的回调改在模块载入时登记，`copyable_mutex` 构造时不再调用任何
   函数。
+- `stamp_input_iterator` 注明供库内部使用。它包装 `ichannel_iterator` 时，后置 `++` 不再返回值，
+  后置 `--` 删去，也不再声明 `iterator_category`，只满足 C++20 的 `std::input_iterator`。所有副本
+  共用同一个通道，后置 `++`、`--` 返回的副本读到的是步进之后的字符：`*it++` 取到下一个字符，
+  在最后一个字符上抛 `eof_error`。`timeio` 改为不经后置 `++` 读 `%z` 的数字，此前纪元格式里的
+  `%z` 从流中解析会因此出错（真实 locale 的纪元格式不含 `%z`）。包装双向迭代器时不变。
 
 #### 修复
 
@@ -524,6 +529,15 @@ have no release line of their own.
   record of `copyable_mutex`. Programs built in shared-library mode against 2.0 have to
   be rebuilt; header-only mode is unaffected. The `pthread_atfork` handler is registered
   when a module is loaded, and constructing a `copyable_mutex` calls no function any more.
+- `stamp_input_iterator` is documented as for the library's internal use. Wrapping an
+  `ichannel_iterator`, its post-increment no longer returns a value, its post-decrement is
+  gone, and it no longer declares an `iterator_category`, modelling only the C++20
+  `std::input_iterator`. Every copy shares the one channel, so the copy a post-increment or
+  post-decrement returned read the character after the step: `*it++` gave the next
+  character, and threw `eof_error` on the last one. `timeio` now reads the digits of `%z`
+  without a post-increment; a `%z` in an era format, parsed from a stream, went wrong
+  because of it (no real locale's era formats hold `%z`). Wrapping a bidirectional
+  iterator is unchanged.
 
 #### Fixed
 
