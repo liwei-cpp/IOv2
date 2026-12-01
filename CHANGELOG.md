@@ -99,6 +99,11 @@
   dyld 却在 `dlclose` 时真正卸载插件，此后每次 `fork` 的子进程都跳进已解除映射的地址（SIGSEGV），
   宿主自己不用 IOv2 也一样。现在这样的模块在 macOS 上载入后不可卸载，与共享库模式相同。Linux 上
   glibc 卸载模块时注销它的回调，不受影响。
+- 主程序与插件都用到同一个自定义的 `sing_temp` 单例、又以 `-fvisibility-inlines-hidden`（Xcode 的默认
+  设置）编译时，插件里的 init 对象析构不再把主程序还在用的单例析构掉。此前单例指针全进程一份，init
+  的计数与单例的存储却是内联函数里的静态量，在这个开关下每个模块一份：插件那边以为自己是最后一个
+  init，析构单例并把指针置空，主程序随后崩溃。现在 `sing_temp` 的状态全是静态数据成员，同一个类型
+  全进程一个单例，与不加这个开关时相同。
 
 ### [2.0.0] - 2026-11-29
 
@@ -661,6 +666,13 @@ have no release line of their own.
   a host that does not use IOv2 itself. Such a module now cannot be unloaded on macOS once
   loaded, as in shared mode. glibc drops a module's handler as it unloads the module, so Linux
   is unaffected.
+- A program and a plugin that both use the same `sing_temp` singleton of their own, built with
+  `-fvisibility-inlines-hidden` (Xcode's default), no longer have the plugin's init object
+  destroy the singleton the program still uses. The singleton pointer was one per process, but
+  the init count and the singleton's storage were statics in inline functions, one per module
+  under that switch: the plugin took its init for the last, destroyed the singleton and nulled
+  the pointer, and the program crashed after it. `sing_temp` keeps all its state in static data
+  members now, so a type has one singleton in the process, as without the switch.
 
 ### [2.0.0] - 2026-11-29
 

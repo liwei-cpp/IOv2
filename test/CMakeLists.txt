@@ -239,6 +239,34 @@ if(NOT WIN32 AND NOT IOV2_TEST_CONSUMER STREQUAL "installed-shared")
       ${IOV2_TEST_PLUGIN_DEFS})
 endif()
 
+# A singleton of the user's own, used from the program and from a plugin, both built with
+# -fvisibility-inlines-hidden; clang also gets -fvisibility-inlines-hidden-static-local-var,
+# which Apple clang implies, so that Linux hides what macOS does. The program exports its
+# symbols for the plugin to bind to. Not on Windows, where DLLs share no inline state.
+if(NOT WIN32)
+  set(IOV2_TEST_HIDE_INLINES
+      -fvisibility-inlines-hidden
+      $<$<CXX_COMPILER_ID:Clang,AppleClang>:-fvisibility-inlines-hidden-static-local-var>)
+  add_library(test_plugin_sing_temp MODULE
+      "${CMAKE_CURRENT_SOURCE_DIR}/common/sing_temp_modules/plugins/test_plugin_sing_temp.cpp")
+  target_link_libraries(test_plugin_sing_temp PRIVATE iov2_test_subject iov2_test_options)
+  target_include_directories(test_plugin_sing_temp PRIVATE
+      ${IOV2_TEST_SUBJECT_INCLUDE_DIRS} "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_compile_definitions(test_plugin_sing_temp PRIVATE ${IOV2_TEST_PLUGIN_DEFS})
+  target_compile_options(test_plugin_sing_temp PRIVATE ${IOV2_TEST_HIDE_INLINES})
+  set_target_properties(test_plugin_sing_temp PROPERTIES
+      LIBRARY_OUTPUT_DIRECTORY "${IOV2_TEST_BIN_DIR}")
+  add_dependencies(test_common_sing_temp_modules test_plugin_sing_temp)
+  target_compile_options(test_common_sing_temp_modules PRIVATE ${IOV2_TEST_HIDE_INLINES})
+  set_target_properties(test_common_sing_temp_modules PROPERTIES ENABLE_EXPORTS ON)
+  target_link_options(test_common_sing_temp_modules PRIVATE
+      $<$<PLATFORM_ID:Darwin>:LINKER:-export_dynamic>)
+  target_link_libraries(test_common_sing_temp_modules PRIVATE ${CMAKE_DL_LIBS})
+  target_compile_definitions(test_common_sing_temp_modules PRIVATE
+      IOV2_TEST_SING_TEMP_PLUGIN="$<TARGET_FILE:test_plugin_sing_temp>"
+      ${IOV2_TEST_PLUGIN_DEFS})
+endif()
+
 list(LENGTH IOV2_TEST_ALL_SOURCES IOV2_TEST_SOURCE_TOTAL)
 list(LENGTH IOV2_TEST_SUITE_DIRS IOV2_TEST_SUITE_COUNT)
 message(STATUS
