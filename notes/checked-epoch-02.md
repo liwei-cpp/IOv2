@@ -63,7 +63,8 @@ UB、边界条件、明显逻辑 bug。五名审查员分文件并行，每条�
 clang 的 TSan、valgrind；Windows 用 clang-cl + xwin 的真实静态 UCRT 在 Wine 下运行）。Windows 上与 locale
 名字有关的结论经探针分支 `probe/quc-user-default` 在 windows-latest（Server 2025）与 windows-2022 上确认，
 `/MD`、`/MT` 都跑。确认问题的修复都在 PR #598；五项存疑与调研中、审查中的范围外发现确认后修在
-PR #599–#602（条目 33–39），未做完的方向见本节末尾的「未覆盖」。各审查员的底稿与探针在 `.review/`（不入库）；
+PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现一处，修在 PR #603（条目 40），探针的结论见本节末尾的
+「真机核实」，未做完的方向见「未覆盖」。各审查员的底稿与探针在 `.review/`（不入库）；
 存疑调研的探针在 `.review/tmp/main/doubt/`，macOS 真机探针在分支 `probe/macos-atfork`（run 46563336851）。
 
 ### 已修复
@@ -165,6 +166,20 @@ PR #599–#602（条目 33–39），未做完的方向见本节末尾的「未�
     `SingTempModules.APluginsInitLeavesTheProgramsSingletonAlone`（主程序与插件都以上述开关构建）；阳性对照用旧头文件，
     插件的 init 走后主程序的 `get()` 成了空指针，随后段错误。
 
+以下一条由「仍需真机」的远程探针发现，修复在 PR #603：
+
+40. **Windows：含非 ASCII 字符的 locale 名换个线程就读不回，甚至让 CRT 终止进程**：CRT 报出的长名字可能含非 ASCII
+    字符（nb-NO 的 `Norwegian Bokmål_Norway`，Server 2025 上 quc 的 `Kʼicheʼ (Latin)_Guatemala`），窄名字的字节随代码页
+    而异，CRT 又按调用线程的代码页解读窄名字（`"C"` 下逐字节）。`clocale_readable_ctype_name` 在被命名的 locale 自己的
+    代码页下判断能否读回，总能通过：进程 ANSI 代码页为 UTF-8 时（用清单的 `activeCodePage` 模拟系统的 UTF-8 Beta 选项），
+    `""` 与初始 locale 的名字是 UTF-8 字节，在 `"C"`、1252、932 线程里构造即抛异常；1252 拼写的名字在 `.utf8` 线程里构造，
+    被 CRT 当作无效参数，以 0xC0000409 终止进程；BCP-47 加 `.utf8` 那一支从未走到。改为只接受纯 ASCII 的候选名（于是报
+    `nb-NO`、`quc-Latn-GT.utf8` 等）；用户传入的窄名字先照 CRT 的读法加 `MB_ERR_INVALID_CHARS` 转成宽字符，不合法抛
+    `io_error`，此后只用宽名字。顺带把 `name()` 改名 `ctype_name()`（旧名 `[[deprecated]]`，3.0 删除）。用例
+    `ClocaleWrapperWindows.ANameWithNonAsciiCharactersIsReportedInAscii`、`ANarrowNameTheThreadsCodePageForbidsIsRefused`；
+    修后在真机上重跑探针（Server 2025 与 2022，`/MT` 与 `/MD`，en-US、quc、nb-NO 三种用户缺省，代码页 1252 与 UTF-8），
+    24 次运行全部通过，每个名字在五种线程 locale 下都读得回。
+
 ### 确认无误
 
 23. `prefix_tree`：d743cf73 的 ASCII 守卫与"存原始字符再放回"正确、完整——差分模糊（5 种键类型 × 7 种
@@ -209,6 +224,14 @@ PR #599–#602（条目 33–39），未做完的方向见本节末尾的「未�
 - `checked-epoch-01.md` 的 #54–#55、#126 仍写 `istreambuf_iterator`/`sputbackc`，现在是
   `ichannel_iterator`/`putbackc`，结论不变。
 
+### 真机核实（2026-12-01，探针分支 `probe/real-machine`）
+
+- **cl.exe**：审查员 D 在 Wine 下跑的 w1、w4、w5（条目 5、6 与 N5 的依据）改用 cl.exe 编译，在 Server 2025（VC 14.52）
+  与 Server 2022（VC 14.44）上 `/MT`、`/MTd`、`/MD` 全部 `failures=0`，与 Wine 下的结论一致。
+- **Windows 的 UTF-8 ANSI 代码页**与**窄名字含高位字节（`Norwegian Bokmål`）**：托管 runner 不能重启，用清单的
+  `activeCodePage` 让进程代码页为 65001，以 `Set-Culture` 换用户缺省（en-US、quc-Latn-GT、nb-NO）。发现条目 40，已修。
+  原先的 w3 遍历 BCP-47 语言代码，CRT 按输入的写法报回名字，永远是 ASCII，碰不到长名字；长名字要经 `""` 取得。
+
 ### 未覆盖
 
 **仍需真机**
@@ -216,17 +239,12 @@ PR #599–#602（条目 33–39），未做完的方向见本节末尾的「未�
 - **macOS**：`querylocale` 的返回值、Apple `newlocale(LC_ALL_MASK, "C", NULL)` 是否共享对象；libc++ 上各 mutex 的析构是否
   无副作用（条目 10 的 [basic.life] 一半依赖于此）、`refresh_after_fork` 重建 `recursive_mutex` 抛 `system_error` 的路径。
   （存疑 4、5 已在真机上确认并修复，见条目 38、39。）
-- **cl.exe**：本机只能用 clang-cl + xwin 的 MSVC STL / 静态 UCRT 替代，cl.exe 前端本身未验证。
-- **Windows 的 UTF-8 ANSI 代码页**（"Beta: 使用 Unicode UTF-8 提供全球语言支持"）：`name()` 规则里"代码页 65001 时加
-  `.utf8`"那一支没在这样的机器上跑过。
 
 **Windows 后端**
 
 - `clocale_enter_thread_mode` 的 `_wsetlocale(LC_ALL, nullptr)` 与 `clocale_create` 里读 LC_TIME 名字的
   `_wsetlocale(LC_TIME, nullptr)`，返回值直接赋给 `std::wstring`，为 NULL 时是 UB。按 UCRT 实现只在其内部分配失败时
   返回 NULL；只读码，需 hook `_malloc_crt` 注入验证。
-- 窄名字含 ANSI 可表示的高位字节（如 `Norwegian Bokmål` 的 0xE5）时，CRT 窄转宽用哪个代码页，决定了在别的线程 locale
-  下构造与复制会不会失败。Wine 上造不出前提。
 - Windows 共享库：`/MT` 下 exe 与 dll 各有一份 CRT 状态，`clocale_user`（内联，实例化在哪个模块）切换的 per-thread
   locale 只对该模块的 CRT 生效；未查共享库构建用哪种运行库、facet 的 `_l`/非 `_l` 调用落在哪个模块。
 - quc 机器上 CRT 报出的复合名字各类别都是读不回的窄名字，条目 22 之后明确拒绝。若要接受，接口得收宽名字。
@@ -258,5 +276,10 @@ PR #599–#602（条目 33–39），未做完的方向见本节末尾的「未�
   fork 出的子进程里抑制一切报告；GCC 15 在 `-O0` 时默认打开 libstdc++ 断言，要看"不开断言"的行为须加
   `-D_GLIBCXX_NO_ASSERTIONS`；Wine 只在 wineserver 启动时读 `LANG`，且本机 glibc 没有 `quc_GT.UTF-8`，quc 用户缺省
   只能在真机上用 `Set-Culture` 造；macOS 上的动态库行为（atfork、可见性）用分支 `probe/macos-atfork` 那样的
-  macos-latest 作业验证；本机没有的 SDK 头文件，假头文件要照真头文件逐字抄（条目 38 第一轮 CI 即因凭记忆写错名字而漏检）。
+  macos-latest 作业验证；本机没有的 SDK 头文件，假头文件要照真头文件逐字抄（条目 38 第一轮 CI 即因凭记忆写错名字而漏检）；
+  Windows 上进程的 UTF-8 代码页可用清单的 `activeCodePage` 模拟，探针输出非 ASCII 名字时不要用 `printf` 的 `%ls`（转换失败
+  会把整行截断），并把标准输出设成无缓冲，否则进程被终止时什么也看不到。
+- locale 名的接口改用宽字符（2026-12-01 维护者提出）：Windows 上能从根本上避开代码页问题（内部的 `all_name` 本来就是宽的），
+  但牵涉 `clocale_wrapper`、locale 与 facet 的构造、`code_cvt::code()` 等公开接口，POSIX 上又天然是窄的，属破坏性改动，
+  留待 3.0 讨论；2.x 里可先加宽字符的重载（如 `clocale_wrapper(std::wstring_view)`、`ctype_wname()`）。
 - 刻意不做（承第一轮）：宽字符输入命中字节键树里的非 ASCII 条目。
