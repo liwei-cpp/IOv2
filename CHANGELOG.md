@@ -61,6 +61,10 @@
   `std::default_sentinel` 相等的迭代器会越过末尾继续读；`std::counted_iterator` 违反比较的前置
   条件，MSVC 的调试迭代器在此断言。只在 locale 有纪元时发生，`ichannel_iterator` 与一对迭代器
   不受影响。
+- `%EY` 的一个纪元格式失败、改试下一个时，对 C++20 概念为双向、C++17 类别只是 input 的迭代器
+  （如按值返回的 `std::views::transform` 的迭代器）也能退回起点。此前回退用的 `std::advance` 按
+  C++17 类别处理，这类迭代器原地不动（开启标准库断言时 abort），下一个格式从中途开始匹配，合法的
+  输入（如 ja_JP 的「令和元年」）解析失败。MSVC STL 不受影响。
 
 ### [2.0.0] - 2026-11-29
 
@@ -567,6 +571,12 @@ have no release line of their own.
   the precondition of its comparison, on which MSVC's debug iterators assert. This happened
   only with a locale that has eras; `ichannel_iterator` and a pair of iterators were not
   affected.
+- When an era format fails and `%EY` tries the next one, it steps back to the start for an
+  iterator that is bidirectional by the C++20 concept but only input by its C++17 category,
+  such as that of a `std::views::transform` returning by value. The `std::advance` it used
+  goes by the C++17 category and left such an iterator where it was (aborting with the
+  standard library's assertions on), so the next format started in the middle and valid
+  input such as ja_JP's 「令和元年」 failed to parse. MSVC STL was not affected.
 
 ### [2.0.0] - 2026-11-29
 

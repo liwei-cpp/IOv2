@@ -242,7 +242,9 @@ struct stamp_input_iterator<TIter>
      */
     void rollback()
     {
-        if (m_pos) std::advance(m_internal, -m_pos);
+        // By the C++20 concept this specialization is constrained on: std::advance goes by
+        // iterator_category, which a view iterator returning by value reports as input.
+        if (m_pos) std::ranges::advance(m_internal, -m_pos);
         m_pos = 0;
     }
 
