@@ -26,6 +26,7 @@
 #include <share.h>
 #include <sys/stat.h>
 #else
+#include <pthread.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <thread>
@@ -45,6 +46,8 @@ extern "C" __declspec(dllimport) unsigned long __stdcall
 WaitForSingleObject(void* hHandle, unsigned long dwMilliseconds);
 extern "C" __declspec(dllimport) int __stdcall
 TerminateProcess(void* hProcess, unsigned int uExitCode);
+extern "C" __declspec(dllimport) int __stdcall
+CloseHandle(void* hObject);
 #endif
 
 namespace iov2_test::sys
@@ -258,6 +261,50 @@ inline int run_self(const std::vector<std::string>& args, const char* env_name, 
     else if (::waitpid(child, &status, 0) != child)
         return -1;
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
+}
+
+#if defined(_WIN32)
+template <typename Fn>
+unsigned __stdcall run_with_stack_thunk(void* fn)
+{
+    (*static_cast<Fn*>(fn))();
+    return 0;
+}
+#else
+template <typename Fn>
+void* run_with_stack_thunk(void* fn)
+{
+    (*static_cast<Fn*>(fn))();
+    return nullptr;
+}
+#endif
+
+// Runs `fn` on a thread of its own whose stack is `stack_bytes`, and waits for it. std::thread
+// takes no stack size; a case showing that something does not recurse deeply needs a small one.
+// `fn` must not throw.
+template <typename Fn>
+void run_with_stack(std::size_t stack_bytes, Fn fn)
+{
+#if defined(_WIN32)
+    // 0x10000 is STACK_SIZE_PARAM_IS_A_RESERVATION, so stack_bytes is the reserve rather than
+    // the first commit; 0xFFFFFFFF is INFINITE.
+    const auto thread = ::_beginthreadex(nullptr, static_cast<unsigned>(stack_bytes),
+                                         &run_with_stack_thunk<Fn>, &fn, 0x10000U, nullptr);
+    if (thread == 0)
+        throw std::runtime_error("run_with_stack: _beginthreadex failed");
+    WaitForSingleObject(reinterpret_cast<void*>(thread), 0xFFFFFFFFUL);
+    CloseHandle(reinterpret_cast<void*>(thread));
+#else
+    pthread_attr_t attr;
+    ::pthread_attr_init(&attr);
+    ::pthread_attr_setstacksize(&attr, stack_bytes);
+    pthread_t thread;
+    const int err = ::pthread_create(&thread, &attr, &run_with_stack_thunk<Fn>, &fn);
+    ::pthread_attr_destroy(&attr);
+    if (err != 0)
+        throw std::runtime_error("run_with_stack: pthread_create failed");
+    ::pthread_join(thread, nullptr);
 #endif
 }
 }

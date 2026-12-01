@@ -107,6 +107,38 @@ class prefix_tree   // NOLINT(bugprone-exception-escape)
         node(std::optional<TValue> v, std::size_t d)
             : val(std::move(v))
             , depth(d) {}
+
+        node(const node&) = delete;
+        node& operator=(const node&) = delete;
+        node(node&&) = default;
+        node& operator=(node&&) = default;
+
+        // Taken apart through a worklist: the implicit destructor recursed once per character,
+        // and a long enough key overflowed the stack. A node whose children went to the worklist
+        // keeps their emptied pointers. Should the worklist fail to grow, what is left goes the
+        // recursive way.
+        ~node()
+        {
+            std::vector<std::unique_ptr<node>> pending;
+            try
+            {
+                for (auto& entry : children)
+                    if (entry.second)
+                        pending.push_back(std::move(entry.second));
+                while (!pending.empty())
+                {
+                    const std::unique_ptr<node> cur = std::move(pending.back());
+                    pending.pop_back();
+                    for (auto& entry : cur->children)
+                        if (entry.second)
+                            pending.push_back(std::move(entry.second));
+                }
+            }
+            catch (...)
+            {
+                pending.clear();
+            }
+        }
     };
     /// @endcond
 
