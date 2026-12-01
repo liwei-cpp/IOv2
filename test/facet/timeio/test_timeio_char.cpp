@@ -1071,6 +1071,40 @@ namespace
         return e;
     }
 
+    // A bidirectional iterator that keeps its own end, as counted_iterator does: it equals
+    // std::default_sentinel there, and throws rather than read or step past it.
+    struct bounded_iter
+    {
+        using value_type        = char;
+        using difference_type   = std::ptrdiff_t;
+        using iterator_category = std::bidirectional_iterator_tag;
+        using reference         = const char&;
+        using pointer           = const char*;
+
+        const char* p   = nullptr;
+        const char* end = nullptr;
+
+        const char& operator*() const
+        {
+            if (p == end) throw std::out_of_range("bounded_iter: read past the end");
+            return *p;
+        }
+        bounded_iter& operator++()
+        {
+            if (p == end) throw std::out_of_range("bounded_iter: stepped past the end");
+            ++p;
+            return *this;
+        }
+        bounded_iter operator++(int) { bounded_iter tmp = *this; ++*this; return tmp; }
+        bounded_iter& operator--() { --p; return *this; }
+        bounded_iter operator--(int) { bounded_iter tmp = *this; --*this; return tmp; }
+
+        bool operator==(const bounded_iter&) const = default;
+        friend bool operator==(const bounded_iter& a, std::default_sentinel_t) { return a.p == a.end; }
+    };
+    static_assert(std::bidirectional_iterator<bounded_iter>);
+    static_assert(std::sentinel_for<std::default_sentinel_t, bounded_iter>);
+
     // Builds a rigged conf, lets `rig` change its format strings, and reports whether the
     // timeio constructor rejected it (with an io_error). Only the construction sits inside
     // the try, so a VERIFY failure cannot pass for a rejection.
@@ -1354,6 +1388,50 @@ TEST(TimeioChar, AnAbsentMeridiemMatchesNothingRatherThanFailing)
     CheckGet<hh_mm_ss<seconds>, false, true, tz_level::none>(plain, "01:33:18 ", "%I:%M:%S %p", febit);
     CheckGet<hh_mm_ss<seconds>, false, true, tz_level::none>(plain, "01:33:18 XX", "%I:%M:%S %p",
                                                             ios_defs::strfailbit);
+}
+
+// %EY tries the era formats through a wrapper that can roll back, and the sentinel the caller
+// gave must still decide where the input ends. It used to be wrapped too, into a
+// value-initialized iterator: an iterator keeping its own end then read past it, and a
+// counted_iterator broke its same-sequence precondition (MSVC's debug iterators assert).
+TEST(TimeioChar, AnEraYearStopsAtTheSentinelItWasGiven)
+{
+    using namespace std::chrono;
+
+    auto conf = std::make_shared<rigged_conf>();
+    conf->m_eras = {one_era("%EC%Ey")};
+    const timeio<char> obj(conf);
+
+    const std::string full = "TE5";   // the era's fifth year: -32767 + (5 - 1)
+    const std::string cut  = "TE";    // no year after the era name, so the era format fails
+
+    {
+        time_parse_context<char> ctx;
+        auto r = obj.get(std::counted_iterator(full.data(), std::ssize(full)),
+                         std::default_sentinel, ctx, "%EY");
+        EXPECT_EQ(r.count(), 0);
+        EXPECT_EQ(ctx_to<year_month_day>(ctx).year(), year{-32763});
+    }
+    {
+        time_parse_context<char> ctx;
+        EXPECT_THROW((void)obj.get(std::counted_iterator(cut.data(), std::ssize(cut)),
+                                   std::default_sentinel, ctx, "%EY"),
+                     stream_error);
+    }
+    {
+        time_parse_context<char> ctx;
+        auto r = obj.get(bounded_iter{full.data(), full.data() + full.size()},
+                         std::default_sentinel, ctx, "%EY");
+        EXPECT_TRUE(r == std::default_sentinel);
+        EXPECT_EQ(ctx_to<year_month_day>(ctx).year(), year{-32763});
+    }
+    {
+        // Reading on past "TE" would surface as bounded_iter's out_of_range, not a parse error.
+        time_parse_context<char> ctx;
+        EXPECT_THROW((void)obj.get(bounded_iter{cut.data(), cut.data() + cut.size()},
+                                   std::default_sentinel, ctx, "%EY"),
+                     stream_error);
+    }
 }
 
 // A composite is a format indirection, not a fixed-size C buffer.  Supplying a

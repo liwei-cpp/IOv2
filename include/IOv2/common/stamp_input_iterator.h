@@ -16,6 +16,7 @@
 #include <IOv2/common/metafunctions.h>
 
 #include <compare>
+#include <concepts>
 #include <forward_list>
 #include <iterator>
 #include <stdexcept>
@@ -88,6 +89,23 @@ struct stamp_input_iterator<TIter>
         : m_internal(std::move(internal))
         , m_pos(0) {}
 
+    /**
+     * @lang{ZH}
+     * 以值初始化的底层迭代器构造。
+     *
+     * @warning 得到的不是末尾：双向迭代器值初始化后通常是奇异的，与它比较是未定义行为。要判断
+     *          是否到达末尾，直接写 `it == std::default_sentinel`，由下面的哨兵比较交给底层迭代器。
+     * @endif
+     *
+     * @lang{EN}
+     * Constructs from a value-initialized underlying iterator.
+     *
+     * @warning The result is not an end: a value-initialized bidirectional iterator is usually
+     *          singular, and comparing with it is undefined. To test for the end, write
+     *          `it == std::default_sentinel` and let the sentinel comparison below hand it to
+     *          the underlying iterator.
+     * @endif
+     */
     stamp_input_iterator(std::default_sentinel_t)
         : m_internal()
         , m_pos(0) {}
@@ -156,6 +174,28 @@ struct stamp_input_iterator<TIter>
     }
 
     friend bool operator==(const stamp_input_iterator& a, const stamp_input_iterator& b) { return a.m_internal == b.m_internal; }
+
+    /**
+     * @lang{ZH}
+     * 与底层迭代器的哨兵比较，转交给底层迭代器自己的 `==`。
+     *
+     * 哨兵不先转换成本类，所以 `std::default_sentinel`、`std::unreachable_sentinel` 以及底层
+     * 类型的末尾迭代器，都按底层迭代器的定义判断末尾。
+     * @endif
+     *
+     * @lang{EN}
+     * Compares with a sentinel of the underlying iterator, handing it to that iterator's own
+     * `==`.
+     *
+     * The sentinel is not converted to this class first, so `std::default_sentinel`,
+     * `std::unreachable_sentinel` and an end iterator of the underlying type all mark the end
+     * the way the underlying iterator defines it.
+     * @endif
+     */
+    template <typename TSent>
+        requires (!std::same_as<TSent, stamp_input_iterator> && std::sentinel_for<TSent, TIter>)
+    friend bool operator==(const stamp_input_iterator& a, const TSent& s) { return a.m_internal == s; }
+
     friend auto operator<=>(const stamp_input_iterator& a, const stamp_input_iterator& b)
         requires (std::random_access_iterator<TIter>) { return a.m_internal <=> b.m_internal; }
 
@@ -302,6 +342,20 @@ struct stamp_input_iterator<TIter>
     [[nodiscard]] stamp_input_iterator operator--(int) { stamp_input_iterator tmp = *this; --(*this); return tmp; }
 
     friend bool operator==(const stamp_input_iterator& a, const stamp_input_iterator& b) { return a.m_internal == b.m_internal; }
+
+    /**
+     * @lang{ZH}
+     * 与底层迭代器的哨兵比较，转交给底层迭代器自己的 `==`（同双向特化）。
+     * @endif
+     *
+     * @lang{EN}
+     * Compares with a sentinel of the underlying iterator, handing it to that iterator's own
+     * `==` (as in the bidirectional specialization).
+     * @endif
+     */
+    template <typename TSent>
+        requires (!std::same_as<TSent, stamp_input_iterator> && std::sentinel_for<TSent, TIter>)
+    friend bool operator==(const stamp_input_iterator& a, const TSent& s) { return a.m_internal == s; }
 
     /**
      * @lang{ZH}

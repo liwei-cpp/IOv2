@@ -56,6 +56,11 @@
   一项。此前驱逐在新项加入之后进行，又不在回滚范围内：调用方收到异常，新项却已插入，项数从此比
   容量多一。现在驱逐在新项加入哈希表之前进行，抛出时缓存不变；新项加入哈希表时抛出，新项不留下，
   被驱逐的项也不恢复。库里的键哈希与比较都不抛，不受影响。
+- `timeio::get` 解析 `%EY`（以及展开到它的 `%c`、`%x`、`%Ec`、`%Ex`）时，以调用方给的哨兵判断
+  输入结束。此前尝试纪元格式时把哨兵换成了值初始化的迭代器：自己记着末尾、在末尾与
+  `std::default_sentinel` 相等的迭代器会越过末尾继续读；`std::counted_iterator` 违反比较的前置
+  条件，MSVC 的调试迭代器在此断言。只在 locale 有纪元时发生，`ichannel_iterator` 与一对迭代器
+  不受影响。
 
 ### [2.0.0] - 2026-11-29
 
@@ -555,6 +560,13 @@ have no release line of their own.
   before the new item goes into the hash map and changes nothing if it throws; if adding the
   new item to the map throws, the item is not left in and the evicted one stays evicted. The
   library's own keys hash and compare without throwing, so it was not affected.
+- `timeio::get` parsing `%EY` (and `%c`, `%x`, `%Ec` or `%Ex`, which expand to it) tells the
+  end of the input by the sentinel the caller gave. Trying the era formats, it used to
+  replace the sentinel with a value-initialized iterator: an iterator that keeps its own end
+  and equals `std::default_sentinel` there read past it, and a `std::counted_iterator` broke
+  the precondition of its comparison, on which MSVC's debug iterators assert. This happened
+  only with a locale that has eras; `ichannel_iterator` and a pair of iterators were not
+  affected.
 
 ### [2.0.0] - 2026-11-29
 
