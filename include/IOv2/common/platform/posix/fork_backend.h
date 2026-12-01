@@ -79,7 +79,7 @@ inline void pin_image_of(const void* addr) noexcept
                 if (std::strncmp(seg->segname, SEG_TEXT, sizeof seg->segname) == 0
                     && target - (seg->vmaddr + slide) < seg->vmsize)
                 {
-                    if (header->filetype == MH_EXECUTABLE)
+                    if (header->filetype == MH_EXECUTE)
                         return;
                     // A failure leaves an error pending for the program's next dlerror(); drop it.
                     const char* name = ::_dyld_get_image_name(i);
