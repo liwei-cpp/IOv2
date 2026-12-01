@@ -117,6 +117,9 @@
   线程的代码页解读窄名字，此前报出的名字只在同一代码页的线程里认得：进程的 ANSI 代码页为 UTF-8 时
   （系统设置"Beta: 使用 Unicode UTF-8 提供全球语言支持"，或程序清单的 `activeCodePage`），初始
   locale 建不起来；以 1252 拼写的名字交给 `.utf8` 线程里的构造，CRT 视为无效参数而直接终止进程。
+- Windows 上，传给 `clocale_wrapper` 的窄名字含调用线程的代码页不允许的字节序列时，构造抛
+  `io_error`，不再由 CRT 当作无效参数而终止进程。名字一进来就照 CRT 的读法（调用线程的代码页，
+  `"C"` 下逐字节）转成宽字符，此后只用宽名字，复合名字的逐个类别检查也一样。
 
 ### [2.0.0] - 2026-11-29
 
@@ -703,6 +706,11 @@ have no release line of their own.
   UTF-8 for worldwide language support", or a manifest's `activeCodePage`) the initial
   locales could not be built, and the name spelled in code page 1252, handed to a constructor
   on a `.utf8` thread, was taken by the CRT for an invalid parameter that ended the process.
+- On Windows, a narrow name handed to `clocale_wrapper` with a byte sequence the calling
+  thread's code page does not allow makes the constructor throw `io_error`, where the CRT used
+  to take it for an invalid parameter and end the process. The name is widened on the way in
+  as the CRT reads it (with the calling thread's code page, byte for byte under `"C"`) and used
+  wide from then on, the per-category check of a composite name included.
 
 ### [2.0.0] - 2026-11-29
 
