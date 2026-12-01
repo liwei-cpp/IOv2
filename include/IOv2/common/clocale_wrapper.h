@@ -270,6 +270,11 @@ private:
  *          wrapper 必须比守卫活得久，其间也不得被赋值或移走，否则线程用着已释放的 locale，属于
  *          未定义行为。以临时量构造守卫在编译期即被拒绝。Windows 后端按名字切换，不受此影响，
  *          但这条要求在各平台都成立。
+ * @warning 同一线程上的守卫须按构造的逆序结束，即嵌套使用。每个守卫恢复的是它构造时线程所处的
+ *          locale：外层守卫先结束的话，内层守卫结束时会把线程放回外层 wrapper 的 locale，而那个
+ *          wrapper 按上一条只需比外层守卫活得久，此时可能已经销毁——POSIX 上线程便用着已释放的
+ *          locale；Windows 上线程则停在外层的 locale 与 per-thread 模式里。用 `std::optional`、
+ *          `std::unique_ptr` 等持有守卫、让它们不在作用域末尾结束时尤须注意。
  *
  * @par 示例
  * @code
@@ -295,6 +300,14 @@ private:
  *          which is undefined behavior. Constructing a guard from a temporary is rejected at
  *          compile time. The Windows backend switches by name and is not affected, but the
  *          requirement holds on every platform.
+ * @warning Guards on one thread have to end in the reverse order of their construction, that
+ *          is, nested. Each guard puts back the locale the thread had when it was constructed:
+ *          if an outer guard ends first, the inner one, ending, puts the thread back on the
+ *          outer wrapper's locale -- and that wrapper, needing by the warning above only to
+ *          outlive the outer guard, may be gone by then. On POSIX the thread then uses a freed
+ *          locale; on Windows it is left on the outer locale and in per-thread mode. Take care
+ *          when guards are held in a `std::optional`, a `std::unique_ptr` or the like, so that
+ *          they do not end at the end of a scope.
  *
  * @par Example
  * @code
