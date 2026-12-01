@@ -53,3 +53,101 @@
 - Windows CI 只跑 `windows-latest`，依赖 NLS 数据的行为在旧版 Windows 上测不到。
 - 刻意不做：宽字符输入命中字节键树里的非 ASCII 条目（需要转码；现有唯一用法时区树的键全是
   ASCII）。
+
+---
+
+## 第二轮（2026-11-30，基于 `53a5076d`）：`common/`
+
+范围：`include/IOv2/common/*.h`，调用链追进 `platform/` 后端与 `io/`、`facet/`、`locale/`；只看内存安全、
+UB、边界条件、明显逻辑 bug。五名审查员分文件并行，每条结论都有运行证据与阳性对照（ASan/UBSan/LSan、
+clang 的 TSan、valgrind；Windows 用 clang-cl + xwin 的真实静态 UCRT 在 Wine 下运行）。Windows 上与 locale
+名字有关的结论经探针分支 `probe/quc-user-default` 在 windows-latest（Server 2025）与 windows-2022 上确认，
+`/MD`、`/MT` 都跑。修复都在 PR #598。存疑项、未修改的范围外发现与未做完的方向留在仓库根目录
+的 `issues.md`。
+
+### 已修复
+
+14. **`stamp_input_iterator` 双向特化把 `default_sentinel` 换成值初始化的 `TIter{}`**，推翻条目 13。timeio
+    解析 `%EY` 时据此判断末尾：自己记着末尾、在末尾与 `default_sentinel` 相等的迭代器越界读（ASan
+    heap-buffer-overflow）；`counted_iterator` 违反比较的前置条件，MSVC 调试迭代器在第一次比较时断言。两个
+    特化加转发给底层迭代器的哨兵比较，timeio 直接传原哨兵；`default_sentinel_t` 构造留待 3.0 删除。用例
+    `StampInputIterator.ASentinelIsJudgedByTheWrappedIterator`、`TimeioChar.AnEraYearStopsAtTheSentinelItWasGiven`。
+15. **双向特化的 `rollback()` 用按 C++17 类别分派的 `std::advance`**：C++20 概念为双向、C++17 类别只是
+    input 的迭代器（按值返回的 `views::transform` 等）原地不动，开标准库断言时 abort；MSVC STL 按概念分派，
+    不受影响。改用 `std::ranges::advance`。用例 `StampInputIterator.RollbackStepsBackAViewIteratorReturningByValue`、
+    `TimeioChar.AFailedEraFormatRollsBackAViewIteratorToo`。
+16. **channel 特化的后置 `++`/`--` 返回的副本读到步进后的字符**：所有副本共用一个通道，`*it++` 取到下一个
+    字符，在最后一个字符上抛 `eof_error`。库内只有 timeio `%z` 的 `*rp++` 经纪元格式走到。`stamp_input_iterator`
+    注明供库内部使用；channel 特化的后置 `++` 改为返回 `void`，删去后置 `--`，不再声明 `iterator_category`
+    （只满足 C++20 的 `std::input_iterator`）；timeio 不再用后置 `++`。用例 `StampInputIterator.CategoryConsistency`、
+    `TimeioChar.AnEraFormatReadsAnOffsetFromAStreamToo`。
+17. **`lru_cache` 自移动赋值**：默认生成的移动赋值在 libstdc++ 上清空链表、保留哈希表，哈希表里的迭代器
+    指向已释放的节点，之后查找原有的键即释放后使用。移动赋值改为先查自赋值。用例
+    `LruCache.SelfMoveAssignmentKeepsContents`、`LruCache.MoveAssignmentOverAFilledCacheLeavesBothUsable`。
+18. **`lru_cache` 移动构造中途分配失败（仅 MSVC STL）**：MSVC 的 list 与 unordered_map 移动构造先分配后交换，
+    失败时源对象的哈希表指向已释放的节点。移动构造改为成员默认构造后与源交换；两个移动操作的 noexcept 条件
+    写明，libstdc++/libc++ 上仍是 noexcept。分配失败的路径只有探针（xwin + Wine），没写成用例（要替换全局
+    `operator new`）。
+19. **`lru_cache` 驱逐时键的 hash 或 `==` 抛出**：驱逐在新项加入之后、回滚范围之外，调用方收到异常时新项
+    已插入，缓存从此比容量多一项。驱逐挪进回滚范围、在新项加入哈希表之前；新项仍先拷进链表，参数引用将被
+    驱逐的项时也安全。用例 `LruCacheFaultInjection.AHashThrowingWhileFullKeepsTheCapacity`。
+20. **Windows：窄 `_create_locale` 拒绝长于 130 个字符的名字**，CRT 自己报出的复合名字建不成 wrapper（如
+    `setlocale(LC_ALL, ""); setlocale(LC_NUMERIC, "C")` 之后的名字，en_US 下 160 字符）。真机与 Wine 一致。
+    改为以宽名字创建、复制、切换 locale。用例 `ClocaleWrapperWindows.ALongCompositeNameBuilds`。
+21. **Windows：用户缺省 locale 的窄名字读不回时，以 `""` 构造的 wrapper 的 `name()` 报 `""`**，拷贝与守卫按
+    届时的用户缺省重新解析；同源的 `clocale_native_name` 返回读不回的名字，`ori_facet_buf` 把各类别的初始
+    locale 悄悄降成 `"C"`。Server 2025 上 quc 的窄名字是 `"K'iche' (Latin)_Guatemala.1252"`，真机确认；
+    windows-2022 上是 ASCII，不受影响。`name()` 按三条规则选 CRT 读得回的写法（CRT 的窄名字 → 调用方给的
+    名字 → BCP-47 名字，代码页 65001 时加 `.utf8`），每个候选都要读回成同一 locale、同一代码页；
+    `clocale_native_name` 用同一套规则。用例 `ClocaleWrapper.TheNativeNameBuildsALocale`；CI 的 windows-msvc
+    作业在 `Set-Culture quc-Latn-GT` 之后重跑 `ClocaleWrapper*` 与 `LocaleChar.InitialLocaleNames*`（`Set-Culture`
+    对之后启动的进程立即生效，真机确认）。
+22. **Windows：缺类别或含不认得类别的复合名字被接受**（探针中发现）。UCRT 的 `setlocale(LC_ALL, 复合名)`
+    只要一个类别认得就成功，其余类别沿用线程原来的 locale：quc 机器上 CRT 报出的复合名被悄悄建成 `"C"`，
+    `"LC_CTYPE=C"` 的结果随调用线程而变。后端自己校验五个类别各给一次、每个都认得，否则拒绝，与 glibc 一致。
+    quc 机器上 CRT 报出的复合名各类别都是读不回的窄名字，现在明确拒绝。用例
+    `ClocaleWrapperWindows.ACompositeNameGivesEveryCategoryOnce`。
+
+### 确认无误
+
+23. `prefix_tree`：d743cf73 的 ASCII 守卫与"存原始字符再放回"正确、完整——差分模糊（5 种键类型 × 7 种
+    输入类型 × 7 种迭代器形态，gcc 默认与 `-funsigned-char`、clang、libc++、clang-cl + MSVC STL），以修复前的
+    头文件为阳性对照；回退步数（少退一步的突变为阳性对照）；`add` 中途抛出（`bad_alloc`、值拷贝、hash 逐次
+    注入，LSan 干净，故意泄漏的突变为阳性对照）；向量构造的 nullptr、上界、空向量；并发 const 查找 TSan 干净
+    （并发 `add` 为阳性对照）。实测。
+24. `iochannel_defs.h`：五个前向声明与定义处的模板头、requires 子句逐字一致；单独包含能编译。
+25. `stamp_input_iterator` 的其余 stamp/rollback 语义（默认构造、拷贝各自记账、净步数为负、嵌套包装、移动后
+    的源、channel 走到末尾后 rollback）：探针 `bad=0`，libstdc++ 断言、libc++ hardening、MSVC 调试迭代器下都跑。
+26. `metafunctions.h` 全部概念与特征：约 70 条 static_assert，在 g++、clang（libstdc++ 与 libc++）、macOS
+    模拟、clang-cl、Linux clang `-fshort-wchar` 下都成立，有阳性对照。
+27. `copyable_mutex`：多线程加锁与"手动加代数后并发首次加锁"TSan 干净（去掉 refresh 锁、改 relaxed、去掉锁内
+    复查三个阳性对照都报）；真 fork 下子进程、孙进程多线程并发首次加锁不死锁、计数精确（去掉重建、裸
+    `std::mutex` 为阴性对照）；共享库模式下 fork 记录全进程一份，非 PIE 走 COPY 重定位时也是。TSan 在多线程
+    进程 fork 出的子进程里抑制一切报告，fork 子进程内的并发只能以手动加代数模拟。
+28. `copyable_atomic`：并发全操作与对活对象拷贝、移动、赋值 TSan 干净，拷贝构造那一次读能与 store 同步
+    （relaxed 对照报竞争）；六种 T 下全部特殊成员与操作 nothrow（static_assert）。
+29. `sing_temp`：02059df2 正确，并且顺带排除了"钩子内构造 init 无限递归"（修复前 ASan stack-overflow）；
+    注释允许的并发模式下 TSan 干净（钩子标志、计数改成非原子，以及修复前的头文件，都是阳性对照）。
+30. `clocale_wrapper`：e7da984a 删除的右值重载挡住全部临时量形式（18 种实参，gcc 与 clang），经左值引用
+    "洗白"的临时量属契约范围；拷贝与拷贝赋值强异常保证，`newlocale`/`duplocale`/`uselocale` 失败无泄漏
+    （`--wrap` 注入 + LSan，阳性对照）；本机 890 个 locale 全量往返；多线程共享同一 wrapper TSan 干净；
+    3ed0d3cc 逐行审 + Wine。
+31. `lru_cache`：插入阶段各抛点完整回滚（1680×4 例，加 rehash 800 例）；参数别名 5 种（get 拿到的指针被驱逐
+    后再读为阳性对照）；Capacity 边界；库内用法加锁、不移动、hash 与 `==` 不抛。涉及 `std::list` 的 TSan
+    探针必须用 libc++：libstdc++ 的链表指针改写在未插桩的 .so 里，阳性对照在 libstdc++ 上 0 警告。
+32. `defs.h`：`IOV2_HAS_CHRONO_TZDB` 在 libstdc++（含旧 ABI）、libc++ 21、MSVC STL 上与 tzdb 实际可用性
+    一致；`IOV2_NO_UNIQUE_ADDRESS` 在 clang-cl 上确实压缩空成员；异常类型的拷贝、移动都 nothrow，`what()`
+    的生命周期没有问题。实测。
+
+### 第一轮条目复核
+
+第一轮的条目 5–13 只有结论、没写验证方式，本轮全部用运行验证复核：
+
+- 条目 5、6（Wine + 真实静态 UCRT，`/MT` 与 `/MTd`）、7（故障注入 + LSan）、9（见 23）、11（见 28）：成立。
+- 条目 8：前提确实承重（越出前提即 TSan 报竞争、单例被析构两次），成立；launder 一半仍是读码。
+- 条目 10：内存序成立（见 27）；[basic.life] 一半仍是读码，libc++ 上各 mutex 的析构是否无副作用未核实。
+- 条目 12：只对插入阶段与非自移动成立，见 17–19。
+- 条目 13：推翻，见 14。
+- 第一轮「未覆盖」的"并发部分没跑 TSan"已做完（见 23、27–31）。
+- `checked-epoch-01.md` 的 #54–#55、#126 仍写 `istreambuf_iterator`/`sputbackc`，现在是
+  `ichannel_iterator`/`putbackc`，结论不变。
