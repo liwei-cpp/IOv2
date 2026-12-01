@@ -52,6 +52,10 @@
   表里的迭代器指向已释放的节点，之后查找原有的键即释放后使用。MSVC STL 上移动构造中途分配失败时，
   源对象也会留下这样的迭代器。现在移动构造先构造空对象再与源交换，移动赋值检查自赋值；两者在
   libstdc++ 与 libc++ 上为 `noexcept`。库里的 `lru_cache` 从不移动，不受影响。
+- `lru_cache` 已满时插入新项、驱逐最久未使用的项，若此时键的哈希或比较抛出异常，缓存不再永久多出
+  一项。此前驱逐在新项加入之后进行，又不在回滚范围内：调用方收到异常，新项却已插入，项数从此比
+  容量多一。现在驱逐在新项加入哈希表之前进行，抛出时缓存不变；新项加入哈希表时抛出，新项不留下，
+  被驱逐的项也不恢复。库里的键哈希与比较都不抛，不受影响。
 
 ### [2.0.0] - 2026-11-29
 
@@ -544,6 +548,13 @@ have no release line of their own.
   constructor now starts from an empty cache and swaps the contents in, and the move
   assignment checks for a self-move; both are `noexcept` on libstdc++ and libc++. The
   library's own `lru_cache`s are never moved, so it was not affected.
+- When a full `lru_cache` evicts for a new item and hashing or comparing a key throws, the
+  cache no longer stays one item over its capacity. The eviction used to come after the new
+  item was in, outside the rollback: the caller got the exception with the new item
+  inserted, and the cache held one item more than its capacity from then on. It now comes
+  before the new item goes into the hash map and changes nothing if it throws; if adding the
+  new item to the map throws, the item is not left in and the evicted one stays evicted. The
+  library's own keys hash and compare without throwing, so it was not affected.
 
 ### [2.0.0] - 2026-11-29
 

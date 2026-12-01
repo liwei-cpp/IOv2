@@ -194,6 +194,8 @@ public:
      * @param key 键
      * @param value 值
      * @return 如果插入了新项返回 true，如果键已存在返回 false
+     * @note 插入新项时若抛出异常（拷贝键或值、哈希、比较、分配内存），新项不会留在缓存里，缓存仍
+     *       一致且不超过容量；缓存已满时，最久未使用的项可能已被驱逐。
      * @endif
      *
      * @lang{EN}
@@ -205,6 +207,10 @@ public:
      * @param key The key
      * @param value The value
      * @return true if a new item was inserted, false if the key already existed
+     * @note If inserting a new item throws (copying the key or value, hashing, comparing,
+     *       allocating), the item is not left in the cache, which stays consistent and within
+     *       its capacity; when the cache was full, the least recently used item may have been
+     *       evicted.
      * @endif
      */
     [[nodiscard]] bool try_put(key_param_type key, val_param_type value)
@@ -218,21 +224,22 @@ public:
             return false;
         }
 
+        // The new item is copied in first, as value may refer to the item about to be evicted;
+        // the eviction comes inside the try, so a hash or == throwing there changes nothing.
         m_cache_list.emplace_front(key, value);
         try
         {
+            if (m_cache_list.size() > Capacity)
+            {
+                m_cache_map.erase(m_cache_list.back().first);
+                m_cache_list.pop_back();
+            }
             m_cache_map.insert({m_cache_list.front().first, m_cache_list.begin()});
         }
         catch (...)
         {
             m_cache_list.pop_front();
             throw;
-        }
-
-        if (m_cache_list.size() > Capacity)
-        {
-            m_cache_map.erase(m_cache_list.back().first);
-            m_cache_list.pop_back();
         }
 
         return true;
@@ -247,6 +254,7 @@ public:
      *
      * @param key 键
      * @param value 值
+     * @note 插入新项时若抛出异常，结果同 `try_put`。
      * @endif
      *
      * @lang{EN}
@@ -257,6 +265,7 @@ public:
      *
      * @param key The key
      * @param value The value
+     * @note If inserting a new item throws, the outcome is as for `try_put`.
      * @endif
      */
     void put(key_param_type key, val_param_type value)
@@ -272,21 +281,21 @@ public:
             return;
         }
 
+        // As in try_put: copied in first, evicted inside the try.
         m_cache_list.emplace_front(key, std::move(value));
         try
         {
+            if (m_cache_list.size() > Capacity)
+            {
+                m_cache_map.erase(m_cache_list.back().first);
+                m_cache_list.pop_back();
+            }
             m_cache_map.insert({m_cache_list.front().first, m_cache_list.begin()});
         }
         catch (...)
         {
             m_cache_list.pop_front();
             throw;
-        }
-
-        if (m_cache_list.size() > Capacity)
-        {
-            m_cache_map.erase(m_cache_list.back().first);
-            m_cache_list.pop_back();
         }
     }
 
