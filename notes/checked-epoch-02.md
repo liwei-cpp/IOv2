@@ -62,8 +62,9 @@
 UB、边界条件、明显逻辑 bug。五名审查员分文件并行，每条结论都有运行证据与阳性对照（ASan/UBSan/LSan、
 clang 的 TSan、valgrind；Windows 用 clang-cl + xwin 的真实静态 UCRT 在 Wine 下运行）。Windows 上与 locale
 名字有关的结论经探针分支 `probe/quc-user-default` 在 windows-latest（Server 2025）与 windows-2022 上确认，
-`/MD`、`/MT` 都跑。修复都在 PR #598。存疑项、未修改的范围外发现与未做完的方向留在仓库根目录
-的 `issues.md`。
+`/MD`、`/MT` 都跑。确认问题的修复都在 PR #598；五项存疑与调研中、审查中的范围外发现确认后修在
+PR #599–#602（条目 33–39），未做完的方向见本节末尾的「未覆盖」。各审查员的底稿与探针在 `.review/`（不入库）；
+存疑调研的探针在 `.review/tmp/main/doubt/`，macOS 真机探针在分支 `probe/macos-atfork`（run 46563336851）。
 
 ### 已修复
 
@@ -153,6 +154,17 @@ clang 的 TSan、valgrind；Windows 用 clang-cl + xwin 的真实静态 UCRT 在
     不定义 `_DARWIN_C_SOURCE`）；阳性对照在 glibc 上以不带映像句柄的 `__register_atfork` 模拟 Apple 的行为，子进程同样
     死于 SIGSEGV。
 
+以下一条是存疑 5，经 macOS 真机确认后修复，在 PR #602：
+
+39. **`sing_temp` 的每类型状态可见性分家**：单例指针 `s_instance`（069da699 起）与退出钩子是静态数据成员，计数、
+    `hook_ran` 与存储却是内联函数里的静态量。后者的可见性跟着内联函数走，在 `-fvisibility-inlines-hidden`（Xcode 的默认
+    设置）下每个模块各一份，前者不受影响：主程序与插件共用单例指针而各有计数，插件里的 init 析构时以为自己是最后一个，
+    析构主程序还在用的单例并把指针置空（macOS 真机只加这个开关就 SIGSEGV；Linux 上 clang 还要
+    `-fvisibility-inlines-hidden-static-local-var`，gcc 不复现）。五样状态全改为静态数据成员，存储借成员模板
+    `storage_of<T>` 推迟到 `T` 完整时实例化，于是链接时按同一套规则解析：要么全进程一份，要么每个模块一份。用例
+    `SingTempModules.APluginsInitLeavesTheProgramsSingletonAlone`（主程序与插件都以上述开关构建）；阳性对照用旧头文件，
+    插件的 init 走后主程序的 `get()` 成了空指针，随后段错误。
+
 ### 确认无误
 
 23. `prefix_tree`：d743cf73 的 ASCII 守卫与"存原始字符再放回"正确、完整——差分模糊（5 种键类型 × 7 种
@@ -196,3 +208,55 @@ clang 的 TSan、valgrind；Windows 用 clang-cl + xwin 的真实静态 UCRT 在
 - 第一轮「未覆盖」的"并发部分没跑 TSan"已做完（见 23、27–31）。
 - `checked-epoch-01.md` 的 #54–#55、#126 仍写 `istreambuf_iterator`/`sputbackc`，现在是
   `ichannel_iterator`/`putbackc`，结论不变。
+
+### 未覆盖
+
+**仍需真机**
+
+- **macOS**：`querylocale` 的返回值、Apple `newlocale(LC_ALL_MASK, "C", NULL)` 是否共享对象；libc++ 上各 mutex 的析构是否
+  无副作用（条目 10 的 [basic.life] 一半依赖于此）、`refresh_after_fork` 重建 `recursive_mutex` 抛 `system_error` 的路径。
+  （存疑 4、5 已在真机上确认并修复，见条目 38、39。）
+- **cl.exe**：本机只能用 clang-cl + xwin 的 MSVC STL / 静态 UCRT 替代，cl.exe 前端本身未验证。
+- **Windows 的 UTF-8 ANSI 代码页**（"Beta: 使用 Unicode UTF-8 提供全球语言支持"）：`name()` 规则里"代码页 65001 时加
+  `.utf8`"那一支没在这样的机器上跑过。
+
+**Windows 后端**
+
+- `clocale_enter_thread_mode` 的 `_wsetlocale(LC_ALL, nullptr)` 与 `clocale_create` 里读 LC_TIME 名字的
+  `_wsetlocale(LC_TIME, nullptr)`，返回值直接赋给 `std::wstring`，为 NULL 时是 UB。按 UCRT 实现只在其内部分配失败时
+  返回 NULL；只读码，需 hook `_malloc_crt` 注入验证。
+- 窄名字含 ANSI 可表示的高位字节（如 `Norwegian Bokmål` 的 0xE5）时，CRT 窄转宽用哪个代码页，决定了在别的线程 locale
+  下构造与复制会不会失败。Wine 上造不出前提。
+- Windows 共享库：`/MT` 下 exe 与 dll 各有一份 CRT 状态，`clocale_user`（内联，实例化在哪个模块）切换的 per-thread
+  locale 只对该模块的 CRT 生效；未查共享库构建用哪种运行库、facet 的 `_l`/非 `_l` 调用落在哪个模块。
+- quc 机器上 CRT 报出的复合名字各类别都是读不回的窄名字，条目 22 之后明确拒绝。若要接受，接口得收宽名字。
+
+**io / facet 层（未验证）**
+
+- channel 版 `prefix_tree::max_match` 走到输入结尾后把多读的字符放回，提取结束时仍按 `saw_eof` 置 eofbit
+  （`io/utilities/istream_operators.h:1410`），流里还有字符时 eofbit 已置上（如 `%Z` 读 "EST5"）。是预期语义还是放回后
+  应撤销，需结合 sread 的设计判断。
+- 读取中途通道抛异常（converter 有待报错误时 `is_eof` 为假、接下来的 `*b` 才抛）时，`max_match` 已消费的字符不放回。
+- 其它设备与转换器是否也有条目 35（`zlib_cvt`）那样的末尾误报：本轮查过 `code_cvt`、`newline_cvt`、vigenere、zlib；
+  `code_cvt_stdio`、`runtime_cvt` 包装后的组合、`std_device`（管道、终端）没查。
+- io 层的稳健性（条目 35 调研时提出，未做）：数值等提取在 `!= end` 之后解引用遇到 `eof_error` 时，按"输入结束"收尾，
+  而不是丢弃已解析的值。`zlib_cvt` 修好后库内已无此触发路径，只防转换器报错末尾的情形。
+- `stdin_root_cvt.h:312` 的 `std::distance`、`facet_helper.h:477` 的 `std::next`：迭代器类型是否有条目 15 那样
+  "C++20 概念与 C++17 类别不一致"的情形。
+- 外部模块在 `pthread_atfork` 子进程回调里使用 IOv2 的锁（先于 IOv2 的回调执行，代数尚未加一）时仍可能死锁，未写探针。
+
+**其它**
+
+- `sing_temp` 的存储全进程共用之后（条目 39），单例落在第一个定义它的模块里；那个模块若是插件、被卸载后别的模块还在用
+  这个单例，就会悬空。不加任何可见性开关的默认构建里存储本来就跨模块合并，这不是条目 39 带来的；库自己的单例所在的模块
+  在 macOS 上已不可卸载（条目 38），共享库模式下各模块都被钉住。
+- `defs.h:87` 向前兼容：libc++ 若删掉 `_LIBCPP_HAS_EXPERIMENTAL_TZDB`，`IOV2_HAS_CHRONO_TZDB` 安静变 0，且测试构建
+  `-Wundef -Werror` 下编译失败；libc++ 22/23 发布时复查。
+- 测试缺口：`prefix_tree` 缺"跨类型 channel 先部分匹配再放回"的用例；`lru_cache` 在 MSVC STL 上移动构造中途分配失败
+  （条目 18）只有探针 `.review/tmp/E/lru_move_fail.cpp`，没有用例。
+- 方法提示：涉及 `std::list`（可能还有 `std::map`/`set`）的 TSan 探针必须 `clang++ -stdlib=libc++`；TSan 在多线程进程
+  fork 出的子进程里抑制一切报告；GCC 15 在 `-O0` 时默认打开 libstdc++ 断言，要看"不开断言"的行为须加
+  `-D_GLIBCXX_NO_ASSERTIONS`；Wine 只在 wineserver 启动时读 `LANG`，且本机 glibc 没有 `quc_GT.UTF-8`，quc 用户缺省
+  只能在真机上用 `Set-Culture` 造；macOS 上的动态库行为（atfork、可见性）用分支 `probe/macos-atfork` 那样的
+  macos-latest 作业验证；本机没有的 SDK 头文件，假头文件要照真头文件逐字抄（条目 38 第一轮 CI 即因凭记忆写错名字而漏检）。
+- 刻意不做（承第一轮）：宽字符输入命中字节键树里的非 ASCII 条目。
