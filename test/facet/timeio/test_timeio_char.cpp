@@ -42,6 +42,7 @@
 #include <limits>
 #include <list>
 #include <memory>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -1432,6 +1433,39 @@ TEST(TimeioChar, AnEraYearStopsAtTheSentinelItWasGiven)
                                    std::default_sentinel, ctx, "%EY"),
                      stream_error);
     }
+}
+
+// %EY rolls back to where it started before trying the next era format. A view iterator that
+// returns by value is bidirectional by the C++20 concept yet reports input as its C++17
+// category, and std::advance, going by the latter, used to leave it where the failed format
+// had stopped -- so the next format started in the middle.
+TEST(TimeioChar, AFailedEraFormatRollsBackAViewIteratorToo)
+{
+    using namespace std::chrono;
+
+    auto conf = std::make_shared<rigged_conf>();
+    rigged_conf::era_entry first_year = one_era("%ECX");
+    first_year.from_year = 2019;
+    conf->m_eras = {one_era("%EC%Ey"), first_year};
+    const timeio<char> obj(conf);
+
+    // "%EC%Ey" reads "TE" and fails at "X"; "%ECX" then has to start over from "T".
+    const std::string in = "TEX";
+    EXPECT_EQ(CheckGet<year_month_day>(obj, in, "%EY", ios_defs::eofbit).year(), year{2019});
+
+    const auto by_value = [](char c) { return c; };
+    const std::list<char> lst(in.begin(), in.end());
+    const auto over_string = in | std::views::transform(by_value);
+    const auto over_list   = lst | std::views::transform(by_value);
+    static_assert(std::is_same_v<std::iterator_traits<decltype(over_list.begin())>::iterator_category,
+                                 std::input_iterator_tag>);
+    static_assert(std::bidirectional_iterator<decltype(over_list.begin())>);
+
+    time_parse_context<char> ctx1, ctx2;
+    EXPECT_TRUE(obj.get(over_string.begin(), over_string.end(), ctx1, "%EY") == over_string.end());
+    EXPECT_EQ(ctx_to<year_month_day>(ctx1).year(), year{2019});
+    EXPECT_TRUE(obj.get(over_list.begin(), over_list.end(), ctx2, "%EY") == over_list.end());
+    EXPECT_EQ(ctx_to<year_month_day>(ctx2).year(), year{2019});
 }
 
 // A composite is a format indirection, not a fixed-size C buffer.  Supplying a

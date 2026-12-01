@@ -11,6 +11,8 @@
 
 #include <cstddef>
 #include <iterator>
+#include <list>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -298,6 +300,38 @@ TEST(StampInputIterator, ASentinelIsJudgedByTheWrappedIterator)
     ++ch;
     EXPECT_TRUE(ch == std::default_sentinel);
     EXPECT_TRUE(ch == raw_t{});
+}
+
+// A view iterator returning by value is bidirectional (here random access) by the C++20
+// concept, but reports input as its C++17 category. Going by the latter, std::advance left it
+// where it stood instead of stepping back.
+TEST(StampInputIterator, RollbackStepsBackAViewIteratorReturningByValue)
+{
+    const auto by_value = [](char c) { return c; };
+
+    const std::string str = "abc";
+    const auto over_string = str | std::views::transform(by_value);
+    using string_it = decltype(over_string.begin());
+    static_assert(std::is_same_v<std::iterator_traits<string_it>::iterator_category,
+                                 std::input_iterator_tag>);
+    static_assert(std::random_access_iterator<string_it>);
+
+    IOv2::stamp_input_iterator s(over_string.begin());
+    ++s;
+    ++s;
+    s.rollback();
+    EXPECT_TRUE(s.internal() == over_string.begin());
+    EXPECT_EQ(*s, 'a');
+
+    // Bidirectional but not random access: stepping back goes through -- instead of -=.
+    const std::list<char> lst(str.begin(), str.end());
+    const auto over_list = lst | std::views::transform(by_value);
+    IOv2::stamp_input_iterator l(over_list.begin());
+    ++l;
+    ++l;
+    l.rollback();
+    EXPECT_TRUE(l.internal() == over_list.begin());
+    EXPECT_EQ(*l, 'a');
 }
 
 TEST(StampInputIterator, IchannelRollbackAndInternal)
