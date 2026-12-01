@@ -216,7 +216,7 @@ namespace
     {
 #if IOV2_TEST_WINDOWS
         (void)category;
-        return IOv2::clocale_wrapper("").name();
+        return IOv2::clocale_wrapper("").ctype_name();
 #else
         const std::string saved = std::setlocale(LC_ALL, nullptr);
         const char* name = std::setlocale(category, "");

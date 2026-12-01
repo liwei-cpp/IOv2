@@ -130,7 +130,7 @@ struct clocale_wrapper
 
     /**
      * @lang{ZH}
-     * 返回本 locale **解析后**的名字。
+     * 返回本 locale 的 `LC_CTYPE` 类别**解析后**的名字。
      *
      * 不是构造时的实参，而是 locale 自己报出的名字：以 `""` 构造时，返回的是当时查环境得到的
      * 具体名字（如 `"C.UTF-8"`）；别名按平台规范化（glibc 把 `"POSIX"` 报成 `"C"`）。返回值
@@ -157,7 +157,7 @@ struct clocale_wrapper
      * @endif
      *
      * @lang{EN}
-     * Return this locale's **resolved** name.
+     * Return the **resolved** name of this locale's `LC_CTYPE` category.
      *
      * Not the argument it was built from, but the name the locale reports for itself: for a
      * locale constructed from `""` it is the concrete name the environment resolved to at
@@ -190,19 +190,40 @@ struct clocale_wrapper
      * @throws io_error If this object is in a moved-from state.
      * @endif
      */
-    [[nodiscard]] std::string name() const
+    [[nodiscard]] std::string ctype_name() const
     {
         if (!c_locale)
-            throw io_error("clocale_wrapper::name: wrapper is in moved-from state");
+            throw io_error("clocale_wrapper::ctype_name: wrapper is in moved-from state");
 
         return detail::clocale_ctype_name(c_locale);
     }
 
     /**
      * @lang{ZH}
+     * 同 `ctype_name()`。
+     *
+     * @deprecated 改用 `ctype_name()`：名字取自 `LC_CTYPE` 一个类别，叫 `name` 容易误以为是整个
+     *             locale 的名字（复合 locale 时尤其不是）。3.0 删除。
+     * @endif
+     *
+     * @lang{EN}
+     * The same as `ctype_name()`.
+     *
+     * @deprecated Use `ctype_name()`: the name is `LC_CTYPE`'s alone, and `name` reads as the
+     *             name of the whole locale, which for a composite locale it is not. To be
+     *             removed in 3.0.
+     * @endif
+     */
+    [[deprecated("use ctype_name(): the name is LC_CTYPE's")]] [[nodiscard]] std::string name() const
+    {
+        return ctype_name();
+    }
+
+    /**
+     * @lang{ZH}
      * 本 locale 的窄字符编码是否为 UTF-8。
      *
-     * 看的是 `LC_CTYPE` 类别——编码由它决定，与 `name()` 相同。
+     * 看的是 `LC_CTYPE` 类别——编码由它决定，与 `ctype_name()` 相同。
      *
      * @note POSIX 上看 `nl_langinfo_l(CODESET, …)` 是否为 `"UTF-8"`；Windows 上看构造时保存的
      *       `LC_CTYPE` 代码页是否为 65001。`"C"` locale 在各平台上都不是 UTF-8。
@@ -214,7 +235,7 @@ struct clocale_wrapper
      * Whether this locale's narrow encoding is UTF-8.
      *
      * It is the `LC_CTYPE` category that is asked, the one that decides the encoding, as for
-     * `name()`.
+     * `ctype_name()`.
      *
      * @note On POSIX this is whether `nl_langinfo_l(CODESET, …)` is `"UTF-8"`; on Windows,
      *       whether the `LC_CTYPE` code page kept at construction is 65001. The `"C"` locale

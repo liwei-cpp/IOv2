@@ -21,6 +21,8 @@
 - `clocale_wrapper::handle()`：底层 C 库 locale 的句柄，供平台后端调用接受 locale 参数的函数。
   POSIX 上是 `locale_t`；Windows 上是库内部的结构体指针，只能交还给 IOv2 的后端。`ctype`、
   `collate`、`timeio` 的配置类与 `clocale_user` 改用它，不再是 `clocale_wrapper` 的友元。
+- `clocale_wrapper::ctype_name()`：本 locale 的 `LC_CTYPE` 类别解析后的名字，即原来 `name()`
+  报的那个，名字取自哪个类别从函数名上就看得出。
 
 #### 变更
 
@@ -38,6 +40,11 @@
   （`"LC_COLLATE=…;LC_CTYPE=…;…"`），否则抛 `io_error`，与 glibc 一致。此前 CRT 只要有一个类别认得
   就接受，缺的和不认得的类别沿用调用线程原来的 locale：`"LC_CTYPE=C"` 的结果随调用线程而变，
   含不认得类别的名字悄悄得到别的 locale。
+
+#### 废弃
+
+- `clocale_wrapper::name()`：改用 `ctype_name()`，两者相同。名字只取自 `LC_CTYPE` 一个类别，叫
+  `name` 容易误以为是整个 locale 的名字。已标为 `[[deprecated]]`，计划在 3.0 中删除。
 
 #### 修复
 
@@ -554,6 +561,8 @@ have no release line of their own.
   `locale_t`; on Windows it points to the library's own structure and is of use only to
   IOv2's backends. The `ctype`, `collate` and `timeio` configuration classes and
   `clocale_user` use it, and are no longer friends of `clocale_wrapper`.
+- `clocale_wrapper::ctype_name()`: the resolved name of this locale's `LC_CTYPE` category,
+  the one `name()` reported, now saying in its own name which category that is.
 
 #### Changed
 
@@ -578,6 +587,12 @@ have no release line of their own.
   known, leaving the missing and unknown ones as the calling thread had them: what
   `"LC_CTYPE=C"` gave depended on the calling thread, and a name with an unknown category
   quietly got another locale.
+
+#### Deprecated
+
+- `clocale_wrapper::name()`: use `ctype_name()`, which is the same. The name is
+  `LC_CTYPE`'s alone, and `name` reads as the name of the whole locale. Marked
+  `[[deprecated]]`; to be removed in 3.0.
 
 #### Fixed
 

@@ -837,7 +837,7 @@ TEST(IoObjectsWchar, SwitchCodeResolvesTheEmptyNameAtTheCallAndKeepsTheConcreteO
     sys::set_env("LC_ALL", kGbk);
     IOv2::wcin.switch_code("");
 #if IOV2_TEST_WINDOWS
-    EXPECT_EQ(IOv2::wcin.code(), IOv2::clocale_wrapper("").name());
+    EXPECT_EQ(IOv2::wcin.code(), IOv2::clocale_wrapper("").ctype_name());
 #else
     EXPECT_EQ(IOv2::wcin.code(), kGbk);
 #endif

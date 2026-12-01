@@ -110,17 +110,17 @@ TEST(ClocaleWrapper, ANameWithAnEmbeddedNulIsRejected)
     EXPECT_THROW((void)clocale_wrapper(std::string("C\0", 2)), io_error);
 }
 
-// name() reports the locale's own resolved LC_CTYPE name, which is what lets it stand
+// ctype_name() reports the locale's own resolved LC_CTYPE name, which is what lets it stand
 // in for the string the wrapper was built from: "" is a lookup rather than a name and
 // comes back concrete, and whatever comes back builds the same locale again. What an
 // alias comes back as is the C library's call; the per-platform cases below pin it.
 TEST(ClocaleWrapper, NameReportsTheResolvedLocale)
 {
-    EXPECT_EQ(clocale_wrapper("C").name(), "C");
+    EXPECT_EQ(clocale_wrapper("C").ctype_name(), "C");
 
-    const std::string resolved = clocale_wrapper("").name();
+    const std::string resolved = clocale_wrapper("").ctype_name();
     EXPECT_FALSE(resolved.empty());
-    EXPECT_EQ(clocale_wrapper(resolved).name(), resolved);
+    EXPECT_EQ(clocale_wrapper(resolved).ctype_name(), resolved);
 }
 
 // The default ori_facet_buf falls back on when no variable names a locale. It has to be a
@@ -130,9 +130,9 @@ TEST(ClocaleWrapper, NameReportsTheResolvedLocale)
 TEST(ClocaleWrapper, TheNativeNameBuildsALocale)
 {
     const std::string native = detail::clocale_native_name(LC_CTYPE);
-    EXPECT_EQ(clocale_wrapper(native).name(), native);
+    EXPECT_EQ(clocale_wrapper(native).ctype_name(), native);
 #if IOV2_TEST_WINDOWS
-    EXPECT_EQ(native, clocale_wrapper("").name());
+    EXPECT_EQ(native, clocale_wrapper("").ctype_name());
 #endif
 }
 
@@ -142,13 +142,34 @@ TEST(ClocaleWrapper, TheNativeNameBuildsALocale)
 TEST(ClocaleWrapper, NameSurvivesCopyAndMove)
 {
     clocale_wrapper loc1("C");
-    const std::string name = loc1.name();
+    const std::string name = loc1.ctype_name();
     clocale_wrapper loc2(loc1);
-    EXPECT_EQ(loc2.name(), name);
+    EXPECT_EQ(loc2.ctype_name(), name);
 
     clocale_wrapper loc3(std::move(loc1));
-    EXPECT_EQ(loc3.name(), name);
-    EXPECT_THROW((void)loc1.name(), io_error);
+    EXPECT_EQ(loc3.ctype_name(), name);
+    EXPECT_THROW((void)loc1.ctype_name(), io_error);
+}
+
+// name(), deprecated until 3.0 removes it, is ctype_name() under its old name.
+TEST(ClocaleWrapper, TheDeprecatedNameIsCtypeName)
+{
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#else
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+    clocale_wrapper loc("C");
+    EXPECT_EQ(loc.name(), loc.ctype_name());
+    clocale_wrapper moved(std::move(loc));
+    EXPECT_THROW((void)loc.name(), io_error);
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#else
+#pragma GCC diagnostic pop
+#endif
 }
 
 // is_utf8() is asked of the locale, not read off the spelling of its name: "C" has no
@@ -217,8 +238,8 @@ TEST(ClocaleWrapperGlibc, PosixIsReportedAsC)
 {
 #if IOV2_TEST_LINUX_GLIBC
     const clocale_wrapper loc("POSIX");
-    EXPECT_EQ(loc.name(), "C");
-    EXPECT_EQ(clocale_wrapper(loc).name(), "C");
+    EXPECT_EQ(loc.ctype_name(), "C");
+    EXPECT_EQ(clocale_wrapper(loc).ctype_name(), "C");
 #else
     GTEST_SKIP() << "glibc's normalization of locale names";
 #endif
@@ -265,9 +286,9 @@ TEST(ClocaleWrapperMacos, PosixIsReportedAsPosix)
 {
 #if IOV2_TEST_MACOS
     const clocale_wrapper loc("POSIX");
-    EXPECT_EQ(loc.name(), "POSIX");
-    EXPECT_EQ(clocale_wrapper(loc).name(), "POSIX");
-    EXPECT_EQ(clocale_wrapper(loc.name()).name(), "POSIX");
+    EXPECT_EQ(loc.ctype_name(), "POSIX");
+    EXPECT_EQ(clocale_wrapper(loc).ctype_name(), "POSIX");
+    EXPECT_EQ(clocale_wrapper(loc.ctype_name()).ctype_name(), "POSIX");
 #else
     GTEST_SKIP() << "Apple libc's spelling of locale names";
 #endif
@@ -281,8 +302,8 @@ TEST_F(ClocaleWrapperMacosEnv, ACtypeOnlyLocaleNameBuildsNoWrapper)
 #if IOV2_TEST_MACOS
     ::setenv("LC_CTYPE", "UTF-8", 1);
     const clocale_wrapper loc("");
-    EXPECT_EQ(loc.name(), "UTF-8");
-    EXPECT_THROW((void)clocale_wrapper(loc.name()), io_error);
+    EXPECT_EQ(loc.ctype_name(), "UTF-8");
+    EXPECT_THROW((void)clocale_wrapper(loc.ctype_name()), io_error);
 #else
     GTEST_SKIP() << "Apple libc's LC_CTYPE-only UTF-8 locale";
 #endif
@@ -315,9 +336,9 @@ TEST(ClocaleWrapperWindows, NameIsTheCrtSpelling)
 {
 #if IOV2_TEST_WINDOWS
     const clocale_wrapper loc(kGerman);
-    EXPECT_EQ(loc.name(), kGerman);
-    EXPECT_EQ(clocale_wrapper(loc).name(), kGerman);
-    EXPECT_EQ(clocale_wrapper(loc.name()).name(), kGerman);
+    EXPECT_EQ(loc.ctype_name(), kGerman);
+    EXPECT_EQ(clocale_wrapper(loc).ctype_name(), kGerman);
+    EXPECT_EQ(clocale_wrapper(loc.ctype_name()).ctype_name(), kGerman);
 #else
     GTEST_SKIP() << "the CRT's locale names";
 #endif
@@ -331,10 +352,10 @@ TEST(ClocaleWrapperWindows, ALocaleTheCrtCannotNameBackStillBuilds)
 {
 #if IOV2_TEST_WINDOWS
     const clocale_wrapper loc("quc");
-    const std::string name = loc.name();
+    const std::string name = loc.ctype_name();
     EXPECT_TRUE(name == "quc" || name == "K'iche'_Guatemala.1252") << name;
-    EXPECT_EQ(clocale_wrapper(loc).name(), name);
-    EXPECT_EQ(clocale_wrapper(name).name(), name);
+    EXPECT_EQ(clocale_wrapper(loc).ctype_name(), name);
+    EXPECT_EQ(clocale_wrapper(name).ctype_name(), name);
     EXPECT_NO_THROW({ const clocale_user user(loc); });
 #else
     GTEST_SKIP() << "the CRT's locale names";
@@ -352,9 +373,9 @@ TEST(ClocaleWrapperWindows, ALongCompositeNameBuilds)
                                   "LC_TIME=German_Germany.1252";
     ASSERT_GT(composite.size(), 130U);
     const clocale_wrapper loc(composite);
-    EXPECT_EQ(loc.name(), kGerman);
+    EXPECT_EQ(loc.ctype_name(), kGerman);
     const clocale_wrapper copy(loc);
-    EXPECT_EQ(copy.name(), kGerman);
+    EXPECT_EQ(copy.ctype_name(), kGerman);
     std::thread t([&] {
         const clocale_user user(copy);
         EXPECT_EQ(thread_locale(), composite);
@@ -374,7 +395,7 @@ TEST(ClocaleWrapperWindows, ACompositeNameGivesEveryCategoryOnce)
 #if IOV2_TEST_WINDOWS
     const clocale_wrapper numeric("LC_COLLATE=C;LC_CTYPE=C;LC_MONETARY=C;"
                                   "LC_NUMERIC=German_Germany.1252;LC_TIME=C");
-    EXPECT_EQ(numeric.name(), "C");
+    EXPECT_EQ(numeric.ctype_name(), "C");
     std::thread t([&] {
         const clocale_user user(numeric);
         EXPECT_EQ(decimal_point(), ',');
