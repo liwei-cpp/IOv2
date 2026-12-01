@@ -110,7 +110,7 @@ class prefix_tree   // NOLINT(bugprone-exception-escape)
 
         node(const node&) = delete;
         node& operator=(const node&) = delete;
-        node(node&&) = default;
+        node(node&&) = default;   // NOLINT(bugprone-exception-escape): as for prefix_tree above
         node& operator=(node&&) = default;
 
         // Taken apart through a worklist: the implicit destructor recursed once per character,
