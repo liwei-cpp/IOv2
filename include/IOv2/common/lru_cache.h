@@ -77,6 +77,9 @@ class lru_cache
 {
     static_assert(Capacity > 0, "Capacity must be greater than 0");
 
+    using list_type = std::list<std::pair<TK, TV>>;
+    using map_type  = std::unordered_map<TK, typename list_type::iterator>;
+
 public:
     using key_param_type = std::conditional_t<is_small_type_v<TK>, TK, const TK&>;
     using val_param_type = std::conditional_t<is_small_type_v<TV>, TV, const TV&>;
@@ -85,8 +88,30 @@ public:
     lru_cache() = default;
     lru_cache(const lru_cache&) = delete;
     lru_cache& operator=(const lru_cache&) = delete;
-    lru_cache(lru_cache&&) = default;
-    lru_cache& operator=(lru_cache&&) = default;
+    // The members are built empty before val is touched: MSVC STL allocates in their default
+    // constructors, and a failure there leaves val intact. Swapping then allocates nothing and
+    // keeps the map's iterators into the list valid.
+    lru_cache(lru_cache&& val)
+        noexcept(std::is_nothrow_default_constructible_v<list_type> &&
+                 std::is_nothrow_default_constructible_v<map_type> &&
+                 std::is_nothrow_swappable_v<list_type> &&
+                 std::is_nothrow_swappable_v<map_type>)
+    {
+        m_cache_map.swap(val.m_cache_map);
+        m_cache_list.swap(val.m_cache_list);
+    }
+
+    // Defaulted, a self-move on libstdc++ would empty the list and keep the map's iterators.
+    lru_cache& operator=(lru_cache&& val)
+        noexcept(std::is_nothrow_move_assignable_v<list_type> &&
+                 std::is_nothrow_move_assignable_v<map_type>)
+    {
+        if (this == &val)
+            return *this;
+        m_cache_map = std::move(val.m_cache_map);
+        m_cache_list = std::move(val.m_cache_list);
+        return *this;
+    }
     ~lru_cache() = default;
 
     /**
@@ -266,7 +291,7 @@ public:
     }
 
 private:
-    std::list<std::pair<TK, TV>> m_cache_list;
-    std::unordered_map<TK, typename std::list<std::pair<TK, TV>>::iterator> m_cache_map;
+    list_type m_cache_list;
+    map_type m_cache_map;
 };
 }

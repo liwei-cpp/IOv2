@@ -48,6 +48,10 @@
   判断，结果取决于 `char` 有无符号：`char` 无符号的平台上 U+00C3 U+00A9（"Ã©"）、Windows 的
   `wchar_t` 输入里 U+FFC3 U+FFA9 都会匹配上以 UTF-8 存储的键 "é"。库里以字节为键、拿别的字符类型
   来查的只有时区树，它的键全是 ASCII，行为不变。
+- `lru_cache` 自移动赋值不再出错。此前默认生成的移动赋值在 libstdc++ 上会清空链表而保留哈希表，
+  表里的迭代器指向已释放的节点，之后查找原有的键即释放后使用。MSVC STL 上移动构造中途分配失败时，
+  源对象也会留下这样的迭代器。现在移动构造先构造空对象再与源交换，移动赋值检查自赋值；两者在
+  libstdc++ 与 libc++ 上为 `noexcept`。库里的 `lru_cache` 从不移动，不受影响。
 
 ### [2.0.0] - 2026-11-29
 
@@ -533,6 +537,13 @@ have no release line of their own.
   "é" stored in UTF-8, and so did U+FFC3 U+FFA9 in Windows `wchar_t` input. The only
   byte-keyed tree the library looks up with another character type is the time-zone tree,
   whose keys are all ASCII, so nothing changes there.
+- A self-move assignment of an `lru_cache` no longer goes wrong. Defaulted, on libstdc++ it
+  emptied the list and kept the hash map, whose iterators then pointed at freed nodes, so
+  looking up a key it held was a use after free. On MSVC STL an allocation failing midway
+  through the move constructor left the source with such iterators as well. The move
+  constructor now starts from an empty cache and swaps the contents in, and the move
+  assignment checks for a self-move; both are `noexcept` on libstdc++ and libc++. The
+  library's own `lru_cache`s are never moved, so it was not affected.
 
 ### [2.0.0] - 2026-11-29
 
