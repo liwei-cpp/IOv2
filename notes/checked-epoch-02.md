@@ -108,6 +108,19 @@ clang 的 TSan、valgrind；Windows 用 clang-cl + xwin 的真实静态 UCRT 在
     quc 机器上 CRT 报出的复合名各类别都是读不回的窄名字，现在明确拒绝。用例
     `ClocaleWrapperWindows.ACompositeNameGivesEveryCategoryOnce`。
 
+以下两条本轮先列为存疑，调研确认后修复，在 PR #599：
+
+33. **`prefix_tree` 超长键使析构递归爆栈**：`add`、`max_match` 是循环，`node` 的析构却按键长逐层递归。`timeio` 的
+    星期名、月份名、纪元名等都存在这种树里，派生 `timeio_conf` 给出很长的名字即可触发（端到端探针）：Linux 8 MB
+    栈 `-O0` 在 1 万–4 万字符之间崩、`-O2` 在 4 万–20 万之间；Windows 1 MB 栈 `/Od` 在 1000–1500 之间。真实
+    locale 的数据远到不了。`node` 改为用工作表循环释放，工作表扩容失败时剩下的退回递归。用例
+    `PrefixTree.ALongKeyIsTakenApartWithoutDeepRecursion`（子进程里、256 KB 栈的线程中，经移动赋值与析构拆两条
+    5 万字符的分支；为此 `support/platform.h` 加了 `run_with_stack`）。
+34. **`clocale_user` 守卫非 LIFO 结束时，线程落在已释放的 locale 上**：守卫只记构造时线程所处的状态。外层守卫先
+    结束、外层 wrapper 随后销毁时，内层守卫结束把线程放回已释放的 `locale_t`（POSIX 上 valgrind 实测）；Windows
+    上线程停在外层的 locale 与 per-thread 模式里。属于契约缺口，库内用法都是嵌套的，不触发。类注释补"同一线程上的
+    守卫须按构造的逆序结束"。
+
 ### 确认无误
 
 23. `prefix_tree`：d743cf73 的 ASCII 守卫与"存原始字符再放回"正确、完整——差分模糊（5 种键类型 × 7 种
