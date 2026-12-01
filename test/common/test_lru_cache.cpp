@@ -42,12 +42,34 @@ namespace
         int val;
         char padding[128];
     };
+
+    // Fault injection: hashing throws on the throw_at-th call.
+    struct HashThrowingKey
+    {
+        int val;
+        static inline int hash_count = 0;
+        static inline int throw_at = -1;
+
+        bool operator==(const HashThrowingKey&) const = default;
+    };
 }
 
 template <>
 struct std::hash<ThrowingKey>
 {
     std::size_t operator()(const ThrowingKey& k) const { return hash<int>{}(k.val); }
+};
+
+template <>
+struct std::hash<HashThrowingKey>
+{
+    std::size_t operator()(const HashThrowingKey& k) const
+    {
+        if (HashThrowingKey::throw_at != -1
+            && ++HashThrowingKey::hash_count >= HashThrowingKey::throw_at)
+            throw std::runtime_error("Simulated hash failure");
+        return hash<int>{}(k.val);
+    }
 };
 
 TEST(LruCache, Basic)
@@ -266,19 +288,25 @@ TEST(LruCache, MoveAssignmentOverAFilledCacheLeavesBothUsable)
     EXPECT_EQ(*s7, 700);
 }
 
-// ThrowingKey's trip wire is static, so a case that left it armed would derail
-// whichever case ran next. The fixture disarms it on both sides instead of
+// The keys' trip wires are static, so a case that left one armed would derail
+// whichever case ran next. The fixture disarms them on both sides instead of
 // trusting each case to clean up after itself.
 class LruCacheFaultInjection : public ::testing::Test
 {
 protected:
-    void SetUp() override { arm(-1); }
-    void TearDown() override { arm(-1); }
+    void SetUp() override { arm(-1); arm_hash(-1); }
+    void TearDown() override { arm(-1); arm_hash(-1); }
 
     static void arm(int throw_at)
     {
         ThrowingKey::copy_count = 0;
         ThrowingKey::throw_at = throw_at;
+    }
+
+    static void arm_hash(int throw_at)
+    {
+        HashThrowingKey::hash_count = 0;
+        HashThrowingKey::throw_at = throw_at;
     }
 };
 
@@ -325,4 +353,45 @@ TEST_F(LruCacheFaultInjection, TryPutRollsBackWhenTheMapInsertThrows)
     arm(-1);
 
     EXPECT_FALSE(cache.get(ThrowingKey(2)).has_value());
+}
+
+// A full cache evicts, and evicting hashes the victim's key. That used to come after the new
+// item was in, outside the try: a hash throwing there left the new item in, and the cache one
+// past its capacity for good. Whichever hash throws now, the new key is not left in and the
+// capacity holds.
+TEST_F(LruCacheFaultInjection, AHashThrowingWhileFullKeepsTheCapacity)
+{
+    for (const bool use_put : {true, false})
+        for (int n = 1; n <= 8; ++n)
+        {
+            SCOPED_TRACE(std::string(use_put ? "put" : "try_put") + ", hash #" + std::to_string(n));
+            lru_cache<HashThrowingKey, int, 2> cache;
+            cache.put({1}, 10);
+            cache.put({2}, 20);
+
+            arm_hash(n);
+            bool threw = false;
+            try
+            {
+                if (use_put)
+                    cache.put({3}, 30);
+                else
+                    (void)cache.try_put({3}, 30);
+            }
+            catch (const std::runtime_error&) { threw = true; }
+            arm_hash(-1);
+
+            const auto present = [&](int k) { return cache.get({k}).has_value() ? 1 : 0; };
+            if (threw)
+            {
+                EXPECT_EQ(present(3), 0);
+            }
+            EXPECT_LE(present(1) + present(2) + present(3), 2);
+
+            // Still a working cache of two.
+            cache.put({4}, 40);
+            cache.put({5}, 50);
+            EXPECT_EQ(present(1) + present(2) + present(3) + present(4) + present(5), 2);
+            EXPECT_EQ(cache.get({5}).value_or(-1), 50);
+        }
 }
