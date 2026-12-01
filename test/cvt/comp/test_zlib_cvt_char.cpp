@@ -118,7 +118,8 @@ namespace
     // A copy taken mid-stream has to carry the compressor state with it: from the
     // fork on, the original and the copy see the same remaining input and must
     // produce the same output. `fork` is what makes the second converter -- copy
-    // construction in one case, copy assignment in the other.
+    // construction in one case, copy assignment in the other. The reader asks
+    // is_eof() first, which decompresses a character ahead; the copy takes that too.
     template <typename T, typename Fork>
     void expect_fork_matches_original(T& obj, Fork fork)
     {
@@ -147,6 +148,7 @@ namespace
         std::string out_buf2(kSize - 1026, '\0');
 
         EXPECT_EQ(reader.get(out_buf1.data(), 1026), 1026u);
+        EXPECT_FALSE(reader.is_eof());
         T forked = fork(reader);
 
         EXPECT_EQ(reader.get(out_buf1.data() + 1026, kSize - 1026), kSize - 1026);
@@ -158,7 +160,8 @@ namespace
 
     // Moving mid-stream leaves the source empty and the target holding the whole
     // stream, so the transfer is checked by finishing the stream through the
-    // target alone. `transfer` is move construction or move assignment.
+    // target alone. `transfer` is move construction or move assignment. As above,
+    // the character is_eof() decompressed ahead goes along.
     template <typename T, typename Transfer>
     void expect_move_carries_the_stream(T& obj, Transfer transfer)
     {
@@ -180,6 +183,7 @@ namespace
 
         std::string out_buf(kSize, '\0');
         EXPECT_EQ(reader.get(out_buf.data(), 1026), 1026u);
+        EXPECT_FALSE(reader.is_eof());
         T moved = transfer(reader);
 
         EXPECT_EQ(moved.get(out_buf.data() + 1026, kSize - 1026), kSize - 1026);
@@ -833,4 +837,64 @@ TEST(ZlibCvt, InflatesFromAReadOnlyFileDevice)
     std::string out_buf(4200, '\0');
     EXPECT_EQ(obj.get(out_buf.data(), 4200), kSize);
     EXPECT_EQ(out_buf.substr(0, kSize), s_e_lit);
+}
+
+// Read a character at a time, the last one goes out before zlib has seen the
+// stream's trailer, which is still below. is_eof() decompresses ahead to find
+// out, so it is true right after the last character; before that, the character
+// it decompressed comes out of the next get().
+TEST(ZlibCvt, IsEofIsTrueRightAfterTheLastCharacter)
+{
+    Comp::zlib_cvt decomp{rb_root_cvt{mem_device(compressed_hello())}, 6};
+    EXPECT_EQ(decomp.bos(), io_status::input);
+    decomp.main_cont_beg();
+
+    std::string out;
+    char c = 0;
+    while (!decomp.is_eof())
+    {
+        ASSERT_EQ(decomp.get(&c, 1), 1u);
+        out += c;
+        ASSERT_LE(out.size(), 5u);
+    }
+    EXPECT_EQ(out, "hello");
+    EXPECT_EQ(decomp.get(&c, 1), 0u);
+}
+
+// 2000 copies of one letter compress to a few back-references, each giving
+// hundreds of characters. Cut eight bytes short, the layer below runs dry while
+// zlib still has characters to give, and after them the stream just stops. Being
+// used up below is not the end: reading until is_eof() ends in a cvt_error.
+TEST(ZlibCvt, IsEofIsFalseOnATruncatedStream)
+{
+    std::string compressed;
+    {
+        Comp::zlib_cvt comp{rb_root_cvt{mem_device("")}, 6};
+        EXPECT_EQ(comp.bos(), io_status::output);
+        comp.main_cont_beg();
+        const std::string text(2000, 'x');
+        comp.put(text.data(), text.size());
+        auto [dev, err] = comp.detach();
+        ASSERT_FALSE(err);
+        compressed = dev.str();
+    }
+    compressed.resize(compressed.size() - 8);
+
+    Comp::zlib_cvt decomp{rb_root_cvt{mem_device(compressed)}, 6};
+    EXPECT_EQ(decomp.bos(), io_status::input);
+    decomp.main_cont_beg();
+
+    std::size_t n = 0;
+    char c = 0;
+    try
+    {
+        while (!decomp.is_eof())
+        {
+            ASSERT_EQ(decomp.get(&c, 1), 1u);
+            ++n;
+        }
+        ADD_FAILURE() << "is_eof() after " << n << " characters of a truncated stream";
+    }
+    catch (const cvt_error&) {}
+    EXPECT_LT(n, 2000u);
 }

@@ -632,3 +632,35 @@ TEST(ZlibCvtWchar, IsEofLatchesAtStreamEnd)
     EXPECT_TRUE(decomp.is_eof());
     EXPECT_EQ(decomp.get(buf, 64), 0u);
 }
+
+// Read a character at a time, the last one goes out before zlib has seen the
+// stream's trailer. is_eof() decompresses a whole wchar_t ahead to find out, so
+// it is true right after the last character.
+TEST(ZlibCvtWchar, IsEofIsTrueRightAfterTheLastCharacter)
+{
+    std::string compressed;
+    {
+        WcharCvt comp{rb_root_cvt{mem_device("")}, 6};
+        comp.bos();
+        comp.main_cont_beg();
+        comp.put(L"hi", 2);
+        auto [dev, err] = comp.detach();
+        ASSERT_FALSE(err);
+        compressed = dev.str();
+    }
+
+    WcharCvt decomp{rb_root_cvt{mem_device(compressed)}, 6};
+    EXPECT_EQ(decomp.bos(), io_status::input);
+    decomp.main_cont_beg();
+
+    std::wstring out;
+    wchar_t c = 0;
+    while (!decomp.is_eof())
+    {
+        ASSERT_EQ(decomp.get(&c, 1), 1u);
+        out += c;
+        ASSERT_LE(out.size(), 2u);
+    }
+    EXPECT_EQ(out, L"hi");
+    EXPECT_EQ(decomp.get(&c, 1), 0u);
+}

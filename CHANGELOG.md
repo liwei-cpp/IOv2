@@ -85,6 +85,12 @@
 - `prefix_tree` 析构时不再按键长递归。此前每个字符要几层栈帧，很长的键会让析构爆栈、进程终止：Linux
   默认栈下键长几万字符，Windows 1 MB 栈的调试构建下一千多个字符就够了。`timeio` 的星期名、月份名、纪元
   名等都以它为表，派生 `timeio_conf` 给出这样长的名字即可触发；真实 locale 的数据远不到这个长度。
+- `zlib_cvt` 在最后一个字符之后即报到达末尾，压缩流被截断时报错。此前要等 zlib 处理完流尾才知道
+  流已结束，而交出最后一个字符时流尾往往还在下层：`is_eof()` 报未到末尾，`istream >> int` 读以
+  `"123"` 结尾的压缩流时读不到值、只置 eofbit，`ichannel_iterator` 走不到哨兵、在不存在的字符上抛
+  `eof_error`。反过来，下层读空时 zlib 里可能还有字符，流也可能被截断，`is_eof()` 却报到达末尾：
+  截断的流读到中途悄悄结束。现在 `is_eof()` 往前解压一个字符来判断，解出的字符或遇到的错误留给
+  下一次读取。
 
 ### [2.0.0] - 2026-11-29
 
@@ -627,6 +633,15 @@ have no release line of their own.
   characters on Linux's default stack, a little over a thousand in a debug build on Windows'
   1 MB stack. `timeio` keeps its day, month and era names in such trees, so a `timeio_conf`
   subclass giving names that long reached it; real locale data comes nowhere near.
+- `zlib_cvt` reports the end right after the last character, and an error on a truncated
+  stream. The end of the stream used to show only once zlib had taken in its trailer, which
+  was usually still below when the last character went out: `is_eof()` said not yet, so
+  `istream >> int` on a compressed stream ending in `"123"` read no value and set only
+  eofbit, and `ichannel_iterator` never reached its sentinel but threw `eof_error` on a
+  character that was not there. The other way round, with the layer below used up zlib could
+  still hold characters, or the stream could be truncated, yet `is_eof()` said yes: a
+  truncated stream ended quietly part way. `is_eof()` now decompresses a character ahead to
+  find out; that character, or the error met, goes to the next read.
 
 ### [2.0.0] - 2026-11-29
 
