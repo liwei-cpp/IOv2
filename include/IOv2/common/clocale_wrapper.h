@@ -151,7 +151,11 @@ struct clocale_wrapper
      * @note Windows 上名字是 CRT 的写法，如 `"English_United States.1252"`；CRT 不认 `"POSIX"`，
      *       以它构造会抛异常。少数 locale CRT 报回的名字它自己读不回（较新的 Windows 上 `"quc"`
      *       报作 `"K'iche'_Guatemala.1252"`），这时报的是构造时给的名字；以 `""` 构造时报
-     *       BCP-47 名字（如 `"quc-Latn-GT"`）。两者同样能交回本类。
+     *       BCP-47 名字（如 `"quc-Latn-GT"`）。两者同样能交回本类。名字只报纯 ASCII 的：CRT 按调用
+     *       线程的代码页解读窄名字，含非 ASCII 字符的 CRT 名字（如 `"Norwegian Bokmål_Norway.1252"`）
+     *       换一个代码页的线程就不认，这时报 BCP-47 名字（`"nb-NO"`，UTF-8 时为 `"nb-NO.utf8"`）。
+     *       BCP-47 名字只表示 locale 默认的 ANSI 代码页与 UTF-8；以别的代码页构造、名字又含非 ASCII
+     *       字符的，没有纯 ASCII 的写法，仍报 CRT 的名字。
      * @return 已解析的 locale 名字。
      * @throws io_error 若本对象处于 moved-from 状态。
      * @endif
@@ -185,7 +189,13 @@ struct clocale_wrapper
      *       the CRT reports by a name it cannot read back (on newer Windows, `"quc"` as
      *       `"K'iche'_Guatemala.1252"`) the name is the one the wrapper was built from, or for a
      *       wrapper built from `""` the BCP-47 name (`"quc-Latn-GT"`, say); either can be handed
-     *       back just the same.
+     *       back just the same. Only ASCII names are reported: the CRT reads a narrow name with
+     *       the calling thread's code page, so a CRT name with non-ASCII characters
+     *       (`"Norwegian Bokmål_Norway.1252"`) names no locale in a thread of another code page,
+     *       and the BCP-47 name is reported instead (`"nb-NO"`, or `"nb-NO.utf8"` for UTF-8). A
+     *       BCP-47 name gives the locale's default ANSI code page or UTF-8 only; a locale built
+     *       with another code page whose name has non-ASCII characters has no ASCII spelling and
+     *       is still reported by the CRT's name.
      * @return The resolved locale name.
      * @throws io_error If this object is in a moved-from state.
      * @endif

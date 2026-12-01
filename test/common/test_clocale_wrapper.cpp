@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <clocale>
 #include <cstddef>
@@ -357,6 +358,45 @@ TEST(ClocaleWrapperWindows, ALocaleTheCrtCannotNameBackStillBuilds)
     EXPECT_EQ(clocale_wrapper(loc).ctype_name(), name);
     EXPECT_EQ(clocale_wrapper(name).ctype_name(), name);
     EXPECT_NO_THROW({ const clocale_user user(loc); });
+#else
+    GTEST_SKIP() << "the CRT's locale names";
+#endif
+}
+
+// A CRT name with non-ASCII characters is spelled in some code page, and the CRT reads a narrow
+// name with the calling thread's: "Norwegian Bokm\xE5l_Norway.1252" names no locale in a .utf8
+// thread (worse, E5 6C is invalid UTF-8, an invalid parameter that ends the process), nor does
+// its UTF-8 spelling in a thread of code page 1252. ctype_name() reports the BCP-47 name instead
+// ("nb-NO", "nb-NO.utf8"), in ASCII, which every thread reads back. Each locale is built in a
+// thread of "C", where the CRT takes the bytes as they are.
+TEST(ClocaleWrapperWindows, ANameWithNonAsciiCharactersIsReportedInAscii)
+{
+#if IOV2_TEST_WINDOWS
+    for (const char* given : {"Norwegian Bokm\xE5l_Norway.1252", "Norwegian Bokm\xE5l_Norway.utf8"}) {
+        SCOPED_TRACE(given);
+        std::optional<clocale_wrapper> loc;
+        std::thread([&] {
+            _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+            std::setlocale(LC_ALL, "C");
+            loc.emplace(given);
+        }).join();
+        ASSERT_TRUE(loc.has_value());
+        const std::string name = loc->ctype_name();
+        EXPECT_TRUE(std::ranges::all_of(name, [](char c) { return static_cast<unsigned char>(c) < 0x80; }))
+            << name;
+        EXPECT_TRUE(name.starts_with("nb")) << name;
+        EXPECT_EQ(name.ends_with(".utf8"), loc->is_utf8()) << name;
+        for (const char* thread_name : {"C", ".utf8", "English_United States.1252", "Japanese_Japan.932"}) {
+            SCOPED_TRACE(thread_name);
+            std::thread([&] {
+                _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+                ASSERT_NE(std::setlocale(LC_ALL, thread_name), nullptr);
+                const clocale_wrapper again(name);
+                EXPECT_EQ(again.ctype_name(), name);
+                EXPECT_EQ(again.is_utf8(), loc->is_utf8());
+            }).join();
+        }
+    }
 #else
     GTEST_SKIP() << "the CRT's locale names";
 #endif
