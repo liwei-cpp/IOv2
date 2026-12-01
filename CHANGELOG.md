@@ -91,6 +91,9 @@
   `eof_error`。反过来，下层读空时 zlib 里可能还有字符，流也可能被截断，`is_eof()` 却报到达末尾：
   截断的流读到中途悄悄结束。现在 `is_eof()` 往前解压一个字符来判断，解出的字符或遇到的错误留给
   下一次读取。
+- `timeio::get` 接受的单趟、但能后退一步的迭代器（满足 `steppable_back`、不是双向迭代器），在含
+  日期的解析上下文中也能编译。此前 `%EY` 的纪元分支要借可回滚的包装尝试各纪元格式，而这类迭代器
+  没有对应的包装，上下文只要含日期就编译失败。
 
 ### [2.0.0] - 2026-11-29
 
@@ -642,6 +645,10 @@ have no release line of their own.
   still hold characters, or the stream could be truncated, yet `is_eof()` said yes: a
   truncated stream ended quietly part way. `is_eof()` now decompresses a character ahead to
   find out; that character, or the error met, goes to the next read.
+- `timeio::get` compiles in a context holding a date for the single-pass iterators it takes
+  that can step back (`steppable_back`, but not bidirectional). The era branch of `%EY` tries
+  each era format through a wrapper that can roll back, which had no form for such an
+  iterator, so any context with a date failed to compile.
 
 ### [2.0.0] - 2026-11-29
 
