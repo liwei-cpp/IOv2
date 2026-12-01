@@ -1106,6 +1106,27 @@ namespace
     static_assert(std::bidirectional_iterator<bounded_iter>);
     static_assert(std::sentinel_for<std::default_sentinel_t, bounded_iter>);
 
+    // Single-pass, yet it can step back (steppable_back, not bidirectional): post-increment
+    // returns nothing, there is no post-decrement, and only the end can be recognised.
+    struct step_back_iter
+    {
+        using value_type       = char;
+        using difference_type  = std::ptrdiff_t;
+        using iterator_concept = std::input_iterator_tag;
+
+        const char* p   = nullptr;
+        const char* end = nullptr;
+
+        char operator*() const { return *p; }
+        step_back_iter& operator++() { ++p; return *this; }
+        void operator++(int) { ++p; }
+        step_back_iter& operator--() { --p; return *this; }
+
+        friend bool operator==(const step_back_iter& a, std::default_sentinel_t) { return a.p == a.end; }
+    };
+    static_assert(steppable_back<step_back_iter>);
+    static_assert(!std::bidirectional_iterator<step_back_iter>);
+
     // Builds a rigged conf, lets `rig` change its format strings, and reports whether the
     // timeio constructor rejected it (with an io_error). Only the construction sits inside
     // the try, so a VERIFY failure cannot pass for a rejection.
@@ -1466,6 +1487,27 @@ TEST(TimeioChar, AFailedEraFormatRollsBackAViewIteratorToo)
     EXPECT_EQ(ctx_to<year_month_day>(ctx1).year(), year{2019});
     EXPECT_TRUE(obj.get(over_list.begin(), over_list.end(), ctx2, "%EY") == over_list.end());
     EXPECT_EQ(ctx_to<year_month_day>(ctx2).year(), year{2019});
+}
+
+// get() takes a single-pass iterator that can step back, but %EY had no rolling-back wrapper
+// for one, so a context with a date did not compile. It now rolls back through the
+// iterator's own -- before trying the next era format.
+TEST(TimeioChar, AnEraYearIsReadThroughASinglePassIteratorThatStepsBack)
+{
+    using namespace std::chrono;
+
+    auto conf = std::make_shared<rigged_conf>();
+    rigged_conf::era_entry first_year = one_era("%ECX");
+    first_year.from_year = 2019;
+    conf->m_eras = {one_era("%EC%Ey"), first_year};
+    const timeio<char> obj(conf);
+
+    // "%EC%Ey" reads "TE" and fails at "X"; "%ECX" then has to start over from "T".
+    const std::string in = "TEX";
+    time_parse_context<char> ctx;
+    auto r = obj.get(step_back_iter{in.data(), in.data() + in.size()}, std::default_sentinel, ctx, "%EY");
+    EXPECT_TRUE(r == std::default_sentinel);
+    EXPECT_EQ(ctx_to<year_month_day>(ctx).year(), year{2019});
 }
 
 // Read from a stream, an era format goes through the stamp wrapper over the channel. %z used

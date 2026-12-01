@@ -53,6 +53,27 @@ namespace
     };
     static_assert(std::bidirectional_iterator<bounded_iter>);
 
+    // Single-pass, yet it can step back: post-increment returns nothing, there is no
+    // post-decrement, and two of them cannot be compared -- only the end can be recognised.
+    struct step_back_iter
+    {
+        using value_type       = char;
+        using difference_type  = std::ptrdiff_t;
+        using iterator_concept = std::input_iterator_tag;
+
+        const char* p   = nullptr;
+        const char* end = nullptr;
+
+        char operator*() const { return *p; }
+        step_back_iter& operator++() { ++p; return *this; }
+        void operator++(int) { ++p; }
+        step_back_iter& operator--() { --p; return *this; }
+
+        friend bool operator==(const step_back_iter& a, std::default_sentinel_t) { return a.p == a.end; }
+    };
+    static_assert(IOv2::steppable_back<step_back_iter>);
+    static_assert(!std::bidirectional_iterator<step_back_iter>);
+
     template <typename T>
     concept post_decrementable = requires (T i) { i--; };
 
@@ -338,6 +359,47 @@ TEST(StampInputIterator, RollbackStepsBackAViewIteratorReturningByValue)
     l.rollback();
     EXPECT_TRUE(l.internal() == over_list.begin());
     EXPECT_EQ(*l, 'a');
+}
+
+// A single-pass iterator that can step back -- steppable_back, not bidirectional -- had no
+// specialization to wrap it. The one it has now counts the steps and rolls back through the
+// iterator's own --; like the ichannel_iterator one, it states only the C++20 tag.
+TEST(StampInputIterator, RollbackStepsBackASinglePassIterator)
+{
+    const std::string str = "abc";
+    IOv2::stamp_input_iterator s(step_back_iter{str.data(), str.data() + str.size()});
+
+    using stamp_t = decltype(s);
+    static_assert(std::is_same_v<stamp_t::iterator_concept, std::input_iterator_tag>);
+    static_assert(!has_cpp17_category<stamp_t>);
+    static_assert(std::is_void_v<decltype(s++)>);
+    static_assert(!post_decrementable<stamp_t>);
+    static_assert(!std::equality_comparable<stamp_t>);  // as the iterator it wraps
+    static_assert(IOv2::steppable_back<stamp_t>);
+    static_assert(std::sentinel_for<std::default_sentinel_t, stamp_t>);
+
+    ++s;
+    s++;
+    EXPECT_EQ(*s, 'c');
+    --s;
+    EXPECT_EQ(*s, 'b');
+    s.rollback();
+    EXPECT_EQ(s.internal().p, str.data());
+    EXPECT_EQ(*s, 'a');
+
+    ++s;
+    ++s;
+    ++s;
+    EXPECT_TRUE(s == std::default_sentinel);
+    s.rollback();
+    EXPECT_EQ(*s, 'a');
+
+    // Stepped back past where it started, the rollback steps forward again.
+    IOv2::stamp_input_iterator m(step_back_iter{str.data() + 1, str.data() + str.size()});
+    --m;
+    EXPECT_EQ(*m, 'a');
+    m.rollback();
+    EXPECT_EQ(*m, 'b');
 }
 
 TEST(StampInputIterator, IchannelRollbackAndInternal)

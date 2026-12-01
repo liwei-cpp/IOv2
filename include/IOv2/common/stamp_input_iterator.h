@@ -27,16 +27,18 @@ namespace IOv2
 {
 /**
  * @lang{ZH}
- * 可以回滚到起始位置的输入迭代器包装。主模板只有声明：下面两个特化分别对应双向迭代器与
- * `ichannel_iterator`，其它迭代器类型不能实例化。
+ * 可以回滚到起始位置的输入迭代器包装。主模板只有声明：下面三个特化分别对应双向迭代器、单趟但能
+ * 后退一步的迭代器（`steppable_back`）与 `ichannel_iterator`，即 `timeio::get` 接受的迭代器；
+ * 其它迭代器类型不能实例化。
  *
  * 此类供库内部使用（`timeio` 解析纪元年份时据此回退），接口可能随版本改变。
  * @endif
  *
  * @lang{EN}
  * An input-iterator wrapper that can roll back to where it started. The primary template is
- * only declared: the two specializations below cover bidirectional iterators and
- * `ichannel_iterator`, and no other iterator type instantiates it.
+ * only declared: the three specializations below cover bidirectional iterators, single-pass
+ * iterators that can step back (`steppable_back`) and `ichannel_iterator` -- the iterators
+ * `timeio::get` takes -- and no other iterator type instantiates it.
  *
  * This class is for the library's internal use (`timeio` backs up with it when parsing an era
  * year), and its interface may change between versions.
@@ -274,11 +276,106 @@ private:
 
 /**
  * @lang{ZH}
+ * 单趟、但能后退一步的迭代器（满足 `steppable_back`、不是双向迭代器）的 stamp_input_iterator 特化。
+ *
+ * 记下前进的步数，回滚时逐步调用底层迭代器的 `--`。与 `ichannel_iterator` 特化一样，后置 `++`
+ * 不返回值，没有后置 `--`，也不声明 `iterator_category`：单趟迭代器的副本不保证还读得到原来的
+ * 字符，本特化只满足 C++20 的 `std::input_iterator`。
+ *
+ * @tparam TIter 底层迭代器类型
+ * @endif
+ *
+ * @lang{EN}
+ * stamp_input_iterator specialization for single-pass iterators that can step back
+ * (`steppable_back`, but not bidirectional).
+ *
+ * It counts the steps taken and rolls back by calling the underlying iterator's `--` step by
+ * step. As in the `ichannel_iterator` specialization, post-increment returns nothing, there is
+ * no post-decrement and no `iterator_category`: a copy of a single-pass iterator need not read
+ * what it read before, so this specialization models only the C++20 `std::input_iterator`.
+ *
+ * @tparam TIter The underlying iterator type
+ * @endif
+ */
+template <steppable_back TIter>
+    requires (!std::bidirectional_iterator<TIter>)
+struct stamp_input_iterator<TIter>
+{
+    explicit stamp_input_iterator(TIter internal)
+        : m_internal(std::move(internal)) {}
+
+    using value_type       = std::iter_value_t<TIter>;
+    using difference_type  = std::iter_difference_t<TIter>;
+    using iterator_concept = std::input_iterator_tag;
+
+    [[nodiscard]] decltype(auto) operator*() const { return *m_internal; }
+
+    stamp_input_iterator& operator++() { ++m_internal; ++m_pos; return *this; }
+    void operator++(int) { ++(*this); }
+    stamp_input_iterator& operator--() { --m_internal; --m_pos; return *this; }
+
+    friend bool operator==(const stamp_input_iterator& a, const stamp_input_iterator& b)
+        requires (std::equality_comparable<TIter>)
+    { return a.m_internal == b.m_internal; }
+
+    /**
+     * @lang{ZH}
+     * 与底层迭代器的哨兵比较，转交给底层迭代器自己的 `==`（同双向特化）。
+     * @endif
+     *
+     * @lang{EN}
+     * Compares with a sentinel of the underlying iterator, handing it to that iterator's own
+     * `==` (as in the bidirectional specialization).
+     * @endif
+     */
+    template <typename TSent>
+        requires (!std::same_as<TSent, stamp_input_iterator> && std::sentinel_for<TSent, TIter>)
+    friend bool operator==(const stamp_input_iterator& a, const TSent& s) { return a.m_internal == s; }
+
+    /**
+     * @lang{ZH}
+     * 回滚到初始位置：按记下的步数逐步调用底层迭代器的 `--`（或 `++`）。
+     * @endif
+     *
+     * @lang{EN}
+     * Rollback to the initial position, calling the underlying iterator's `--` (or `++`) once
+     * for each step recorded.
+     * @endif
+     */
+    void rollback()
+    {
+        // Step by step: std::ranges::advance takes a negative count from bidirectional iterators only.
+        for (; m_pos > 0; --m_pos) --m_internal;
+        for (; m_pos < 0; ++m_pos) ++m_internal;
+    }
+
+    /**
+     * @lang{ZH}
+     * 获取底层迭代器。
+     *
+     * @return 底层迭代器的副本
+     * @endif
+     *
+     * @lang{EN}
+     * Get the underlying iterator.
+     *
+     * @return A copy of the underlying iterator
+     * @endif
+     */
+    [[nodiscard]] TIter internal() const { return m_internal; }
+private:
+    TIter           m_internal;
+    difference_type m_pos = 0;
+};
+
+/**
+ * @lang{ZH}
  * IOv2 ichannel_iterator 的 stamp_input_iterator 特化。
  *
  * 此特化专为 IOv2::ichannel_iterator 设计，不兼容 std::istreambuf_iterator。
  * 主要区别：
- *   1. IOv2 的 putbackc() 返回 void 且永不失败（回退区域不设上限）
+ *   1. IOv2 的 putbackc() 返回 void，绑定通道时永不失败（回退区域不设上限）；底层迭代器在末尾
+ *      解引用后即解绑，此后不能再回退
  *   2. std::streambuf 的 sputbackc() 返回 int_type 且可能失败（有限的回退区域）
  *
  * ichannel_iterator 概念约束确保此特化仅匹配 IOv2::ichannel_iterator 类型。
@@ -295,7 +392,9 @@ private:
  *
  * This specialization is designed specifically for IOv2::ichannel_iterator
  * and is NOT compatible with std::istreambuf_iterator. Key differences:
- *   1. IOv2's putbackc() returns void and never fails (unbounded putback area)
+ *   1. IOv2's putbackc() returns void and, while bound to a channel, never fails (unbounded
+ *      putback area); an underlying iterator dereferenced at the end unbinds, and cannot put
+ *      back after that
  *   2. std::streambuf's sputbackc() returns int_type and may fail (limited putback area)
  *
  * The ichannel_iterator concept constraint ensures this specialization
