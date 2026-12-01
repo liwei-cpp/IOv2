@@ -209,14 +209,21 @@ namespace
     }
 
     // What the C library takes for the native environment in category,
-    // setlocale(category, ""), with the process locale put back after.
+    // setlocale(category, ""), with the process locale put back after. On Windows it is the
+    // user's default named as clocale_wrapper names it: the narrow name the CRT reports may
+    // not read back (newer Windows reports quc as "K'iche' (Latin)_Guatemala.1252").
     std::string native_locale_name(int category)
     {
+#if IOV2_TEST_WINDOWS
+        (void)category;
+        return IOv2::clocale_wrapper("").name();
+#else
         const std::string saved = std::setlocale(LC_ALL, nullptr);
         const char* name = std::setlocale(category, "");
         std::string res = name != nullptr ? name : "C";
         std::setlocale(LC_ALL, saved.c_str());
         return res;
+#endif
     }
 }
 

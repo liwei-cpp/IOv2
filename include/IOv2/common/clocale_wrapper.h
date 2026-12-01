@@ -49,6 +49,9 @@ struct clocale_wrapper
      *
      * @param name locale 名；`""` 按 POSIX 规则查环境。
      * @throws io_error `name` 含内嵌 NUL，或 `newlocale` 拒绝该名字。
+     * @note Windows 后端另查复合名字（`"LC_COLLATE=…;LC_CTYPE=…"`）：须五个类别各给一次、每个都是
+     *       CRT 认得的名字。CRT 自己只要有一个类别认得就接受，缺的和不认得的类别沿用调用线程原来的
+     *       locale；glibc 则拒绝这两种名字。
      * @endif
      *
      * @lang{EN}
@@ -62,6 +65,10 @@ struct clocale_wrapper
      *
      * @param name The locale name; `""` looks at the environment per POSIX.
      * @throws io_error `name` contains an embedded NUL, or `newlocale` rejects it.
+     * @note The Windows backend checks a composite name (`"LC_COLLATE=...;LC_CTYPE=..."`) as
+     *       well: it has to give each of the five categories once, each a name the CRT knows.
+     *       The CRT itself takes one as soon as a single category is known, leaving the missing
+     *       and unknown ones as the calling thread had them; glibc rejects both.
      * @endif
      */
     explicit clocale_wrapper(const std::string& name)
@@ -143,7 +150,8 @@ struct clocale_wrapper
      *       拒绝它。
      * @note Windows 上名字是 CRT 的写法，如 `"English_United States.1252"`；CRT 不认 `"POSIX"`，
      *       以它构造会抛异常。少数 locale CRT 报回的名字它自己读不回（较新的 Windows 上 `"quc"`
-     *       报作 `"K'iche'_Guatemala.1252"`），这时报的是构造时给的名字，同样能交回本类。
+     *       报作 `"K'iche'_Guatemala.1252"`），这时报的是构造时给的名字；以 `""` 构造时报
+     *       BCP-47 名字（如 `"quc-Latn-GT"`）。两者同样能交回本类。
      * @return 已解析的 locale 名字。
      * @throws io_error 若本对象处于 moved-from 状态。
      * @endif
@@ -175,8 +183,9 @@ struct clocale_wrapper
      * @note On Windows the name is spelled the CRT's way, e.g. `"English_United States.1252"`;
      *       the CRT does not know `"POSIX"`, so constructing from it throws. For the few locales
      *       the CRT reports by a name it cannot read back (on newer Windows, `"quc"` as
-     *       `"K'iche'_Guatemala.1252"`) the name is the one the wrapper was built from, which can
-     *       be handed back just the same.
+     *       `"K'iche'_Guatemala.1252"`) the name is the one the wrapper was built from, or for a
+     *       wrapper built from `""` the BCP-47 name (`"quc-Latn-GT"`, say); either can be handed
+     *       back just the same.
      * @return The resolved locale name.
      * @throws io_error If this object is in a moved-from state.
      * @endif

@@ -34,6 +34,10 @@
   共用同一个通道，后置 `++`、`--` 返回的副本读到的是步进之后的字符：`*it++` 取到下一个字符，
   在最后一个字符上抛 `eof_error`。`timeio` 改为不经后置 `++` 读 `%z` 的数字，此前纪元格式里的
   `%z` 从流中解析会因此出错（真实 locale 的纪元格式不含 `%z`）。包装双向迭代器时不变。
+- Windows 上，`clocale_wrapper` 只接受五个类别各给一次、每个都是 CRT 认得的名字的复合名字
+  （`"LC_COLLATE=…;LC_CTYPE=…;…"`），否则抛 `io_error`，与 glibc 一致。此前 CRT 只要有一个类别认得
+  就接受，缺的和不认得的类别沿用调用线程原来的 locale：`"LC_CTYPE=C"` 的结果随调用线程而变，
+  含不认得类别的名字悄悄得到别的 locale。
 
 #### 修复
 
@@ -70,6 +74,14 @@
   （如按值返回的 `std::views::transform` 的迭代器）也能退回起点。此前回退用的 `std::advance` 按
   C++17 类别处理，这类迭代器原地不动（开启标准库断言时 abort），下一个格式从中途开始匹配，合法的
   输入（如 ja_JP 的「令和元年」）解析失败。MSVC STL 不受影响。
+- Windows 上，长于 130 个字符的 locale 名字也能构造 `clocale_wrapper`。复合名字很容易超过这个长度，
+  例如 `setlocale(LC_ALL, ""); setlocale(LC_NUMERIC, "C")` 之后 `setlocale(LC_ALL, nullptr)` 报出的
+  名字；此前交给 `clocale_wrapper` 会抛异常，窄字符的 `_create_locale` 不接受这么长的名字。现在
+  以宽字符的名字创建、复制、切换 locale。
+- Windows 上，用户缺省 locale 的名字 CRT 报回后自己读不回时（较新的 Windows 上的 `quc-Latn-GT`），
+  以 `""` 构造的 `clocale_wrapper` 的 `name()` 报 BCP-47 名字（如 `"quc-Latn-GT"`），此前报 `""`；
+  拷贝与守卫也不再按届时的用户缺省重新解析。解析初始 locale 时同样用 BCP-47 名字，此前
+  `ori_facet_buf` 在这样的机器上把各类别的初始 locale 悄悄降成 `"C"`。
 
 ### [2.0.0] - 2026-11-29
 
@@ -538,6 +550,12 @@ have no release line of their own.
   without a post-increment; a `%z` in an era format, parsed from a stream, went wrong
   because of it (no real locale's era formats hold `%z`). Wrapping a bidirectional
   iterator is unchanged.
+- On Windows, `clocale_wrapper` takes a composite name (`"LC_COLLATE=...;LC_CTYPE=...;..."`)
+  only if it gives each of the five categories once, each a name the CRT knows, and throws
+  `io_error` otherwise, as on glibc. The CRT took one as soon as a single category was
+  known, leaving the missing and unknown ones as the calling thread had them: what
+  `"LC_CTYPE=C"` gave depended on the calling thread, and a name with an unknown category
+  quietly got another locale.
 
 #### Fixed
 
@@ -591,6 +609,16 @@ have no release line of their own.
   goes by the C++17 category and left such an iterator where it was (aborting with the
   standard library's assertions on), so the next format started in the middle and valid
   input such as ja_JP's 「令和元年」 failed to parse. MSVC STL was not affected.
+- On Windows, a locale name longer than 130 characters builds a `clocale_wrapper` too. A
+  composite name easily is, such as what `setlocale(LC_ALL, nullptr)` reports after
+  `setlocale(LC_ALL, ""); setlocale(LC_NUMERIC, "C")`; handed to `clocale_wrapper` it threw,
+  since the narrow `_create_locale` takes no name that long. Locales are now created, copied
+  and switched to by their wide names.
+- On Windows, where the CRT cannot read back the name it reports for the user's default
+  locale (`quc-Latn-GT` on newer Windows), a `clocale_wrapper` built from `""` names itself
+  by the BCP-47 name (`"quc-Latn-GT"`, say) rather than `""`, and its copies and guards no
+  longer resolve the user's default afresh. The initial locales are named the same way;
+  `ori_facet_buf` used to degrade every category's initial locale to `"C"` on such a machine.
 
 ### [2.0.0] - 2026-11-29
 

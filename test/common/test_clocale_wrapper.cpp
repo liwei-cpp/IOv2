@@ -123,6 +123,19 @@ TEST(ClocaleWrapper, NameReportsTheResolvedLocale)
     EXPECT_EQ(clocale_wrapper(resolved).name(), resolved);
 }
 
+// The default ori_facet_buf falls back on when no variable names a locale. It has to be a
+// name this class builds; on Windows, where it is the user's default, the same locale ""
+// resolves to. Newer Windows reports quc-Latn-GT by a narrow name the CRT cannot read back,
+// which CI checks by running this suite under that user default.
+TEST(ClocaleWrapper, TheNativeNameBuildsALocale)
+{
+    const std::string native = detail::clocale_native_name(LC_CTYPE);
+    EXPECT_EQ(clocale_wrapper(native).name(), native);
+#if IOV2_TEST_WINDOWS
+    EXPECT_EQ(native, clocale_wrapper("").name());
+#endif
+}
+
 // A copy is a locale of its own, and it has to be the same locale; the source of a move
 // keeps nothing and can no longer be asked. "C" because it is the one name every
 // platform knows; "POSIX" is not one on Windows.
@@ -325,6 +338,58 @@ TEST(ClocaleWrapperWindows, ALocaleTheCrtCannotNameBackStillBuilds)
     EXPECT_NO_THROW({ const clocale_user user(loc); });
 #else
     GTEST_SKIP() << "the CRT's locale names";
+#endif
+}
+
+// A composite name the CRT reports runs past 130 characters easily, as here with three
+// categories in one locale and one in another; the narrow _create_locale rejects that, so
+// the wrapper builds, copies and switches by the wide name.
+TEST(ClocaleWrapperWindows, ALongCompositeNameBuilds)
+{
+#if IOV2_TEST_WINDOWS
+    const std::string composite = "LC_COLLATE=German_Germany.1252;LC_CTYPE=German_Germany.1252;"
+                                  "LC_MONETARY=German_Germany.1252;LC_NUMERIC=C;"
+                                  "LC_TIME=German_Germany.1252";
+    ASSERT_GT(composite.size(), 130U);
+    const clocale_wrapper loc(composite);
+    EXPECT_EQ(loc.name(), kGerman);
+    const clocale_wrapper copy(loc);
+    EXPECT_EQ(copy.name(), kGerman);
+    std::thread t([&] {
+        const clocale_user user(copy);
+        EXPECT_EQ(thread_locale(), composite);
+        EXPECT_EQ(decimal_point(), '.');
+    });
+    t.join();
+#else
+    GTEST_SKIP() << "the CRT's locale names";
+#endif
+}
+
+// setlocale takes a composite name as soon as one category is known, and leaves the missing
+// and unknown ones as the thread had them. The wrapper takes only a name that gives each
+// category once, each one the CRT knows, as glibc does.
+TEST(ClocaleWrapperWindows, ACompositeNameGivesEveryCategoryOnce)
+{
+#if IOV2_TEST_WINDOWS
+    const clocale_wrapper numeric("LC_COLLATE=C;LC_CTYPE=C;LC_MONETARY=C;"
+                                  "LC_NUMERIC=German_Germany.1252;LC_TIME=C");
+    EXPECT_EQ(numeric.name(), "C");
+    std::thread t([&] {
+        const clocale_user user(numeric);
+        EXPECT_EQ(decimal_point(), ',');
+    });
+    t.join();
+
+    EXPECT_THROW((void)clocale_wrapper("LC_CTYPE=C"), io_error);
+    EXPECT_THROW((void)clocale_wrapper("LC_COLLATE=C;LC_CTYPE=Bogus;LC_MONETARY=C;"
+                                       "LC_NUMERIC=C;LC_TIME=C"), io_error);
+    EXPECT_THROW((void)clocale_wrapper("LC_COLLATE=C;LC_CTYPE=C;LC_CTYPE=C;LC_MONETARY=C;"
+                                       "LC_NUMERIC=C;LC_TIME=C"), io_error);
+    EXPECT_THROW((void)clocale_wrapper("LC_COLLATE=C;LC_CTYPE=C;LC_MONETARY=C;"
+                                       "LC_NUMERIC=C;LC_TIME=C;LC_BOGUS=C"), io_error);
+#else
+    GTEST_SKIP() << "the CRT's composite locale names";
 #endif
 }
 
