@@ -17,7 +17,9 @@
  * 和不认得的类别沿用线程原来的 locale。`ctype_name()` 报的 `LC_CTYPE` 名字是窄的，由
  * `clocale_readable_ctype_name` 选一个 CRT 读得回的写法，而且只选纯 ASCII 的：CRT 按调用线程的
  * 代码页把窄名字转成宽字符，含非 ASCII 字符的名字（如 `Norwegian Bokmål_Norway`）换一个代码页
- * 的线程就不认，甚至被当作无效参数而终止进程。
+ * 的线程就不认，甚至被当作无效参数而终止进程。同样的道理，调用方给的窄名字一进来就由
+ * `clocale_widen_name` 照 CRT 的转法转成宽字符，该代码页下不合法的字节序列在这里拒绝，此后只用
+ * 宽名字。
  *
  * 解析时还一并保存 `LC_CTYPE` 与 `LC_COLLATE` 的 BCP-47 名字（如 `en-US`，取自
  * `___lc_locale_name_func`），供 facet 后端调用 `LCMapStringEx`、`CompareStringEx` 等以名字定
@@ -51,7 +53,9 @@
  * the CRT takes it back, and in ASCII only: the CRT widens a narrow name with the calling
  * thread's code page, so a name with non-ASCII characters (`Norwegian Bokmål_Norway`) names no
  * locale in a thread of another code page, or is even taken for an invalid parameter that ends
- * the process.
+ * the process. For the same reason a narrow name the caller gives is widened on the way in by
+ * `clocale_widen_name`, as the CRT would widen it, a byte sequence that code page does not allow
+ * refused there, and the name used wide from then on.
  *
  * Resolving also keeps the BCP-47 names of `LC_CTYPE` and `LC_COLLATE` (`en-US`, say, from
  * `___lc_locale_name_func`), for facet backends calling `LCMapStringEx`, `CompareStringEx` and
@@ -78,13 +82,21 @@
 #include <array>
 #include <clocale>
 #include <cstddef>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 
 namespace IOv2::detail
 {
+// Declared as <windows.h> declares it, without including it; the same redeclaration as the
+// facet layer's nls_api.h, which common/ cannot include.
+extern "C" __declspec(dllimport) int __stdcall MultiByteToWideChar(unsigned int CodePage, unsigned long dwFlags,
+                                                                   const char* lpMultiByteStr, int cbMultiByte,
+                                                                   wchar_t* lpWideCharStr, int cchWideChar);
+
 struct windows_clocale
 {
     _locale_t    loc = nullptr;
@@ -155,34 +167,62 @@ inline void clocale_restore(const clocale_saved& old) noexcept
 // five categories once, each a name the CRT knows. setlocale(LC_ALL, ...) takes a composite
 // name as soon as one category is known, and leaves the missing and unknown ones as the
 // thread had them. Run in per-thread mode; changes the thread's locale.
-inline bool clocale_composite_name_ok(std::string_view name)
+inline bool clocale_composite_name_ok(std::wstring_view name)
 {
-    if (name.find('=') == std::string_view::npos)
+    if (name.find(L'=') == std::wstring_view::npos)
         return true;
 
-    constexpr std::array<std::pair<std::string_view, int>, 5> categories{{
-        {"LC_COLLATE", LC_COLLATE}, {"LC_CTYPE", LC_CTYPE}, {"LC_MONETARY", LC_MONETARY},
-        {"LC_NUMERIC", LC_NUMERIC}, {"LC_TIME", LC_TIME}}};
+    constexpr std::array<std::pair<std::wstring_view, int>, 5> categories{{
+        {L"LC_COLLATE", LC_COLLATE}, {L"LC_CTYPE", LC_CTYPE}, {L"LC_MONETARY", LC_MONETARY},
+        {L"LC_NUMERIC", LC_NUMERIC}, {L"LC_TIME", LC_TIME}}};
     std::array<bool, categories.size()> seen{};
     for (;;)
     {
-        const std::size_t end = name.find(';');
-        const std::string_view part = name.substr(0, end);
-        const std::size_t eq = part.find('=');
+        const std::size_t end = name.find(L';');
+        const std::wstring_view part = name.substr(0, end);
+        const std::size_t eq = part.find(L'=');
         std::size_t i = 0;
         while (i < categories.size()
-               && (eq == std::string_view::npos || part.substr(0, eq) != categories[i].first))
+               && (eq == std::wstring_view::npos || part.substr(0, eq) != categories[i].first))
             ++i;
         if (i == categories.size() || seen[i])
             return false;
-        if (!std::setlocale(categories[i].second, std::string(part.substr(eq + 1)).c_str()))
+        if (!_wsetlocale(categories[i].second, std::wstring(part.substr(eq + 1)).c_str()))
             return false;
         seen[i] = true;
-        if (end == std::string_view::npos)
+        if (end == std::wstring_view::npos)
             break;
         name.remove_prefix(end + 1);
     }
     return seen == std::array<bool, categories.size()>{true, true, true, true, true};
+}
+
+// name widened as the CRT widens a narrow locale name in the calling thread: with the thread's
+// LC_CTYPE code page, byte for byte under "C" (code page 0). A byte sequence that code page does
+// not allow gives nullopt, where the CRT would take it for an invalid parameter and end the
+// process. Call before the thread's locale changes.
+inline std::optional<std::wstring> clocale_widen_name(const std::string& name)
+{
+    const unsigned int cp = ___lc_codepage_func();
+    const bool ascii = std::ranges::all_of(name, [](char c) { return static_cast<unsigned char>(c) < 0x80; });
+    if (ascii || cp == 0)
+    {
+        std::wstring res;
+        for (const char c : name)
+            res += static_cast<wchar_t>(static_cast<unsigned char>(c));
+        return res;
+    }
+    if (name.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        return std::nullopt;
+    constexpr unsigned long mb_err_invalid_chars = 0x00000008;   // MB_ERR_INVALID_CHARS
+    const int in_len = static_cast<int>(name.size());
+    const int len = MultiByteToWideChar(cp, mb_err_invalid_chars, name.data(), in_len, nullptr, 0);
+    if (len <= 0)
+        return std::nullopt;
+    std::wstring res(static_cast<std::size_t>(len), L'\0');
+    if (MultiByteToWideChar(cp, mb_err_invalid_chars, name.data(), in_len, res.data(), len) != len)
+        return std::nullopt;
+    return res;
 }
 
 // LC_CTYPE's name spelled so the CRT takes it back, for ctype_name(): the narrow name the CRT
@@ -222,17 +262,21 @@ inline std::string clocale_readable_ctype_name(const char* given)
     return reads_back(from_bcp47) ? from_bcp47 : reported;
 }
 
-// A locale with all categories from name; null if the CRT rejects it, or if name is a
-// composite name leaving a category out or giving one the CRT does not know. Throws only
-// std::bad_alloc.
+// A locale with all categories from name; null if the CRT rejects it, if name is a composite
+// name leaving a category out or giving one the CRT does not know, or if the calling thread's
+// code page does not allow its bytes. The name is widened once, as the CRT would widen it here,
+// and used wide from then on. Throws only std::bad_alloc.
 inline clocale_handle clocale_create(const char* name)
 {
     auto res = std::make_unique<windows_clocale>();
+    const std::optional<std::wstring> wide = clocale_widen_name(name);
+    if (!wide)
+        return nullptr;
     const clocale_saved old = clocale_enter_thread_mode();
     const wchar_t* all = nullptr;
     try
     {
-        if (clocale_composite_name_ok(name) && std::setlocale(LC_ALL, name))
+        if (clocale_composite_name_ok(*wide) && _wsetlocale(LC_ALL, wide->c_str()))
             all = _wsetlocale(LC_ALL, nullptr);
         if (all)
         {

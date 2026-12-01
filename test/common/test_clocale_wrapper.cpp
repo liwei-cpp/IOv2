@@ -378,7 +378,7 @@ TEST(ClocaleWrapperWindows, ANameWithNonAsciiCharactersIsReportedInAscii)
         std::thread([&] {
             _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
             std::setlocale(LC_ALL, "C");
-            loc.emplace(given);
+            try { loc.emplace(given); } catch (const io_error& e) { ADD_FAILURE() << e.what(); }
         }).join();
         ASSERT_TRUE(loc.has_value());
         const std::string name = loc->ctype_name();
@@ -391,14 +391,39 @@ TEST(ClocaleWrapperWindows, ANameWithNonAsciiCharactersIsReportedInAscii)
             std::thread([&] {
                 _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
                 ASSERT_NE(std::setlocale(LC_ALL, thread_name), nullptr);
-                const clocale_wrapper again(name);
-                EXPECT_EQ(again.ctype_name(), name);
-                EXPECT_EQ(again.is_utf8(), loc->is_utf8());
+                try {
+                    const clocale_wrapper again(name);
+                    EXPECT_EQ(again.ctype_name(), name);
+                    EXPECT_EQ(again.is_utf8(), loc->is_utf8());
+                } catch (const io_error& e) { ADD_FAILURE() << e.what(); }
             }).join();
         }
     }
 #else
     GTEST_SKIP() << "the CRT's locale names";
+#endif
+}
+
+// The CRT reads a narrow name with the calling thread's code page and takes a byte sequence that
+// code page does not allow for an invalid parameter: on a .utf8 thread the 1252 spelling of
+// "Norwegian Bokmål_Norway.1252" (E5 6C is invalid UTF-8), alone or in a composite name, ended
+// the process there and then. It is refused with io_error; spelled in UTF-8 it builds there.
+TEST(ClocaleWrapperWindows, ANarrowNameTheThreadsCodePageForbidsIsRefused)
+{
+#if IOV2_TEST_WINDOWS
+    std::thread([] {
+        _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+        ASSERT_NE(std::setlocale(LC_ALL, ".utf8"), nullptr);
+        EXPECT_THROW((void)clocale_wrapper("Norwegian Bokm\xE5l_Norway.1252"), io_error);
+        EXPECT_THROW((void)clocale_wrapper("LC_COLLATE=C;LC_CTYPE=Norwegian Bokm\xE5l_Norway.1252;"
+                                           "LC_MONETARY=C;LC_NUMERIC=C;LC_TIME=C"), io_error);
+        try {
+            const clocale_wrapper utf8_spelled("Norwegian Bokm\xC3\xA5l_Norway.1252");
+            EXPECT_FALSE(utf8_spelled.is_utf8());
+        } catch (const io_error& e) { ADD_FAILURE() << e.what(); }
+    }).join();
+#else
+    GTEST_SKIP() << "the CRT's per-thread locale mode";
 #endif
 }
 

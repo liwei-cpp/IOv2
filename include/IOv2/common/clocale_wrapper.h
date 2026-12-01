@@ -52,6 +52,10 @@ struct clocale_wrapper
      * @note Windows 后端另查复合名字（`"LC_COLLATE=…;LC_CTYPE=…"`）：须五个类别各给一次、每个都是
      *       CRT 认得的名字。CRT 自己只要有一个类别认得就接受，缺的和不认得的类别沿用调用线程原来的
      *       locale；glibc 则拒绝这两种名字。
+     * @note Windows 上窄名字按调用线程的代码页解读（`"C"` 下逐字节），与 CRT 相同：同一个含非 ASCII
+     *       字符的名字，换一个代码页的线程就是另一个名字。在该代码页下不合法的字节序列（如在 `.utf8`
+     *       线程里以 1252 拼写的 `"Norwegian Bokmål_Norway.1252"`）抛 `io_error`；CRT 自己会把它当作
+     *       无效参数而终止进程。
      * @endif
      *
      * @lang{EN}
@@ -69,6 +73,12 @@ struct clocale_wrapper
      *       well: it has to give each of the five categories once, each a name the CRT knows.
      *       The CRT itself takes one as soon as a single category is known, leaving the missing
      *       and unknown ones as the calling thread had them; glibc rejects both.
+     * @note On Windows a narrow name is read with the calling thread's code page (byte for byte
+     *       under `"C"`), as the CRT reads it: the same name with non-ASCII characters is another
+     *       name in a thread of another code page. A byte sequence that code page does not allow
+     *       (`"Norwegian Bokmål_Norway.1252"` spelled in code page 1252, on a `.utf8` thread)
+     *       throws `io_error`; the CRT itself would take it for an invalid parameter and end the
+     *       process.
      * @endif
      */
     explicit clocale_wrapper(const std::string& name)
