@@ -24,6 +24,8 @@
 #include <IOv2/io/istream.h>
 #include <IOv2/io/ostream.h>
 #include <IOv2/io/iochannel.h>
+#include <IOv2/io/iochannel_iterator.h>
+#include <IOv2/io/traits/arithmetic.h>
 
 #include <support/platform_macros.h>
 #include <support/stdio_guard.h>
@@ -920,6 +922,48 @@ TEST(Channel, DetachAfterAFailureStillHandsBackTheDevice)
         auto [dev, err] = ichan.detach();
         EXPECT_FALSE(err);
     }
+}
+
+namespace
+{
+    std::string zlib_of(const std::string& text)
+    {
+        using namespace IOv2;
+        ochannel ost{mem_device{""}, Comp::zlib_cvt_creator<char>{6}};
+        ost.putn(text.data(), text.size());
+        auto [dev, err] = ost.detach();
+        EXPECT_FALSE(err);
+        return dev.str();
+    }
+}
+
+// zlib finds the end of its stream only by decompressing past the last
+// character. A number that ends the stream is still read whole: eofbit is set
+// and the stream stays good.
+TEST(ChannelChar, TheLastNumberOfAZlibStreamIsRead)
+{
+    using namespace IOv2;
+
+    istream in{mem_device{zlib_of("123")}, Comp::zlib_cvt_creator<char>{6}};
+    int v = -1;
+    in >> v;
+    EXPECT_EQ(v, 123);
+    EXPECT_TRUE(in.eof());
+    EXPECT_TRUE(static_cast<bool>(in));
+}
+
+// The same end seen by an iterator: it walks to the sentinel rather than
+// dereferencing a character that is not there.
+TEST(ChannelChar, AnIteratorOverAZlibStreamReachesTheSentinel)
+{
+    using namespace IOv2;
+
+    const std::string payload = "the quick brown fox jumps over the lazy dog";
+    ichannel ch{mem_device{zlib_of(payload)}, Comp::zlib_cvt_creator<char>{6}};
+    std::string out;
+    for (ichannel_iterator it{ch}; it != std::default_sentinel; ++it)
+        out += *it;
+    EXPECT_EQ(out, payload);
 }
 
 // Moving an ochannel hands the whole converter pipeline over as one

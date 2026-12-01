@@ -109,6 +109,8 @@ struct zlib_sync_flush : cvt_behavior
  * **主内容阶段**（`main_cont_beg()` 后）：
  * - 压缩：`put_main` 调用 `deflate(Z_NO_FLUSH)` 将用户数据压缩后写入内核。
  * - 解压：`get_main` 调用 `inflate(Z_NO_FLUSH)` 从内核读取压缩数据并解压给调用方。
+ * - 判断末尾：`is_eof()` 往前解压一个字符，解出的字符或遇到的错误留给下一次 `get`
+ *   （见 `is_eof_impl`）。
  *
  * **流的终结**（`close_stream()`）：
  * - 压缩：调用 `deflate(Z_FINISH)` 循环直到 `Z_STREAM_END`，将所有剩余压缩字节
@@ -144,6 +146,8 @@ struct zlib_sync_flush : cvt_behavior
  *   write it through the kernel.
  * - Decompression: `get_main` calls `inflate(Z_NO_FLUSH)` to read compressed data
  *   from the kernel and decompress it for the caller.
+ * - Finding the end: `is_eof()` decompresses a character ahead; that character, or the
+ *   error met, goes to the next `get` (see `is_eof_impl`).
  *
  * **Stream finalization** (`close_stream()`):
  * - Compression: loops `deflate(Z_FINISH)` until `Z_STREAM_END`, flushing all
@@ -322,7 +326,8 @@ public:
 
     /**
      * @lang{ZH}
-     * 拷贝构造函数。复制内核、压缩等级、`m_sync_flush` 及 `m_stream_ended` 标志。
+     * 拷贝构造函数。复制内核、压缩等级、`m_sync_flush`、`m_stream_ended` 标志及往前看的暂存
+     * （`m_ahead`、`m_ahead_error`）。
      * 若当前处于输出模式，调用 `deflateCopy` 深拷贝 zlib deflate 状态；
      * 若处于输入模式，调用 `inflateCopy` 深拷贝 inflate 状态。
      * 若处于 `neutral` 模式，则无需拷贝 zlib 状态（`m_strm` 为空）。
@@ -331,8 +336,8 @@ public:
      * @endif
      *
      * @lang{EN}
-     * Copy constructor. Copies the kernel, compression level, `m_sync_flush`,
-     * and `m_stream_ended` flag.
+     * Copy constructor. Copies the kernel, compression level, `m_sync_flush`, the
+     * `m_stream_ended` flag and what was kept looking ahead (`m_ahead`, `m_ahead_error`).
      * If currently in output mode, calls `deflateCopy` to deep-copy the deflate state;
      * if in input mode, calls `inflateCopy` to deep-copy the inflate state.
      * In `neutral` mode no zlib state needs to be copied (`m_strm` is null).
@@ -346,6 +351,10 @@ public:
         , m_put_level(val.m_put_level)
         , m_sync_flush(val.m_sync_flush)
         , m_stream_ended(val.m_stream_ended)
+        , m_ahead(val.m_ahead)
+        , m_ahead_beg(val.m_ahead_beg)
+        , m_ahead_end(val.m_ahead_end)
+        , m_ahead_error(val.m_ahead_error)
     {
         try
         {
@@ -365,6 +374,8 @@ public:
             m_strm.reset();
             BT::m_io_status = io_status::neutral;
             m_stream_ended = false;
+            m_ahead_beg = m_ahead_end = 0;
+            m_ahead_error = nullptr;
             throw;
         }
     }
@@ -391,6 +402,10 @@ public:
         , m_put_level(val.m_put_level)
         , m_sync_flush(val.m_sync_flush)
         , m_stream_ended(val.m_stream_ended)
+        , m_ahead(val.m_ahead)
+        , m_ahead_beg(val.m_ahead_beg)
+        , m_ahead_end(val.m_ahead_end)
+        , m_ahead_error(std::move(val.m_ahead_error)) // NOLINT(performance-move-const-arg): MSVC's exception_ptr has no move constructor
         , m_strm(std::move(val.m_strm))
     {}
 
@@ -432,6 +447,10 @@ public:
             m_put_level = val.m_put_level;
             m_sync_flush = val.m_sync_flush;
             m_stream_ended = val.m_stream_ended;
+            m_ahead = val.m_ahead;
+            m_ahead_beg = val.m_ahead_beg;
+            m_ahead_end = val.m_ahead_end;
+            m_ahead_error = val.m_ahead_error;
 
             if (BT::m_io_status == io_status::output)
             {
@@ -448,6 +467,8 @@ public:
         {
             m_strm.reset();
             m_stream_ended = false;
+            m_ahead_beg = m_ahead_end = 0;
+            m_ahead_error = nullptr;
             BT::set_tainted();
             throw;
         }
@@ -483,6 +504,10 @@ public:
         m_put_level = val.m_put_level;
         m_sync_flush = val.m_sync_flush;
         m_stream_ended = val.m_stream_ended;
+        m_ahead = val.m_ahead;
+        m_ahead_beg = val.m_ahead_beg;
+        m_ahead_end = val.m_ahead_end;
+        m_ahead_error = std::move(val.m_ahead_error); // NOLINT(performance-move-const-arg): MSVC's exception_ptr has no move assignment
         m_strm = std::move(val.m_strm);  // preserves z_stream address; see move ctor
 
         return *this;
@@ -507,43 +532,61 @@ public:
         catch (...) {} // NOLINT(bugprone-empty-catch)
     }
 
-// mandatory methods
-public:
+private:
     /**
      * @lang{ZH}
-     * 查询是否已到达 zlib 压缩流末尾。
-     * `m_stream_ended` 是 zlib 级别的 EOF 锁存位，在 `get_main` 中 `inflate()` 返回
-     * `Z_STREAM_END` 时置位。`BT::is_eof()` 反映内核的可读字节数视图，可能滞后于
-     * zlib 流结束（zlib 的尾部/校验字段可能仍驻留在内核缓冲区中）。
-     * 两个条件任一为真均代表调用方视角的真实流结束，因此取逻辑或。
+     * `abs_cvt::is_eof` 的派生层钩子：还有没有解压出来的字符可交。
+     *
+     * 主内容阶段读的时候，只有解压一次才知道后面还有没有字符：`get_main` 每次只喂 zlib 一个字节、
+     * 输出写满即停，交出最后一个字符时 zlib 往往还没处理流尾，`m_stream_ended` 仍为假，底层也还剩
+     * 流尾的字节；反过来，底层读空时 zlib 内部可能还存着没交出的字符，流也可能被截断。于是：
+     * - 有已解压、未交出的数据（`m_ahead`），或有往前看时遇到的错误：未到末尾；
+     * - 否则 zlib 已报流结束：到末尾；
+     * - 否则往前解压一个字符：得到的字符存进 `m_ahead`，遇到的错误（如流被截断）也存下，都算未到
+     *   末尾，下一次 `get` 先交出它们；推到流结束才算到末尾。
+     *
+     * BOS 阶段（读的是原始字节）、尚未开始解压或 zlib 状态不可用时，与默认的 `kernel_is_eof()`
+     * 相同。`abs_cvt` 有待报的取数错误时不调用本函数。
      * @endif
      *
      * @lang{EN}
-     * Query whether the end of the zlib compressed stream has been reached.
-     * `m_stream_ended` is the zlib-level EOF latch, set by `get_main` when `inflate()`
-     * reports `Z_STREAM_END`. `BT::is_eof()` reflects the kernel's bytes-available
-     * view, which can lag behind the zlib stream end (zlib's trailer/checksum may still
-     * reside in the kernel buffer after the decompressed payload is exhausted).
-     * Either condition represents a true end-of-stream from the caller's perspective,
-     * so they are OR'd together.
-     * @endif
+     * Derived-layer hook for `abs_cvt::is_eof`: whether any decompressed character is left.
      *
-     * @return 若已到达流末尾（zlib 流已结束或内核无更多数据），返回 `true`。
-     *         / `true` if the end of the stream has been reached (zlib stream ended or kernel has no more data).
+     * Reading in the main phase, whether anything is left shows only by decompressing it:
+     * `get_main` feeds zlib one byte at a time and stops once its output is full, so when the
+     * last character goes out zlib has usually not yet seen the end of the stream --
+     * `m_stream_ended` is still false -- and the stream's trailer is still below. The other
+     * way round, the layer below can be used up while zlib still holds characters, or while
+     * the stream is truncated. Hence:
+     * - decompressed data not yet handed over (`m_ahead`), or an error met looking ahead:
+     *   not the end;
+     * - otherwise, zlib has reported the end of the stream: the end;
+     * - otherwise one character is decompressed ahead: the character goes into `m_ahead`, an
+     *   error (a truncated stream, say) is kept too, and either way it is not the end, the
+     *   next `get` handing them over first; only reaching the end of the stream is the end.
+     *
+     * In the BOS phase (raw bytes), before decompressing starts, or without a usable zlib
+     * state, it is the default `kernel_is_eof()`. Not called while `abs_cvt` holds a pending
+     * get error.
+     * @endif
      */
-    bool is_eof()
+    [[nodiscard]] bool is_eof_impl()
         requires (cvt_cpt::support_get<KernelType>)
     {
-        // m_stream_ended is the zlib-level EOF latch set by get_main when
-        // inflate() reports Z_STREAM_END.  BT::is_eof() reflects the
-        // underlying kernel's bytes-available view, which can lag behind the
-        // zlib stream end (zlib's trailer/footer may sit inside the kernel
-        // buffer even after the decompressed payload is exhausted).  Either
-        // condition is a true end-of-stream for the caller, so OR them.
-        return m_stream_ended || BT::is_eof();
+        if (!BT::m_is_bos_done || BT::m_io_status != io_status::input || !m_strm)
+            return BT::kernel_is_eof();
+        if (m_ahead_beg != m_ahead_end || m_ahead_error)
+            return false;
+        if (m_stream_ended)
+            return true;
+
+        auto [count, err] = inflate_some(m_ahead.data(), m_ahead.size());
+        m_ahead_beg = 0;
+        m_ahead_end = count;
+        m_ahead_error = err;
+        return count == 0 && !m_ahead_error && m_stream_ended;
     }
 
-private:
     /**
      * @lang{ZH}
      * `abs_cvt::detach()` 的钩子，在 kernel 层 `detach()` 之前调用。
@@ -768,7 +811,49 @@ private:
 
     /**
      * @lang{ZH}
-     * 主内容阶段的解压实现（由 `abs_cvt::get` 调用）。
+     * 主内容阶段的取数实现（由 `abs_cvt::get` 调用）。
+     *
+     * 先交出 `is_eof_impl` 往前看时已解压的数据，再报出它遇到的错误；两者都交完，才轮到流是否已
+     * 结束——往前看的那次解压可能同时推到了流尾，这时暂存的数据仍要先交出。其余部分由
+     * `inflate_some` 接着解压。
+     * @endif
+     *
+     * @lang{EN}
+     * Main-content-phase read implementation (called by `abs_cvt::get`).
+     *
+     * Hands over first what `is_eof_impl` decompressed ahead, then the error it met; only once
+     * both are out does the end of the stream count -- the look-ahead may also have reached the
+     * end, and what it kept still goes out first. `inflate_some` decompresses the rest.
+     * @endif
+     *
+     * @param to     输出缓冲区。 / The output buffer.
+     * @param to_max 期望取得的最大元素数量。 / Maximum number of elements to take.
+     * @return 同 `inflate_some`。暂存的数据交出后才报暂存的错误，两者在同一次调用里时，错误随这批
+     *         数据返回、由 `abs_cvt::get` 留到下一次。 / As for `inflate_some`. A kept error comes
+     *         after the kept data; when both go in one call, the error comes back with that data
+     *         and `abs_cvt::get` holds it for the next call.
+     */
+    std::pair<std::size_t, std::exception_ptr>
+    get_main(internal_type* to, std::size_t to_max) noexcept
+        requires (cvt_cpt::support_get<KernelType>)
+    {
+        const std::size_t handed = std::min(m_ahead_end - m_ahead_beg, to_max);
+        std::copy_n(m_ahead.data() + m_ahead_beg, handed, to);
+        m_ahead_beg += handed;
+        if (m_ahead_beg != m_ahead_end || handed == to_max)
+            return {handed, nullptr};
+        m_ahead_beg = m_ahead_end = 0;
+
+        if (m_ahead_error)
+            return {handed, std::exchange(m_ahead_error, nullptr)};
+
+        auto [count, err] = inflate_some(to + handed, to_max - handed);
+        return {handed + count, err};
+    }
+
+    /**
+     * @lang{ZH}
+     * 解压至多 `to_max` 个元素（由 `get_main` 与 `is_eof_impl` 调用）。
      * 调用 `inflate(Z_NO_FLUSH)` 将内核提供的压缩数据解压至 `to` 缓冲区。
      * 若 `m_stream_ended` 已置位（inflate 曾报告 `Z_STREAM_END`），直接返回 0，
      * 不再向已结束的 z_stream 送入更多数据。
@@ -777,7 +862,7 @@ private:
      * @endif
      *
      * @lang{EN}
-     * Main-content-phase decompression implementation (called by `abs_cvt::get`).
+     * Decompresses up to `to_max` elements (called by `get_main` and `is_eof_impl`).
      * Calls `inflate(Z_NO_FLUSH)` to decompress data provided by the kernel into the
      * `to` buffer.
      * If `m_stream_ended` is already set (inflate previously reported `Z_STREAM_END`),
@@ -801,7 +886,7 @@ private:
      *         whole element go with the error.
      */
     std::pair<std::size_t, std::exception_ptr>
-    get_main(internal_type* to, std::size_t to_max) noexcept
+    inflate_some(internal_type* to, std::size_t to_max) noexcept
         requires (cvt_cpt::support_get<KernelType>)
     {
         // Once inflate() has reported Z_STREAM_END on this stream, further
@@ -864,8 +949,8 @@ private:
             }
 
             // Latch end-of-stream as soon as inflate() observes it, before any
-            // post-condition checks below.  If a check throws afterwards, this
-            // ensures is_eof() still reports true and any future get_main call
+            // post-condition checks below.  If a check throws afterwards, is_eof()
+            // reports true once that error is out, and any future get_main call
             // short-circuits to 0 instead of re-entering inflate() on a finished
             // stream.  The latch is a pure value write and cannot throw.
             if (ret == Z_STREAM_END)
@@ -1135,7 +1220,7 @@ private:
      * @lang{ZH}
      * 最终化并关闭当前 zlib 流。
      * `state_guard` 在作用域退出时无条件将 `m_is_bos_done`、`m_io_status`、
-     * `m_sync_flush`、`m_stream_ended` 重置为初始值。
+     * `m_sync_flush`、`m_stream_ended` 及往前看的暂存重置为初始值。
      * - 若 `m_strm` 为空（`bos()` 从未被调用，或已被守卫/手动重置），直接返回。
      * - **输出模式**：无论 `main_cont_beg()` 是否已经调用，均循环调用
      *   `deflate(Z_FINISH)` 直到 `Z_STREAM_END`，将所有剩余压缩字节写入内核。
@@ -1149,7 +1234,8 @@ private:
      * @lang{EN}
      * Finalize and close the current zlib stream.
      * A `state_guard` unconditionally resets `m_is_bos_done`, `m_io_status`,
-     * `m_sync_flush`, and `m_stream_ended` to their initial values on scope exit.
+     * `m_sync_flush`, `m_stream_ended` and what was kept looking ahead to their initial values
+     * on scope exit.
      * - If `m_strm` is null (`bos()` was never called, or it was reset by guards/manually),
      *   returns immediately.
      * - **Output mode**: whether or not `main_cont_beg()` has been called, loops
@@ -1181,6 +1267,8 @@ private:
                 self.BT::m_io_status = io_status::neutral;
                 self.m_sync_flush = false;
                 self.m_stream_ended = false;
+                self.m_ahead_beg = self.m_ahead_end = 0;
+                self.m_ahead_error = nullptr;
             }
         } sg{*this};
 
@@ -1267,6 +1355,31 @@ private:
      * @endif
      */
     bool m_stream_ended{false};
+
+    /**
+     * @lang{ZH}
+     * 已解压、还没交给调用方的数据：`is_eof_impl` 往前看时得到，下一次 `get_main` 先交出，不会再交给
+     * zlib。`[m_ahead_beg, m_ahead_end)` 是还没交出的那段。现在一次只往前解压一个元素；改成一次解压
+     * 多个时，它扩成一段缓冲，"先交暂存、再报结束"的顺序不变。与 `m_ahead_error` 一起，随
+     * `m_stream_ended` 复制、移动与复位。
+     * @endif
+     *
+     * @lang{EN}
+     * Decompressed data not yet handed to the caller: `is_eof_impl` gets it looking ahead, the
+     * next `get_main` hands it over first, and it never goes back to zlib.
+     * `[m_ahead_beg, m_ahead_end)` is the part not yet handed over. One element is decompressed
+     * ahead at a time for now; decompressing several at once turns this into a buffer, with the
+     * same order -- what is kept goes first, the end of the stream after it. Copied, moved and
+     * reset with `m_stream_ended`, together with `m_ahead_error`.
+     * @endif
+     */
+    std::array<internal_type, 1> m_ahead{};
+    std::size_t m_ahead_beg = 0;
+    std::size_t m_ahead_end = 0;
+
+    /// @lang{ZH} `is_eof_impl` 往前看时遇到的错误，交完 `m_ahead` 后由 `get_main` 报出。 @endif
+    /// @lang{EN} The error `is_eof_impl` met looking ahead, reported by `get_main` once `m_ahead` is out. @endif
+    std::exception_ptr m_ahead_error;
 
     /// @lang{ZH} 当前活跃的 zlib 流对象；在 `bos()` 中初始化，在 `close_stream()` 中释放。 @endif
     /// @lang{EN} The currently active zlib stream object; initialized in `bos()` and released in `close_stream()`. @endif
