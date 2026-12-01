@@ -52,6 +52,12 @@ namespace
         friend bool operator==(const bounded_iter& a, std::default_sentinel_t) { return a.p == a.end; }
     };
     static_assert(std::bidirectional_iterator<bounded_iter>);
+
+    template <typename T>
+    concept post_decrementable = requires (T i) { i--; };
+
+    template <typename T>
+    concept has_cpp17_category = requires { typename std::iterator_traits<T>::iterator_category; };
 }
 
 TEST(StampInputIterator, Basic)
@@ -216,20 +222,20 @@ TEST(StampInputIterator, IchannelSteppingBack)
     IOv2::ichannel_iterator is_it(buf);
     IOv2::stamp_input_iterator s_it(is_it);
 
-    (void)s_it++;
-    (void)s_it++;
+    ++s_it;
+    ++s_it;
     EXPECT_EQ(*s_it, 'c');
 
     --s_it;
     EXPECT_EQ(*s_it, 'b');
 
-    (void)s_it--;
+    --s_it;
     EXPECT_EQ(*s_it, 'a');
 
     // Already at the oldest recorded position, so there is nothing to step to.
     EXPECT_THROW(--s_it, std::runtime_error);
 
-    (void)s_it++;
+    ++s_it;
     s_it.rollback();
     EXPECT_EQ(*s_it, 'a');
 }
@@ -362,13 +368,15 @@ TEST(StampInputIterator, CategoryConsistency)
     using raw_t   = decltype(raw);
     using stamp_t = decltype(s_it);
 
-    // Both tags are stated, and both report the wrapped iterator's category. Leaving them
-    // unstated is not neutral: iterator_traits would synthesize input_iterator_tag while
-    // ITER_CONCEPT, finding no member, falls back to random_access_iterator_tag -- the
-    // C++20 concepts would then call this type bidirectional while the C++17 traits call
-    // it input, and an algorithm dispatching on the latter takes the wrong branch.
-    static_assert(std::is_same_v<std::iterator_traits<stamp_t>::iterator_category,
-                                 std::input_iterator_tag>);
+    // Only the C++20 tag is stated. Every copy shares the channel, so a copy taken before a
+    // step reads the character after it: post-increment returns nothing and there is no
+    // post-decrement. A C++17 input iterator needs *it++, so iterator_traits offers no
+    // category, and stating one would claim what the type cannot do. iterator_concept still
+    // has to be there: without it, ITER_CONCEPT falls back to random_access_iterator_tag.
+    static_assert(std::is_same_v<stamp_t::iterator_concept, std::input_iterator_tag>);
+    static_assert(!has_cpp17_category<stamp_t>);
+    static_assert(std::is_void_v<decltype(s_it++)>);
+    static_assert(!post_decrementable<stamp_t>);
     static_assert(std::input_iterator<stamp_t>);
     static_assert(!std::forward_iterator<stamp_t>);
     static_assert(!std::bidirectional_iterator<stamp_t>);

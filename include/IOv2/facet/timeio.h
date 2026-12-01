@@ -3792,7 +3792,8 @@ private:
                     int n = 0;
                     while (n < 4 && *rp >= static_cast<CharT>('0') && *rp <= static_cast<CharT>('9'))
                     {
-                        val = val * 10 + *rp++ - static_cast<CharT>('0');
+                        val = val * 10 + *rp - static_cast<CharT>('0');
+                        ++rp;
                         ++n;
                         if (rp == rp_end) break;
                         if (*rp == static_cast<CharT>(':') && n == 2)

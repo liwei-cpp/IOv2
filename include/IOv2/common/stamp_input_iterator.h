@@ -29,12 +29,17 @@ namespace IOv2
  * @lang{ZH}
  * 可以回滚到起始位置的输入迭代器包装。主模板只有声明：下面两个特化分别对应双向迭代器与
  * `ichannel_iterator`，其它迭代器类型不能实例化。
+ *
+ * 此类供库内部使用（`timeio` 解析纪元年份时据此回退），接口可能随版本改变。
  * @endif
  *
  * @lang{EN}
  * An input-iterator wrapper that can roll back to where it started. The primary template is
  * only declared: the two specializations below cover bidirectional iterators and
  * `ichannel_iterator`, and no other iterator type instantiates it.
+ *
+ * This class is for the library's internal use (`timeio` backs up with it when parsing an era
+ * year), and its interface may change between versions.
  * @endif
  */
 template <typename TIter>
@@ -278,6 +283,10 @@ private:
  *
  * ichannel_iterator 概念约束确保此特化仅匹配 IOv2::ichannel_iterator 类型。
  *
+ * 后置 `++` 不返回值，也没有后置 `--`：所有副本共用同一个通道，步进前复制的副本读到的
+ * 已是步进后的字符。因此本特化只满足 C++20 的 `std::input_iterator`，不声明
+ * `iterator_category`——C++17 的输入迭代器要求 `*it++` 可用。
+ *
  * @tparam TIter 必须是 IOv2::ichannel_iterator 的特化
  * @endif
  *
@@ -291,6 +300,11 @@ private:
  *
  * The ichannel_iterator concept constraint ensures this specialization
  * only matches IOv2::ichannel_iterator types.
+ *
+ * Post-increment returns nothing, and there is no post-decrement: every copy shares the one
+ * channel, so a copy taken before a step reads the character after it. This specialization
+ * therefore models only the C++20 `std::input_iterator` and declares no `iterator_category`,
+ * since a C++17 input iterator must support `*it++`.
  *
  * @tparam TIter Must be a specialization of IOv2::ichannel_iterator
  * @endif
@@ -315,8 +329,7 @@ struct stamp_input_iterator<TIter>
 
     using value_type        = typename TIter::value_type;
     using difference_type   = typename TIter::difference_type;
-    using iterator_category = typename std::iterator_traits<TIter>::iterator_category;
-    using iterator_concept  = typename std::iterator_traits<TIter>::iterator_category;
+    using iterator_concept  = std::input_iterator_tag;
 
     [[nodiscard]] auto operator*() const { return *m_internal; }
     [[nodiscard]] auto operator->() const
@@ -330,7 +343,7 @@ struct stamp_input_iterator<TIter>
         ++m_internal;
         return *this;
     }
-    [[nodiscard]] stamp_input_iterator operator++(int) { stamp_input_iterator tmp = *this; ++(*this); return tmp; }
+    void operator++(int) { ++(*this); }
 
     stamp_input_iterator& operator--()
     {
@@ -341,7 +354,6 @@ struct stamp_input_iterator<TIter>
         m_rec.pop_front();
         return *this;
     }
-    [[nodiscard]] stamp_input_iterator operator--(int) { stamp_input_iterator tmp = *this; --(*this); return tmp; }
 
     friend bool operator==(const stamp_input_iterator& a, const stamp_input_iterator& b) { return a.m_internal == b.m_internal; }
 

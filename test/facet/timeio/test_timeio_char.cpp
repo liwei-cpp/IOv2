@@ -1468,6 +1468,22 @@ TEST(TimeioChar, AFailedEraFormatRollsBackAViewIteratorToo)
     EXPECT_EQ(ctx_to<year_month_day>(ctx2).year(), year{2019});
 }
 
+// Read from a stream, an era format goes through the stamp wrapper over the channel. %z used
+// to take its digits with *rp++, whose copy read the character after the one it stood on: the
+// offset came out wrong, and the last digit threw eof_error.
+TEST(TimeioChar, AnEraFormatReadsAnOffsetFromAStreamToo)
+{
+    using namespace std::chrono;
+
+    auto conf = std::make_shared<rigged_conf>();
+    conf->m_eras = {one_era("%z")};
+    const timeio<char> obj(conf);
+
+    const auto ctx = CheckGet(obj, "+0530", "%EY", ios_defs::eofbit);
+    EXPECT_TRUE(ctx.m_have_offset);
+    EXPECT_EQ(ctx.m_offset, minutes{330});
+}
+
 // A composite is a format indirection, not a fixed-size C buffer.  Supplying a
 // deliberately long format makes that observable without depending on one
 // platform locale continuing to have a particular spelling.
