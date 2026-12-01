@@ -121,6 +121,26 @@ clang 的 TSan、valgrind；Windows 用 clang-cl + xwin 的真实静态 UCRT 在
     上线程停在外层的 locale 与 per-thread 模式里。属于契约缺口，库内用法都是嵌套的，不触发。类注释补"同一线程上的
     守卫须按构造的逆序结束"。
 
+以下三条是存疑调研中的发现与范围外发现，修复在 PR #600：
+
+35. **`zlib_cvt` 报告的末尾不准：流尾的最后一个数被丢掉，截断的流悄悄少读**（存疑 2 调研中发现）。`is_eof()` 原是
+    `m_stream_ended || BT::is_eof()`：前者要等 `inflate` 处理完流尾才置位，而 `get_main` 每次只喂一个字节、输出满即停，
+    交出最后一个字符时流尾往往还在下层；后者只看下层还有没有字节。于是完整的流读完仍报未到末尾：`istream >> int`
+    读以 `"123"` 结尾的压缩流得不到值、只置 eofbit，`ichannel_iterator` 在不存在的字符上抛 `eof_error` 并解绑（存疑 2
+    的 rollback 失败即由此而来）；下层读空时又报到达末尾，截断的流读到中途悄悄结束。`code_cvt`、`newline_cvt`、
+    vigenere 没有这个问题。改为 `is_eof_impl()` 往前解压一个字符暂存，遇到的错误也暂存，下一次 `get` 先交出；
+    `stamp_input_iterator` 里"putbackc() 永不失败"的注释补上"解绑之后不能回退"。用例 `ZlibCvt.IsEofIsTrueRightAfterTheLastCharacter`、
+    `ZlibCvt.IsEofIsFalseOnATruncatedStream`、`ChannelChar.TheLastNumberOfAZlibStreamIsRead` 等五个，拷贝与移动用例
+    改为带着暂存的字符复制。
+36. **`%EY` 对单趟、但能后退一步的迭代器编译不过**（范围外发现）：`timeio::get` 的约束是 `steppable_back` 或
+    `ichannel_iterator`，`stamp_input_iterator` 却只有双向与 `ichannel_iterator` 两个特化，上下文含日期时纪元分支报
+    不完整类型。只解析时间的上下文不实例化这一支、今天能编译，所以不收窄约束，而是加第三个特化：单趟语义（后置
+    `++` 不返回值、无后置 `--`、只声明 `iterator_concept`），回滚逐步调 `--`（`std::ranges::advance` 只对双向迭代器
+    接受负数）。用例 `StampInputIterator.RollbackStepsBackASinglePassIterator`、
+    `TimeioChar.AnEraYearIsReadThroughASinglePassIteratorThatStepsBack`。
+37. **`timeio_details.h` 的注释过时**（范围外发现，文档）：四处仍按 d743cf73 之前的"往返检查"描述 `max_match`，改为
+    "只比对 ASCII 字符"；"只有 ASCII 条目能命中"的结论不变。
+
 ### 确认无误
 
 23. `prefix_tree`：d743cf73 的 ASCII 守卫与"存原始字符再放回"正确、完整——差分模糊（5 种键类型 × 7 种
