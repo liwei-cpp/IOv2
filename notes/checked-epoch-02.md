@@ -141,6 +141,18 @@ clang 的 TSan、valgrind；Windows 用 clang-cl + xwin 的真实静态 UCRT 在
 37. **`timeio_details.h` 的注释过时**（范围外发现，文档）：四处仍按 d743cf73 之前的"往返检查"描述 `max_match`，改为
     "只比对 ASCII 字符"；"只有 ASCII 条目能命中"的结论不变。
 
+以下一条是存疑 4，经 macOS 真机确认后修复，在 PR #601：
+
+38. **macOS 上卸载的 header-only 模块留下悬空的 `pthread_atfork` 回调**：Apple 的 libpthread 把回调追加进进程级数组，
+    不记来源映像、也不能删除，dyld 却在 `dlclose` 时真正卸载 dylib 与 bundle。宿主（自己不必用 IOv2）载入、卸载过
+    以 header-only 方式包含 IOv2 的插件后，此后每次 `fork` 的子进程都 SIGSEGV（macOS 26.7.2 真机，探针分支
+    `probe/macos-atfork`）；glibc 的 `pthread_atfork` 带 `__dso_handle`，卸载时注销，Linux 不受影响。登记挪进新的
+    `platform/fork_backend.h`，POSIX 后端在 macOS、header-only 模式下先钉住回调所在的映像。`dladdr`、`RTLD_NODELETE`
+    在 `_POSIX_C_SOURCE` 下看不见（IOv2 的 CMake 包就这样传给使用者），改用 `<mach-o/dyld.h>` 逐个映像比对 `__TEXT`
+    段，再以 POSIX 的 `dlopen` 打开一次、不关闭。用例 `ForkUnload.AForkAfterAPluginIsUnloadedGivesAHealthyChild`（插件
+    不定义 `_DARWIN_C_SOURCE`）；阳性对照在 glibc 上以不带映像句柄的 `__register_atfork` 模拟 Apple 的行为，子进程同样
+    死于 SIGSEGV。
+
 ### 确认无误
 
 23. `prefix_tree`：d743cf73 的 ASCII 守卫与"存原始字符再放回"正确、完整——差分模糊（5 种键类型 × 7 种
