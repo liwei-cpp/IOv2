@@ -216,7 +216,7 @@ public:
 
             // Only the first init constructs. A singleton with an exit hook stays alive, so
             // an init that comes after the count fell to 0 finds it and does not rebuild it.
-            if (count().fetch_add(1) != 0 || sing_temp::s_instance != nullptr)
+            if (sing_temp::s_init_count.fetch_add(1) != 0 || sing_temp::s_instance != nullptr)
                 return;
             try {
                 // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
@@ -234,11 +234,10 @@ public:
             // Only the last init runs the exit logic. A registered hook runs once: an init
             // that comes after it only moves the count. Without a hook the singleton is
             // destroyed.
-            if (count().fetch_sub(1) != 1)
+            if (sing_temp::s_init_count.fetch_sub(1) != 1)
                 return;
             if (sing_temp::s_exit_hook != nullptr) {
-                static constinit std::atomic<bool> hook_ran{false};
-                if (!hook_ran.exchange(true))
+                if (!sing_temp::s_hook_ran.exchange(true))
                     sing_temp::s_exit_hook(sing_temp::s_instance);
             } else {
                 sing_temp::s_instance->~T();
@@ -276,15 +275,6 @@ public:
         init& operator=(const init&) = delete;
         init(init&&) = delete;
         init& operator=(init&&) = delete;
-
-    private:
-        // How many init objects are alive. Constant-initialized, so it is ready before
-        // any init runs; atomic, since an init may come and go on any thread after main.
-        [[nodiscard]] static std::atomic<std::size_t>& count() noexcept
-        {
-            static constinit std::atomic<std::size_t> n{0};
-            return n;
-        }
     };
 
 private:
@@ -350,7 +340,7 @@ private:
      * 经由它，因此无需 std::launder。其值在构造前为 nullptr；未登记退出钩子时
      * 析构后亦为 nullptr，登记了钩子时 init 不清空它。
      *
-     * 与 `storage()` 不同，它只是 `T*`，不需要 `T` 完整，因此可以是静态数据成员。
+     * 它只是 `T*`，不需要 `T` 完整，因此直接是本类的静态数据成员（存储则要借 `storage_of`）。
      * @endif
      *
      * @lang{EN}
@@ -361,41 +351,92 @@ private:
      * value is nullptr before construction, and after destruction when no exit hook
      * is registered; with a hook, init leaves it untouched.
      *
-     * Unlike `storage()`, it is a mere `T*` and needs no complete `T`, so it can be a
-     * static data member.
+     * It is a mere `T*` and needs no complete `T`, so it is a static data member of this
+     * class directly (the storage needs `storage_of`).
      * @endif
      */
     inline static constinit T* s_instance = nullptr;
 
     /**
      * @lang{ZH}
-     * 获取单例的原始、正确对齐的存储。
+     * @brief 存活的 init 对象个数。
      *
-     * 仅用作 placement-new 的目标；对象本身一律通过 `s_instance` 访问。
+     * 常量初始化，任何 init 运行之前即已就绪；原子的，因为 main 之后 init 可能在任意线程上
+     * 来去。
      *
-     * 必须是函数：`sizeof(T)` / `alignas(T)` 要求 `T` 完整，而 CRTP 下 `sing_temp<T>`
-     * 实例化时 `T` 尚不完整；函数体直到被调用才实例化，那时 `T` 已完整。
+     * 每个 `T` 的状态——单例指针、退出钩子、计数、`s_hook_ran`、存储——全是静态数据成员，
+     * 链接时按同一套规则解析：要么全进程一份，要么每个模块一份。函数内静态量的可见性跟着
+     * 所在的内联函数走，`-fvisibility-inlines-hidden`（Xcode 的默认设置）下每个模块各一份，
+     * 静态数据成员却不受它影响；两者混用时，主程序与插件共用单例指针而各有计数，插件里最后
+     * 一个 init 会析构主程序还在用的单例。
+     * @endif
+     *
+     * @lang{EN}
+     * @brief How many init objects are alive.
+     *
+     * Constant-initialized, so it is ready before any init runs; atomic, since an init may
+     * come and go on any thread after main.
+     *
+     * Every piece of state a `T` has -- the singleton pointer, the exit hook, the count,
+     * `s_hook_ran`, the storage -- is a static data member, so the linker resolves them all
+     * by the same rules: one per process, or one per module. A function-local static goes by
+     * the visibility of its inline function, one per module under `-fvisibility-inlines-hidden`
+     * (Xcode's default), while a static data member is untouched by that switch; with the two
+     * mixed, a program and a plugin shared the singleton pointer but kept a count each, and
+     * the plugin's last init destroyed the singleton the program still used.
+     * @endif
+     */
+    inline static constinit std::atomic<std::size_t> s_init_count{0};
+
+    /// @lang{ZH} 退出钩子是否已经执行过：它只执行一次，见 `exit_hook`。 @endif
+    /// @lang{EN} Whether the exit hook has run: it runs once, see `exit_hook`. @endif
+    inline static constinit std::atomic<bool> s_hook_ran{false};
+
+    /**
+     * @lang{ZH}
+     * 单例的原始、正确对齐的存储，是 `storage_of<T>` 的静态数据成员。
+     *
+     * `sizeof(T)` / `alignas(T)` 要求 `T` 完整，而 CRTP 下 `sing_temp<T>` 实例化时 `T` 尚不
+     * 完整，因此它不能是本类的静态数据成员：成员模板 `storage_of<T>` 直到 `storage()` 被调用
+     * 才实例化，那时 `T` 已完整。它仍是静态数据成员，与 `s_instance` 同进同退（见
+     * `s_init_count`）。
+     * @endif
+     *
+     * @lang{EN}
+     * The raw, correctly-aligned storage for the singleton, a static data member of
+     * `storage_of<T>`.
+     *
+     * `sizeof(T)` / `alignas(T)` need a complete `T`, while under CRTP `T` is still
+     * incomplete when `sing_temp<T>` is instantiated, so the storage cannot be a static data
+     * member of this class: the member template `storage_of<T>` is not instantiated until
+     * `storage()` is called, by which time `T` is complete. It is still a static data member,
+     * and goes with `s_instance` (see `s_init_count`).
+     * @endif
+     */
+    template <typename U>
+    struct storage_of
+    {
+        alignas(U) inline static constinit std::array<std::byte, sizeof(U)> buf{};
+    };
+
+    /**
+     * @lang{ZH}
+     * 获取单例的存储（见 `storage_of`）。仅用作 placement-new 的目标；对象本身一律通过
+     * `s_instance` 访问。
      *
      * @return 指向存储首字节的指针
      * @endif
      *
      * @lang{EN}
-     * Get the raw, correctly-aligned storage for the singleton.
-     *
-     * Used only as the placement-new target; the object itself is always accessed
-     * through `s_instance`.
-     *
-     * It has to be a function: `sizeof(T)` / `alignas(T)` need a complete `T`, while
-     * under CRTP `T` is still incomplete when `sing_temp<T>` is instantiated; a function
-     * body is not instantiated until called, by which time `T` is complete.
+     * Get the storage for the singleton (see `storage_of`). Used only as the placement-new
+     * target; the object itself is always accessed through `s_instance`.
      *
      * @return Pointer to the first byte of the storage
      * @endif
      */
     [[nodiscard]] static void* storage() noexcept
     {
-        alignas(T) static constinit std::array<std::byte, sizeof(T)> sing_buf{};
-        return sing_buf.data();
+        return storage_of<T>::buf.data();
     }
 };
 }
