@@ -218,6 +218,27 @@ if(IOV2_TEST_CONSUMER STREQUAL "installed-shared")
       ${IOV2_TEST_PLUGIN_DEFS})
 endif()
 
+# A module in header-only mode registers copyable_mutex's fork child handler as it loads; the
+# suite unloads it and forks. Built without IOV2_TEST_PLUGIN_DEFS, under the bare _POSIX_C_SOURCE
+# a user's build has, and under g++ with -fno-gnu-unique, so that glibc does unload it. Neither
+# for the installed-shared consumer, whose modules iov2_export.h pins (see plugin_unload), nor
+# on Windows, which has no fork().
+if(NOT WIN32 AND NOT IOV2_TEST_CONSUMER STREQUAL "installed-shared")
+  add_library(test_plugin_fork_handler MODULE
+      "${CMAKE_CURRENT_SOURCE_DIR}/common/fork_unload/plugins/test_plugin_fork_handler.cpp")
+  target_link_libraries(test_plugin_fork_handler PRIVATE iov2_test_subject iov2_test_options)
+  target_include_directories(test_plugin_fork_handler PRIVATE ${IOV2_TEST_SUBJECT_INCLUDE_DIRS})
+  target_compile_options(test_plugin_fork_handler PRIVATE
+      $<$<CXX_COMPILER_ID:GNU>:-fno-gnu-unique>)
+  set_target_properties(test_plugin_fork_handler PROPERTIES
+      LIBRARY_OUTPUT_DIRECTORY "${IOV2_TEST_BIN_DIR}")
+  add_dependencies(test_common_fork_unload test_plugin_fork_handler)
+  target_link_libraries(test_common_fork_unload PRIVATE ${CMAKE_DL_LIBS})
+  target_compile_definitions(test_common_fork_unload PRIVATE
+      IOV2_TEST_FORK_PLUGIN="$<TARGET_FILE:test_plugin_fork_handler>"
+      ${IOV2_TEST_PLUGIN_DEFS})
+endif()
+
 list(LENGTH IOV2_TEST_ALL_SOURCES IOV2_TEST_SOURCE_TOTAL)
 list(LENGTH IOV2_TEST_SUITE_DIRS IOV2_TEST_SUITE_COUNT)
 message(STATUS

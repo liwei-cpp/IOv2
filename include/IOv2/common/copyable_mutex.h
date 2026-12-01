@@ -15,14 +15,11 @@
 #pragma once
 
 #include <IOv2/common/iov2_export.h>
+#include <IOv2/common/platform/fork_backend.h>
 
 #include <atomic>
 #include <memory>
 #include <mutex>
-
-#if defined(__unix__) || defined(__APPLE__)
-#include <pthread.h>
-#endif
 
 namespace IOv2::detail
 {
@@ -68,31 +65,33 @@ inline void copyable_mutex_on_fork_child() noexcept
     std::construct_at(&copyable_mutex_fork_state.refresh);
 }
 
-#if defined(__unix__) || defined(__APPLE__)
 /**
  * @lang{ZH}
- * 模块载入时登记 `copyable_mutex_on_fork_child`，每个模块一次；没有 `fork()` 的平台上不登记。
- * 标准允许把这类初始化推迟到首次使用，GCC 与 Clang 都在载入时进行。
+ * 模块载入时登记 `copyable_mutex_on_fork_child`，每个模块一次；没有 `fork()` 的平台上后端
+ * 什么都不做（见 `platform/fork_backend.h`）。标准允许把这类初始化推迟到首次使用，GCC 与
+ * Clang 都在载入时进行。
  *
  * 共享库模式下各模块各登记一次。这无害：子进程里多出的回调只是让代数多加几次、`refresh`
  * 多重建几次，而互斥量只看代数变没变；包含 IOv2 头文件的模块载入后不可卸载（见
- * `iov2_export.h`），登记的回调地址一直有效。
+ * `iov2_export.h`），登记的回调地址一直有效。header-only 模式下，macOS 上登记回调的模块同样
+ * 不可卸载，由后端钉住；Linux 上模块照常卸载，glibc 同时注销它的回调。
  * @endif
  *
  * @lang{EN}
- * Registers `copyable_mutex_on_fork_child` when the module is loaded, once per module; not
- * at all on platforms without `fork()`. The standard lets such an initialization be put off
- * until first use; GCC and Clang both run it at load.
+ * Registers `copyable_mutex_on_fork_child` when the module is loaded, once per module; on
+ * platforms without `fork()` the backend does nothing (see `platform/fork_backend.h`). The
+ * standard lets such an initialization be put off until first use; GCC and Clang both run it
+ * at load.
  *
  * In shared mode every module registers it once. That is harmless: the extra handlers in a
  * child only bump the generation and rebuild `refresh` a few more times, and a mutex only
  * asks whether the generation changed; a module that includes IOv2 headers cannot be
- * unloaded (see `iov2_export.h`), so the registered handlers stay mapped.
+ * unloaded (see `iov2_export.h`), so the registered handlers stay mapped. In header-only mode
+ * a module registering the handler cannot be unloaded on macOS either, the backend pinning
+ * it; on Linux it unloads as usual, and glibc drops its handler.
  * @endif
  */
-inline const int copyable_mutex_fork_watch =
-    ::pthread_atfork(nullptr, nullptr, &copyable_mutex_on_fork_child);
-#endif
+inline const int copyable_mutex_fork_watch = register_fork_child(&copyable_mutex_on_fork_child);
 }
 
 namespace IOv2

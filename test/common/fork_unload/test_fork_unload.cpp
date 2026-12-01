@@ -1,0 +1,58 @@
+// SPDX-FileCopyrightText: 2026 liwei <liwei.cpp@gmail.com>
+// SPDX-License-Identifier: MIT
+
+/**
+ * A plugin in header-only mode registers copyable_mutex's fork child handler as it loads, and a
+ * handler cannot be taken back. glibc drops it when it unloads the plugin; Apple's libpthread
+ * keeps it, while dyld does unload the plugin on dlclose -- so on macOS the child of every later
+ * fork jumped into unmapped memory and died of SIGSEGV. There the plugin now pins itself, and
+ * stays resident after dlclose.
+ *
+ * The plugin is built without _DARWIN_C_SOURCE, so the pin has to compile under the bare
+ * _POSIX_C_SOURCE IOv2's CMake package gives a user, and under g++ with -fno-gnu-unique, so that
+ * glibc does unload it. It is built neither for the installed-shared consumer, whose modules
+ * iov2_export.h pins (see plugin_unload), nor on Windows, which has no fork(); the test skips there.
+ */
+#include <support/platform_macros.h>
+
+#include <gtest/gtest.h>
+
+#include <string>
+
+#if defined(IOV2_TEST_FORK_PLUGIN)
+#include <support/plugin.h>
+
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+TEST(ForkUnload, AForkAfterAPluginIsUnloadedGivesAHealthyChild)
+{
+#if !defined(IOV2_TEST_FORK_PLUGIN)
+    GTEST_SKIP() << "needs fork() and a plugin in header-only mode";
+#else
+    namespace plugin = iov2_test::plugin;
+    std::string error;
+    const plugin::handle h = plugin::open(IOV2_TEST_FORK_PLUGIN, error);
+    ASSERT_NE(h, nullptr) << error;
+    auto* fork_watch = plugin::function<int()>(h, "iov2_test_plugin_fork_watch");
+    ASSERT_NE(fork_watch, nullptr);
+    EXPECT_EQ(fork_watch(), 0);
+    plugin::close(h);
+
+#if IOV2_TEST_MACOS
+    EXPECT_TRUE(plugin::resident(IOV2_TEST_FORK_PLUGIN));
+#elif IOV2_TEST_LINUX_GLIBC
+    EXPECT_FALSE(plugin::resident(IOV2_TEST_FORK_PLUGIN));
+#endif
+
+    const pid_t pid = ::fork();
+    if (pid == 0)
+        ::_exit(0);
+    ASSERT_NE(pid, -1);
+    int status = 0;
+    ASSERT_EQ(::waitpid(pid, &status, 0), pid);
+    ASSERT_TRUE(WIFEXITED(status)) << "the child died of signal " << WTERMSIG(status);
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+#endif
+}

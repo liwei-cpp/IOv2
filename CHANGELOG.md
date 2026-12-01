@@ -94,6 +94,11 @@
 - `timeio::get` 接受的单趟、但能后退一步的迭代器（满足 `steppable_back`、不是双向迭代器），在含
   日期的解析上下文中也能编译。此前 `%EY` 的纪元分支要借可回滚的包装尝试各纪元格式，而这类迭代器
   没有对应的包装，上下文只要含日期就编译失败。
+- macOS 上，以 header-only 方式包含 IOv2 的插件卸载之后，进程再 `fork` 时子进程不再崩溃。
+  `copyable_mutex.h` 在模块载入时以 `pthread_atfork` 登记子进程回调；Apple 的 libpthread 不注销它，
+  dyld 却在 `dlclose` 时真正卸载插件，此后每次 `fork` 的子进程都跳进已解除映射的地址（SIGSEGV），
+  宿主自己不用 IOv2 也一样。现在这样的模块在 macOS 上载入后不可卸载，与共享库模式相同。Linux 上
+  glibc 卸载模块时注销它的回调，不受影响。
 
 ### [2.0.0] - 2026-11-29
 
@@ -649,6 +654,13 @@ have no release line of their own.
   that can step back (`steppable_back`, but not bidirectional). The era branch of `%EY` tries
   each era format through a wrapper that can roll back, which had no form for such an
   iterator, so any context with a date failed to compile.
+- On macOS, a `fork` after a plugin that includes IOv2 in header-only mode was unloaded no
+  longer crashes the child. `copyable_mutex.h` registers a `pthread_atfork` child handler as a
+  module loads; Apple's libpthread never removes it, while dyld does unload the plugin on
+  `dlclose`, so the child of every later `fork` jumped into unmapped memory (SIGSEGV), even in
+  a host that does not use IOv2 itself. Such a module now cannot be unloaded on macOS once
+  loaded, as in shared mode. glibc drops a module's handler as it unloads the module, so Linux
+  is unaffected.
 
 ### [2.0.0] - 2026-11-29
 
