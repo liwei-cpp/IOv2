@@ -440,7 +440,8 @@ private:
      * 其中每一级都要求该变量**已设置且非空**才被采用。缺省 locale 是没有设置任何 locale
      * 环境变量时 `setlocale(category, "")` 给出的名字（`detail::clocale_native_name`）：
      * glibc 与 macOS 上是 `"C"`；Windows 上是用户缺省 locale 加 ANSI 代码页（如
-     * `"English_United States.1252"`），UCRT 自己不读环境变量，这里先看环境变量是为了与
+     * `"English_United States.1252"`，CRT 报回的名字它自己读不回时写作 BCP-47 名字，如
+     * `"quc-Latn-GT"`），UCRT 自己不读环境变量，这里先看环境变量是为了与
      * messages 选语言的顺序一致，也让程序能像在 POSIX 上一样经环境变量指定。解析出的名称随后会经
      * C 库校验（`clocale_wrapper`）：若无法实例化（如非法的 `LANG`），回退为 `"C"`。
      *
@@ -463,7 +464,9 @@ private:
      * where each level is used only if that variable is *set and non-empty*. The default
      * is the name `setlocale(category, "")` gives when no locale variable is set
      * (`detail::clocale_native_name`): `"C"` on glibc and macOS; on Windows the user's
-     * default locale with the ANSI code page (`"English_United States.1252"`, say). The
+     * default locale with the ANSI code page (`"English_United States.1252"`, say; named by
+     * its BCP-47 name, such as `"quc-Latn-GT"`, where the CRT cannot read back the name it
+     * reports). The
      * UCRT reads no environment variable itself; reading them first here keeps the order
      * messages picks its language in, and lets a program be pointed at a locale through
      * the environment as on POSIX. The resolved name is then validated via the C library

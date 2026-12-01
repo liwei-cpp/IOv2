@@ -670,7 +670,7 @@ jobs:
   # installed forms, as install-paths does on Linux: the headers-only package
   # through a find_package consumer, and the shared library under the whole suite.
   # A few entries carry one more check, each explained at its matrix field:
-  # shared_configs, headers_alone, locales and tsan_preset.
+  # shared_configs, headers_alone, locales, user_locale and tsan_preset.
   # No container: the GHCR image is Linux-only, and the point here is the
   # platform's own compiler, standard library and C runtime.
   portability:
@@ -688,6 +688,10 @@ jobs:
             preset: windows-msvc-release
             # Found through find_package (Windows has no pkg-config).
             shared_preset: windows-msvc-installed-shared
+            # The locale-name cases again with the user's format locale set to quc,
+            # which Server 2025 reports by a narrow name the CRT cannot read back:
+            # what "" resolves to there still has to build, and be named so it does.
+            user_locale: quc-Latn-GT
             jobs: 4
             keep_going: -k 0      # Ninja
           # clang-cl on the MSVC STL and UCRT -- the pairing the local
@@ -835,6 +839,24 @@ jobs:
           LC_ALL="$loc" ctest --preset ${{ matrix.preset }} --parallel ${{ matrix.jobs }} \
             || { echo "[!] ctest failed under LC_ALL=$loc"; exit 1; }
         done
+
+    - name: Run the locale-name tests under another user default
+      if: ${{ !cancelled() && matrix.user_locale && steps.build.outcome == 'success' }}
+      working-directory: test
+      shell: pwsh
+      run: |
+        # The UCRT resolves "" to the user's format locale and reads no variable,
+        # so the setting itself is switched: processes started after Set-Culture
+        # see it. It is put back for the steps that follow.
+        $saved = (Get-Culture).Name
+        Set-Culture ${{ matrix.user_locale }}
+        try {
+          $env:GTEST_FILTER = 'ClocaleWrapper*:LocaleChar.InitialLocaleNames*'
+          ctest --preset ${{ matrix.preset }} -R '^(common|locale)$' --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw "ctest failed under user default ${{ matrix.user_locale }}" }
+        } finally {
+          Set-Culture $saved
+        }
 
     - name: Compile every public header on its own
       if: ${{ !cancelled() && matrix.headers_alone }}
