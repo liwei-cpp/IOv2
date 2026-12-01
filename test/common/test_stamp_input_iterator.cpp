@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <iterator>
 #include <stdexcept>
 #include <string>
@@ -25,6 +26,30 @@ namespace
         int x;
         int y;
     };
+
+    // A bidirectional iterator that keeps its own end, as counted_iterator does, and equals
+    // std::default_sentinel only there. Value-initialized, it is at no end at all.
+    struct bounded_iter
+    {
+        using value_type        = char;
+        using difference_type   = std::ptrdiff_t;
+        using iterator_category = std::bidirectional_iterator_tag;
+        using reference         = const char&;
+        using pointer           = const char*;
+
+        const char* p   = nullptr;
+        const char* end = nullptr;
+
+        const char& operator*() const { return *p; }
+        bounded_iter& operator++() { ++p; return *this; }
+        bounded_iter operator++(int) { bounded_iter tmp = *this; ++p; return tmp; }
+        bounded_iter& operator--() { --p; return *this; }
+        bounded_iter operator--(int) { bounded_iter tmp = *this; --p; return tmp; }
+
+        bool operator==(const bounded_iter&) const = default;
+        friend bool operator==(const bounded_iter& a, std::default_sentinel_t) { return a.p == a.end; }
+    };
+    static_assert(std::bidirectional_iterator<bounded_iter>);
 }
 
 TEST(StampInputIterator, Basic)
@@ -226,6 +251,53 @@ TEST(StampInputIterator, Constructors)
     // Test traits
     EXPECT_TRUE((IOv2::is_specialization_of<decltype(it), IOv2::stamp_input_iterator>));
     EXPECT_FALSE((IOv2::is_specialization_of<int, IOv2::stamp_input_iterator>));
+}
+
+// A sentinel goes to the wrapped iterator's own ==. Converted into a wrapper first, as it used
+// to be, std::default_sentinel became a value-initialized iterator, which is no end for
+// bounded_iter and outside counted_iterator's same-sequence precondition.
+TEST(StampInputIterator, ASentinelIsJudgedByTheWrappedIterator)
+{
+    const char text[] = "ab";
+
+    IOv2::stamp_input_iterator b(bounded_iter{text, text + 2});
+    static_assert(std::sentinel_for<std::default_sentinel_t, decltype(b)>);
+    EXPECT_TRUE(b != std::default_sentinel);
+    ++b;
+    ++b;
+    EXPECT_TRUE(b == std::default_sentinel);
+    EXPECT_TRUE(std::default_sentinel == b);
+    b.rollback();
+    EXPECT_TRUE(b != std::default_sentinel);
+    EXPECT_EQ(*b, 'a');
+
+    IOv2::stamp_input_iterator c(std::counted_iterator(text, 2));
+    EXPECT_TRUE(c != std::default_sentinel);
+    ++c;
+    ++c;
+    EXPECT_TRUE(c == std::default_sentinel);
+
+    // An end iterator of the wrapped type, and any other sentinel it accepts, work alike.
+    std::vector<int> vec = {1};
+    IOv2::stamp_input_iterator v(vec.begin());
+    static_assert(std::sentinel_for<std::vector<int>::iterator, decltype(v)>);
+    static_assert(std::sentinel_for<std::unreachable_sentinel_t, decltype(v)>);
+    EXPECT_TRUE(v != vec.end());
+    ++v;
+    EXPECT_TRUE(v == vec.end());
+    EXPECT_TRUE(v != std::unreachable_sentinel);
+
+    IOv2::mem_device dev("a");
+    IOv2::ichannel buf(dev);
+    IOv2::ichannel_iterator raw(buf);
+    IOv2::stamp_input_iterator ch(raw);
+    using raw_t = decltype(raw);
+    static_assert(std::sentinel_for<raw_t, decltype(ch)>);
+    EXPECT_TRUE(ch != std::default_sentinel);
+    EXPECT_TRUE(ch != raw_t{});
+    ++ch;
+    EXPECT_TRUE(ch == std::default_sentinel);
+    EXPECT_TRUE(ch == raw_t{});
 }
 
 TEST(StampInputIterator, IchannelRollbackAndInternal)

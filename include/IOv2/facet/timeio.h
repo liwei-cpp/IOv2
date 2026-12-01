@@ -3706,15 +3706,16 @@ private:
                         }
                         else
                         {
+                            // rp_end stays as it is: wrapped, it would become TIter{}, which marks
+                            // no end for most iterators.
                             stamp_input_iterator rp_wrapper(rp);
-                            decltype(rp_wrapper) rp_end_wrapper(rp_end);
 
                             auto format_it = m_era_formats.begin();
                             for (; format_it != m_era_formats.end(); ++format_it)
                             {
                                 auto tmp_ctx = ctx;
                                 bool tmp_succ = true;
-                                rp_wrapper = do_get(rp_wrapper, rp_end_wrapper, tmp_ctx, tmp_succ, *format_it);
+                                rp_wrapper = do_get(rp_wrapper, rp_end, tmp_ctx, tmp_succ, *format_it);
                                 if (!tmp_succ)
                                     rp_wrapper.rollback();
                                 else
