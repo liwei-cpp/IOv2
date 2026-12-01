@@ -9,6 +9,7 @@
 #include <functional>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 using namespace IOv2;
@@ -201,6 +202,68 @@ TEST(LruCache, MoveCarriesContents)
     auto assigned = cache3.get(1);
     ASSERT_TRUE(assigned.has_value());
     EXPECT_EQ(*assigned, 100);
+}
+
+// Moving hands the nodes over without allocating; only MSVC STL's default constructors,
+// which the move constructor starts from, allocate.
+static_assert(std::is_nothrow_move_assignable_v<lru_cache<int, int, 2>>);
+#if !defined(_MSVC_STL_VERSION)
+static_assert(std::is_nothrow_move_constructible_v<lru_cache<int, int, 2>>);
+#endif
+
+// Defaulted, the move assignment emptied the list and kept the map on libstdc++, whose
+// iterators then pointed at freed nodes (heap-use-after-free under ASan).
+TEST(LruCache, SelfMoveAssignmentKeepsContents)
+{
+    lru_cache<int, int, 2> cache;
+    cache.put(1, 100);
+    cache.put(2, 200);
+
+    auto& alias = cache;   // through a reference, so -Wself-move stays quiet
+    auto& result = (cache = std::move(alias));
+    EXPECT_EQ(&result, &cache);
+
+    auto r1 = cache.get(1);
+    ASSERT_TRUE(r1.has_value());
+    EXPECT_EQ(*r1, 100);
+
+    // 1 was read last, so 2 goes: the eviction walks the map's iterators too.
+    cache.put(3, 300);
+    EXPECT_FALSE(cache.get(2).has_value());
+    auto r3 = cache.get(3);
+    ASSERT_TRUE(r3.has_value());
+    EXPECT_EQ(*r3, 300);
+}
+
+// Assigning over a filled cache must free the target's old nodes and leave no iterator to
+// them in either object.
+TEST(LruCache, MoveAssignmentOverAFilledCacheLeavesBothUsable)
+{
+    lru_cache<int, int, 2> source;
+    source.put(1, 100);
+    source.put(2, 200);
+
+    lru_cache<int, int, 2> target;
+    target.put(3, 300);
+    target.put(4, 400);
+
+    target = std::move(source);
+    EXPECT_FALSE(target.get(3).has_value());
+    EXPECT_FALSE(target.get(4).has_value());
+    auto t1 = target.get(1);
+    ASSERT_TRUE(t1.has_value());
+    EXPECT_EQ(*t1, 100);
+
+    // The moved-from source is unspecified but valid: looking up either side's old keys
+    // and filling it past capacity must not touch freed nodes.
+    (void)source.get(1);
+    (void)source.get(3);
+    source.put(5, 500);
+    source.put(6, 600);
+    source.put(7, 700);
+    auto s7 = source.get(7);
+    ASSERT_TRUE(s7.has_value());
+    EXPECT_EQ(*s7, 700);
 }
 
 // ThrowingKey's trip wire is static, so a case that left it armed would derail
