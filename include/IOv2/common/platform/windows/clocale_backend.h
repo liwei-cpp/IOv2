@@ -15,7 +15,9 @@
  * 名字，两三个类别不同的复合名字就超过了。复合名字（`"LC_COLLATE=…;LC_CTYPE=…"`）须五个类别
  * 各给一次、每个都是 CRT 认得的名字，否则拒绝：`setlocale` 自己只要有一个类别认得就接受，缺的
  * 和不认得的类别沿用线程原来的 locale。`ctype_name()` 报的 `LC_CTYPE` 名字是窄的，由
- * `clocale_readable_ctype_name` 选一个 CRT 读得回的写法。
+ * `clocale_readable_ctype_name` 选一个 CRT 读得回的写法，而且只选纯 ASCII 的：CRT 按调用线程的
+ * 代码页把窄名字转成宽字符，含非 ASCII 字符的名字（如 `Norwegian Bokmål_Norway`）换一个代码页
+ * 的线程就不认，甚至被当作无效参数而终止进程。
  *
  * 解析时还一并保存 `LC_CTYPE` 与 `LC_COLLATE` 的 BCP-47 名字（如 `en-US`，取自
  * `___lc_locale_name_func`），供 facet 后端调用 `LCMapStringEx`、`CompareStringEx` 等以名字定
@@ -46,7 +48,10 @@
  * or it is rejected: `setlocale` itself takes one as soon as a single category is known,
  * and leaves the missing and unknown ones as the thread had them. The `LC_CTYPE` name that
  * `ctype_name()` reports is narrow, spelled the way `clocale_readable_ctype_name` picks so that
- * the CRT takes it back.
+ * the CRT takes it back, and in ASCII only: the CRT widens a narrow name with the calling
+ * thread's code page, so a name with non-ASCII characters (`Norwegian Bokmål_Norway`) names no
+ * locale in a thread of another code page, or is even taken for an invalid parameter that ends
+ * the process.
  *
  * Resolving also keeps the BCP-47 names of `LC_CTYPE` and `LC_COLLATE` (`en-US`, say, from
  * `___lc_locale_name_func`), for facet backends calling `LCMapStringEx`, `CompareStringEx` and
@@ -69,6 +74,7 @@
 
 #include <IOv2/common/defs.h>
 
+#include <algorithm>
 #include <array>
 #include <clocale>
 #include <cstddef>
@@ -183,8 +189,10 @@ inline bool clocale_composite_name_ok(std::string_view name)
 // reports, when that reads back as the same locale; or else the name the caller gave (newer
 // Windows reports quc as "K'iche'_Guatemala.1252"); or else, as for "", the BCP-47 name
 // ("quc-Latn-GT"), which the CRT gives the locale's ANSI code page, or UTF-8 with ".utf8".
-// Failing all three, the narrow name. Run in per-thread mode with the locale being named in
-// place; leaves LC_CTYPE changed for the caller to put back.
+// Failing all three, the narrow name. Only ASCII names count: the CRT widens a narrow name with
+// the calling thread's code page, so "Norwegian Bokmål_Norway" spelled in one code page names
+// no locale, or is an invalid parameter, in a thread of another. Run in per-thread mode with
+// the locale being named in place; leaves LC_CTYPE changed for the caller to put back.
 inline std::string clocale_readable_ctype_name(const char* given)
 {
     const char* reported_p = std::setlocale(LC_CTYPE, nullptr);
@@ -194,7 +202,10 @@ inline std::string clocale_readable_ctype_name(const char* given)
     const unsigned int cp = ___lc_codepage_func();
 
     const auto reads_back = [&](const std::string& candidate) {
-        if (candidate.empty() || !std::setlocale(LC_CTYPE, candidate.c_str()))
+        const bool ascii = std::ranges::all_of(candidate, [](char c) {
+            return static_cast<unsigned char>(c) < 0x80;
+        });
+        if (candidate.empty() || !ascii || !std::setlocale(LC_CTYPE, candidate.c_str()))
             return false;
         const wchar_t* now = ___lc_locale_name_func()[LC_CTYPE];
         return ___lc_codepage_func() == cp && bcp47 == (now ? now : L"");

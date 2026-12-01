@@ -111,6 +111,12 @@
   的计数与单例的存储却是内联函数里的静态量，在这个开关下每个模块一份：插件那边以为自己是最后一个
   init，析构单例并把指针置空，主程序随后崩溃。现在 `sing_temp` 的状态全是静态数据成员，同一个类型
   全进程一个单例，与不加这个开关时相同。
+- Windows 上，CRT 报出的 locale 名字含非 ASCII 字符时（用户缺省为 nb-NO 时的
+  `Norwegian Bokmål_Norway`，较新 Windows 上 quc 的 `Kʼicheʼ (Latin)_Guatemala`），`ctype_name()`
+  与解析初始 locale 改报纯 ASCII 的 BCP-47 名字（`"nb-NO"`，UTF-8 时为 `"nb-NO.utf8"`）。CRT 按调用
+  线程的代码页解读窄名字，此前报出的名字只在同一代码页的线程里认得：进程的 ANSI 代码页为 UTF-8 时
+  （系统设置"Beta: 使用 Unicode UTF-8 提供全球语言支持"，或程序清单的 `activeCodePage`），初始
+  locale 建不起来；以 1252 拼写的名字交给 `.utf8` 线程里的构造，CRT 视为无效参数而直接终止进程。
 
 ### [2.0.0] - 2026-11-29
 
@@ -688,6 +694,15 @@ have no release line of their own.
   under that switch: the plugin took its init for the last, destroyed the singleton and nulled
   the pointer, and the program crashed after it. `sing_temp` keeps all its state in static data
   members now, so a type has one singleton in the process, as without the switch.
+- On Windows, where the locale name the CRT reports has non-ASCII characters
+  (`Norwegian Bokmål_Norway` with nb-NO as the user's default, `Kʼicheʼ (Latin)_Guatemala`
+  for quc on newer Windows), `ctype_name()` and the initial locales are named by the BCP-47
+  name, in ASCII (`"nb-NO"`, or `"nb-NO.utf8"` for UTF-8). The CRT reads a narrow name with
+  the calling thread's code page, so the name reported was known only in a thread of the same
+  code page: with UTF-8 as the process's ANSI code page (the system setting "Beta: Use Unicode
+  UTF-8 for worldwide language support", or a manifest's `activeCodePage`) the initial
+  locales could not be built, and the name spelled in code page 1252, handed to a constructor
+  on a `.utf8` thread, was taken by the CRT for an invalid parameter that ended the process.
 
 ### [2.0.0] - 2026-11-29
 
