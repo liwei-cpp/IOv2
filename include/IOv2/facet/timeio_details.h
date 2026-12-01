@@ -133,7 +133,7 @@ namespace IOv2
      * ASCII 范围内，各字符类型看到的是同一串码点，没有按字符类型各存一份的理由。早先
      * 每个 `CharT` 一棵树，四种字符类型就要走四遍 tzdb、建四棵内容相同的树。
      *
-     * @note 树以字节为键，宽字符流的查找由 `prefix_tree::max_match` 的往返检查处理，
+     * @note 树以字节为键，宽字符流的查找由 `prefix_tree::max_match` 只比对 ASCII 字符来处理，
      *       只有 ASCII 条目能这样命中——对 tzdb 数据成立，见该函数的说明。
      * @endif
      *
@@ -153,8 +153,8 @@ namespace IOv2
      * a member per `CharT`, which walked the tzdb four times over and built four identical
      * tries for a program using four character types.
      *
-     * @note The trie is keyed on bytes; lookups from a wide stream go through the round-trip
-     *       check in `prefix_tree::max_match`, so only ASCII entries can match that way --
+     * @note The trie is keyed on bytes; on lookups from a wide stream `prefix_tree::max_match`
+     *       compares ASCII characters only, so only ASCII entries can match that way --
      *       true of tzdb data. See that function for the details.
      * @endif
      */
@@ -257,7 +257,7 @@ namespace IOv2
          *
          * 树以 `char` 为键、装的是字节，全部字符类型共用这一棵。tzdb 的区名、缩写与 link
          * 全在 ASCII 内，各字符类型看到的码点相同，所以这样是够的：宽字符流查找时，
-         * `max_match` 逐字符转成 `char` 并检查能否原样转回，ASCII 一律成立。反过来说，
+         * `max_match` 只比对 ASCII 字符，遇到别的字符匹配就此结束。反过来说，
          * 若有朝一日往树里加了非 ASCII 条目，它在树中是 UTF-8 的各个字节，宽字符流永远
          * 匹配不上——真需要时应改为按 `CharT` 转换后再查，而不是直接加。
          *
@@ -329,8 +329,8 @@ namespace IOv2
          * The trie is keyed on `char` and holds bytes, and every character type shares this
          * one instance. Every zone name, abbreviation and link in the tzdb is within ASCII, so
          * each character type sees the same code points and that is enough: on a lookup from a
-         * wide stream `max_match` converts each character to `char` and checks that it converts
-         * back unchanged, which always holds within ASCII. The converse is that a non-ASCII
+         * wide stream `max_match` compares ASCII characters only, and the match ends at any
+         * other character. The converse is that a non-ASCII
          * entry, were one ever added, would sit in the trie as the individual bytes of its
          * UTF-8 form and could never match a wide stream -- should that day come, the fix is to
          * convert per `CharT` before looking up, not to add the entry as is.
