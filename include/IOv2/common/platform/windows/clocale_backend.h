@@ -14,7 +14,7 @@
  * 保存的是宽字符名字，原因见 `clocale_saved`；窄的 `_create_locale` 还拒绝长于 130 个字符的
  * 名字，两三个类别不同的复合名字就超过了。复合名字（`"LC_COLLATE=…;LC_CTYPE=…"`）须五个类别
  * 各给一次、每个都是 CRT 认得的名字，否则拒绝：`setlocale` 自己只要有一个类别认得就接受，缺的
- * 和不认得的类别沿用线程原来的 locale。`name()` 报的 `LC_CTYPE` 名字是窄的，由
+ * 和不认得的类别沿用线程原来的 locale。`ctype_name()` 报的 `LC_CTYPE` 名字是窄的，由
  * `clocale_readable_ctype_name` 选一个 CRT 读得回的写法。
  *
  * 解析时还一并保存 `LC_CTYPE` 与 `LC_COLLATE` 的 BCP-47 名字（如 `en-US`，取自
@@ -27,7 +27,7 @@
  *
  * `clocale_native_name` 供 `ori_facet_buf` 解析初始 locale：同样在 per-thread 模式下取
  * `setlocale(LC_ALL, "")` 的结果，即用户缺省 locale 加 ANSI 代码页（UCRT 不读环境变量，各类别
- * 都一样），名字的写法与 `name()` 相同。
+ * 都一样），名字的写法与 `ctype_name()` 相同。
  * @endif
  * @lang{EN}
  * Windows (UCRT) backend of `clocale_wrapper`.
@@ -45,7 +45,7 @@
  * LC_CTYPE=..."`) has to give each of the five categories once, each a name the CRT knows,
  * or it is rejected: `setlocale` itself takes one as soon as a single category is known,
  * and leaves the missing and unknown ones as the thread had them. The `LC_CTYPE` name that
- * `name()` reports is narrow, spelled the way `clocale_readable_ctype_name` picks so that
+ * `ctype_name()` reports is narrow, spelled the way `clocale_readable_ctype_name` picks so that
  * the CRT takes it back.
  *
  * Resolving also keeps the BCP-47 names of `LC_CTYPE` and `LC_COLLATE` (`en-US`, say, from
@@ -61,7 +61,7 @@
  * `clocale_native_name` is for `ori_facet_buf`'s initial locales: what
  * `setlocale(LC_ALL, "")` gives, read in per-thread mode as well -- the user's default
  * locale with the ANSI code page (the UCRT reads no environment variable, so every category
- * is the same) -- spelled as `name()` is.
+ * is the same) -- spelled as `ctype_name()` is.
  * @endif
  */
 
@@ -83,7 +83,7 @@ struct windows_clocale
 {
     _locale_t    loc = nullptr;
     std::wstring all_name;     // _wsetlocale(LC_ALL) after switching to it: rebuilds the locale
-    std::string  ctype_name;   // LC_CTYPE's name as the CRT takes it back: what name() reports
+    std::string  ctype_name;   // LC_CTYPE's name as the CRT takes it back: what ctype_name() reports
     std::wstring ctype_bcp47;  // LC_CTYPE's BCP-47 name ("en-US") for the NLS APIs; empty for "C"
     std::wstring collate_bcp47;   // LC_COLLATE's, likewise
     std::wstring time_bcp47;      // LC_TIME's, likewise
@@ -179,7 +179,7 @@ inline bool clocale_composite_name_ok(std::string_view name)
     return seen == std::array<bool, categories.size()>{true, true, true, true, true};
 }
 
-// LC_CTYPE's name spelled so the CRT takes it back, for name(): the narrow name the CRT
+// LC_CTYPE's name spelled so the CRT takes it back, for ctype_name(): the narrow name the CRT
 // reports, when that reads back as the same locale; or else the name the caller gave (newer
 // Windows reports quc as "K'iche'_Guatemala.1252"); or else, as for "", the BCP-47 name
 // ("quc-Latn-GT"), which the CRT gives the locale's ANSI code page, or UTF-8 with ".utf8".
@@ -305,7 +305,7 @@ inline clocale_saved clocale_use(clocale_handle loc)
 
 // The locale setlocale(category, "") gives: the user's default locale with the ANSI code
 // page, the same for every category since the UCRT reads no environment variable for it.
-// Named as name() names LC_CTYPE, so that the CRT takes the name back; "C" if the CRT
+// Named as ctype_name() names LC_CTYPE, so that the CRT takes the name back; "C" if the CRT
 // refuses. Only this thread's locale is touched, and it is put back.
 inline std::string clocale_native_name(int /*category*/)
 {

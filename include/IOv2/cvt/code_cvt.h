@@ -710,15 +710,15 @@ struct codecvt_kernel<char, TInt>
     /**
      * @lang{ZH}
      * 返回本内核实际持有的 locale 的名字（locale 自己解析后的名字，不是构造实参，
-     * 见 `clocale_wrapper::name()`）。
+     * 见 `clocale_wrapper::ctype_name()`）。
      * @endif
      *
      * @lang{EN}
      * Return the name of the locale this kernel actually holds -- the name the locale
-     * resolved to, not the construction argument; see `clocale_wrapper::name()`.
+     * resolved to, not the construction argument; see `clocale_wrapper::ctype_name()`.
      * @endif
      */
-    [[nodiscard]] std::string code() const { return m_inter_locale.name(); }
+    [[nodiscard]] std::string code() const { return m_inter_locale.ctype_name(); }
 
     /**
      * @lang{ZH}
@@ -1438,7 +1438,7 @@ private:
  * 两种形态都非空，因此拿回空串只意味着一件事：链上没有 `code_cvt`，没人回答。
  *
  * @note locale 名填的是 locale 自己解析后的名字，不是构造或 `code_cvt_switch` 时给的
- *       实参，见 `clocale_wrapper::name()`。
+ *       实参，见 `clocale_wrapper::ctype_name()`。
  * @endif
  *
  * @lang{EN}
@@ -1456,7 +1456,7 @@ private:
  * `code_cvt` in the chain and nobody answered.
  *
  * @note A locale name is the name the locale resolved to, not the argument given at
- *       construction or to `code_cvt_switch`; see `clocale_wrapper::name()`.
+ *       construction or to `code_cvt_switch`; see `clocale_wrapper::ctype_name()`.
  * @endif
  */
 struct code_cvt_access : cvt_status
