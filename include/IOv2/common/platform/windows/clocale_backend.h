@@ -332,11 +332,12 @@ inline void clocale_release(clocale_handle loc) noexcept
     _free_locale(owned->loc);
 }
 
-// The name of loc's LC_CTYPE category, as setlocale reports it. "POSIX" is not a name the
-// CRT knows, so no locale has it.
-inline const char* clocale_ctype_name(clocale_handle loc) noexcept
+// The name of loc's LC_CTYPE category, asked once, when clocale_wrapper builds loc from
+// requested: the one clocale_create picked, requested among the candidates. "POSIX" is not
+// a name the CRT knows, so no locale has it.
+inline std::string clocale_ctype_name(clocale_handle loc, const char* /*requested*/)
 {
-    return loc->ctype_name.c_str();
+    return loc->ctype_name;
 }
 
 // Whether loc's LC_CTYPE code page is UTF-8 (65001, CP_UTF8).

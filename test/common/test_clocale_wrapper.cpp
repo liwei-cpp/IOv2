@@ -23,6 +23,7 @@
 
 #if IOV2_TEST_MACOS
 #include <stdlib.h>
+#include <xlocale.h>
 #endif
 
 using namespace IOv2;
@@ -249,8 +250,8 @@ TEST(ClocaleWrapperGlibc, PosixIsReportedAsC)
 namespace
 {
 #if IOV2_TEST_MACOS
-    // LC_ALL outranks LC_CTYPE, so it has to be out of the way too.
-    constexpr const char* kLocaleVars[] = {"LC_ALL", "LC_CTYPE"};
+    // What newlocale looks at for LC_CTYPE: LC_ALL outranks LC_CTYPE, which outranks LANG.
+    constexpr const char* kLocaleVars[] = {"LC_ALL", "LC_CTYPE", "LANG"};
 #endif
 
     class ClocaleWrapperMacosEnv : public ::testing::Test
@@ -292,6 +293,51 @@ TEST(ClocaleWrapperMacos, PosixIsReportedAsPosix)
     EXPECT_EQ(clocale_wrapper(loc.ctype_name()).ctype_name(), "POSIX");
 #else
     GTEST_SKIP() << "Apple libc's spelling of locale names";
+#endif
+}
+
+// "C" and "POSIX" share one LC_CTYPE component in Apple's libc, and building either writes
+// its name into it over the other's. A wrapper keeps the name it was built from all the same,
+// and so does a copy made after the other one was built.
+TEST(ClocaleWrapperMacos, CAndPosixKeepTheirNames)
+{
+#if IOV2_TEST_MACOS
+    const clocale_wrapper c("C");
+    const clocale_wrapper posix("POSIX");
+    EXPECT_EQ(c.ctype_name(), "C");
+    EXPECT_EQ(clocale_wrapper(c).ctype_name(), "C");
+
+    const clocale_wrapper c_again("C");
+    EXPECT_EQ(posix.ctype_name(), "POSIX");
+    EXPECT_EQ(clocale_wrapper(posix).ctype_name(), "POSIX");
+#else
+    GTEST_SKIP() << "Apple libc's C and POSIX locales";
+#endif
+}
+
+// A wrapper built from "" is named after the variable newlocale itself went by: LC_ALL, then
+// LC_CTYPE, then LANG, the first that is set and not empty, or "C" if none is. For a locale
+// other than "C" and "POSIX", querylocale is reliable and has to agree.
+TEST_F(ClocaleWrapperMacosEnv, TheEmptyNameIsResolvedAsNewlocaleResolvesIt)
+{
+#if IOV2_TEST_MACOS
+    EXPECT_EQ(clocale_wrapper("").ctype_name(), "C");
+
+    const auto expect_name = [](const char* expected) {
+        const clocale_wrapper loc("");
+        EXPECT_EQ(loc.ctype_name(), expected);
+        EXPECT_STREQ(::querylocale(LC_CTYPE_MASK, loc.handle()), expected);
+    };
+    ::setenv("LANG", "en_US.UTF-8", 1);
+    expect_name("en_US.UTF-8");
+    ::setenv("LC_CTYPE", "zh_CN.UTF-8", 1);
+    expect_name("zh_CN.UTF-8");
+    ::setenv("LC_ALL", "", 1);   // set but empty: passed over
+    expect_name("zh_CN.UTF-8");
+    ::setenv("LC_ALL", "fr_FR.UTF-8", 1);
+    expect_name("fr_FR.UTF-8");
+#else
+    GTEST_SKIP() << "Apple libc's resolution of \"\"";
 #endif
 }
 

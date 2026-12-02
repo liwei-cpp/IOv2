@@ -5,8 +5,9 @@
  * @file clocale_backend.h
  * @lang{ZH}
  * `clocale_wrapper` 的 POSIX 后端：`newlocale`/`duplocale`/`freelocale`/`uselocale`。
- * 取 `LC_CTYPE` 名字没有 POSIX 接口，glibc 上用扩展 `nl_langinfo_l(_NL_LOCALE_NAME(LC_CTYPE), …)`，
- * macOS 上用 `querylocale(LC_CTYPE_MASK, …)`（`<xlocale.h>`），其他 libc 不受支持。
+ * 取 `LC_CTYPE` 名字没有 POSIX 接口，glibc 上用扩展 `nl_langinfo_l(_NL_LOCALE_NAME(LC_CTYPE), …)`；
+ * macOS 上不问 C 库——`querylocale` 报的 `"C"`、`"POSIX"` 是两者共用的一块缓冲区，随别处建另一个而
+ * 改写——而按 `newlocale` 自己的规则从构造时给的名字得出。其他 libc 不受支持。
  * `LC_CTYPE` 的编码是否为 UTF-8 则看 `nl_langinfo_l(CODESET, …)`。
  *
  * `clocale_native_name` 供 `ori_facet_buf` 解析初始 locale：没有设置任何 locale 环境变量时
@@ -15,8 +16,10 @@
  * @lang{EN}
  * POSIX backend of `clocale_wrapper`: `newlocale`/`duplocale`/`freelocale`/`uselocale`.
  * POSIX has no call that names a locale's `LC_CTYPE`, so the name comes from the glibc
- * extension `nl_langinfo_l(_NL_LOCALE_NAME(LC_CTYPE), …)` on glibc and from
- * `querylocale(LC_CTYPE_MASK, …)` (`<xlocale.h>`) on macOS; other C libraries are not
+ * extension `nl_langinfo_l(_NL_LOCALE_NAME(LC_CTYPE), …)` on glibc. On macOS the C library is
+ * not asked -- what `querylocale` reports for `"C"` and `"POSIX"` is one buffer the two share,
+ * rewritten whenever the other one is built elsewhere -- and the name is worked out from the
+ * one the locale was built from, by `newlocale`'s own rules. Other C libraries are not
  * supported. Whether `LC_CTYPE`'s encoding is UTF-8 is read from `nl_langinfo_l(CODESET, …)`.
  *
  * `clocale_native_name` is for `ori_facet_buf`'s initial locales: the name
@@ -26,6 +29,8 @@
  */
 
 #pragma once
+
+#include <IOv2/common/platform/env_backend.h>
 
 // glibc defines __GLIBC__ in <features.h>, which <clocale> includes.
 #include <clocale>
@@ -61,13 +66,23 @@ inline void clocale_release(clocale_handle loc) noexcept
     freelocale(loc);
 }
 
-// The name of loc's LC_CTYPE category. glibc reports "POSIX" as "C"; macOS keeps it.
-inline const char* clocale_ctype_name(clocale_handle loc) noexcept
+// The name of loc's LC_CTYPE category, asked once, when clocale_wrapper builds loc from
+// requested. glibc reports "POSIX" as "C". macOS's querylocale is not asked: "C" and
+// "POSIX" share one LC_CTYPE component, whose name each newlocale of the other rewrites.
+// The name is the one newlocale went by instead: requested, or for "" the first of LC_ALL,
+// LC_CTYPE and LANG that is set and not empty, "C" if none is -- macOS keeps "POSIX".
+inline std::string clocale_ctype_name([[maybe_unused]] clocale_handle loc,
+                                      [[maybe_unused]] const char* requested)
 {
-#if defined(__GLIBC__)
-    return nl_langinfo_l(_NL_LOCALE_NAME(LC_CTYPE), loc);
+#if defined(__APPLE__)
+    if (*requested)
+        return requested;
+    for (const char* var : {"LC_ALL", "LC_CTYPE", "LANG"})
+        if (std::string value = get_env(var); !value.empty())
+            return value;
+    return "C";
 #else
-    return querylocale(LC_CTYPE_MASK, loc);
+    return nl_langinfo_l(_NL_LOCALE_NAME(LC_CTYPE), loc);
 #endif
 }
 
