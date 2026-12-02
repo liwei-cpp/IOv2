@@ -63,8 +63,8 @@ UB、边界条件、明显逻辑 bug。五名审查员分文件并行，每条�
 clang 的 TSan、valgrind；Windows 用 clang-cl + xwin 的真实静态 UCRT 在 Wine 下运行）。Windows 上与 locale
 名字有关的结论经探针分支 `probe/quc-user-default` 在 windows-latest（Server 2025）与 windows-2022 上确认，
 `/MD`、`/MT` 都跑。确认问题的修复都在 PR #598；五项存疑与调研中、审查中的范围外发现确认后修在
-PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现一处，修在 PR #603（条目 40），探针的结论见本节末尾的
-「真机核实」，未做完的方向见「未覆盖」。各审查员的底稿与探针在 `.review/`（不入库）；
+PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现两处，修在 PR #603、#604（条目 40、41），探针的结论见本节
+末尾的「真机核实」，未做完的方向见「未覆盖」。各审查员的底稿与探针在 `.review/`（不入库）；
 存疑调研的探针在 `.review/tmp/main/doubt/`，macOS 真机探针在分支 `probe/macos-atfork`（run 46563336851）。
 
 ### 已修复
@@ -180,6 +180,27 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
     修后在真机上重跑探针（Server 2025 与 2022，`/MT` 与 `/MD`，en-US、quc、nb-NO 三种用户缺省，代码页 1252 与 UTF-8），
     24 次运行全部通过，每个名字在五种线程 locale 下都读得回。
 
+以下一条由 macOS 的远程探针发现，修复在 PR #604：
+
+41. **macOS：`"C"` 与 `"POSIX"` 的名字是一块共享、可变的缓冲区**：Apple 的 libc 里 `__setrunelocale` 让两者共用静态的
+    `_DefaultRuneXLocale`，`_modifylocale` 随后以 `strlcpy` 把名字写进组件（与组件现有的名字不同时才写），`querylocale`
+    返回的正是这块缓冲区（apple-oss-distributions/Libc 的 `setrunelocale.c`、`xlocale.c`）。于是持有的 `"C"` 在别处建过
+    `"POSIX"` 之后报 `"POSIX"`；多线程混用两者时读到写了一半的 `"COSIX"`、`"P"`，交回构造即抛异常（探针 M5，run
+    46769592096：8 线程混用各 2 万轮，原件与拷贝的名字 1944 轮不同；主线程读 20 万次，四种名字都出现）。`facet/numeric.h`
+    每次浮点输出都建 `"C"`，进程里只要有地方建 `"POSIX"` 就会触发。别的名字不共享：其他组件要么新载入，要么复用按名字全等
+    匹配的缓存。名字改为构造时确定、由 `clocale_wrapper` 保存；后端的 `clocale_ctype_name` 多收构造时给的名字，macOS 上
+    不再问 `querylocale`，而按 `newlocale` 的规则得出（给的名字；`""` 取 `LC_ALL`、`LC_CTYPE`、`LANG` 中第一个非空的，都
+    没有时为 `"C"`），于是 `ctype_name()` 文档里"macOS 上 `"POSIX"` 仍报 `"POSIX"`"从此总成立。除名字外，共用的组件上只有
+    原子的引用计数会变（初值 1、析构函数为空，不会释放），分类表与转换函数只读；libc 内部按这个名字做的判断（`_modifylocale`
+    的 `strcmp`、`wcstod` 一族用的 `__numeric_ctype`）读错了，也只是多写一次名字或多建一个同样是 C 的辅助 locale。剩下的竞争
+    在 libc 内部，IOv2 不再读那块缓冲区。本机以 `-D__APPLE__` 在 glibc 上编出 macOS 分支，查环境得出的名字与 glibc 自己解析
+    `""` 的结果逐项一致。修后在真机上重跑（run 46929991311）：M5 的 8 线程混用只见 `"C"`、`"POSIX"` 两种名字，原件与拷贝
+    0 轮不同，持有的 `"POSIX"` 读 20 万次都是 `"POSIX"`（plain 与 ASan/UBSan）；新探针 M6（下面两个 macOS 用例的独立版）
+    全过，以 main 的头文件编译则 C/POSIX 四项全错（阳性对照），`""` 的解析两边都与 `querylocale` 一致；M2 的 wrapper 多线程
+    拷贝、移动、赋值、守卫在 plain、ASan/UBSan、TSan 下都无异常。用例 `ClocaleWrapperMacos.CAndPosixKeepTheirNames`（单线程、确定性：持有 `"C"` 再建 `"POSIX"`，
+    反之亦然）、`ClocaleWrapperMacosEnv.TheEmptyNameIsResolvedAsNewlocaleResolvesIt`（与 `querylocale` 对照）、
+    `ClocaleWrapperMock.NameFailureFreesTheLocale`（取名字时抛出，构造函数自己释放 locale；去掉释放为阳性对照）。
+
 ### 确认无误
 
 23. `prefix_tree`：d743cf73 的 ASCII 守卫与"存原始字符再放回"正确、完整——差分模糊（5 种键类型 × 7 种
@@ -217,7 +238,8 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
 
 - 条目 5、6（Wine + 真实静态 UCRT，`/MT` 与 `/MTd`）、7（故障注入 + LSan）、9（见 23）、11（见 28）：成立。
 - 条目 8：前提确实承重（越出前提即 TSan 报竞争、单例被析构两次），成立；launder 一半仍是读码。
-- 条目 10：内存序成立（见 27）；[basic.life] 一半仍是读码，libc++ 上各 mutex 的析构是否无副作用未核实。
+- 条目 10：内存序成立（见 27）；[basic.life] 一半在 macOS 真机上核实，libc++ 上各 mutex 的析构没有对象之外的副作用
+  （见「真机核实」）。
 - 条目 12：只对插入阶段与非自移动成立，见 17–19。
 - 条目 13：推翻，见 14。
 - 第一轮「未覆盖」的"并发部分没跑 TSan"已做完（见 23、27–31）。
@@ -231,14 +253,21 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
 - **Windows 的 UTF-8 ANSI 代码页**与**窄名字含高位字节（`Norwegian Bokmål`）**：托管 runner 不能重启，用清单的
   `activeCodePage` 让进程代码页为 65001，以 `Set-Culture` 换用户缺省（en-US、quc-Latn-GT、nb-NO）。发现条目 40，已修。
   原先的 w3 遍历 BCP-47 语言代码，CRT 按输入的写法报回名字，永远是 ASCII，碰不到长名字；长名字要经 `""` 取得。
+- **macOS**（26.7.2，arm64，Apple clang 21，`macos-latest`；探针在 `probe/mac/`）：
+  - `querylocale` 的返回值（M1，run 46768927603）：`locale -a` 列出的 288 个 locale 全部建得出来，报回的名字与给的一致、
+    都能读回，`is_utf8` 前后一致，没有空名字；`""` 按 `LC_ALL`、`LC_CTYPE`、`LANG` 正确解析；单独的 `"UTF-8"` 被
+    `newlocale(LC_ALL_MASK, …)` 拒绝；环境里是不存在的 locale 时以 `""` 构造抛异常（`ori_facet_buf` 退回 `"C"`）。
+    例外只有 `"C"` 与 `"POSIX"`，发现条目 41，已修。
+  - Apple 的 `newlocale(LC_ALL_MASK, "C", NULL)` 不共享对象（M2，run 46769236211）：每次返回新对象，`freelocale`、拷贝、
+    移动、赋值、守卫在 8 线程下混用，plain、ASan/UBSan、TSan 都没有内存错误。共享的只是条目 41 的名字缓冲区。
+  - libc++ 各 mutex 的析构（M3，run 46768927603）：`std::mutex`、`recursive_mutex` 的析构只改对象自身 4 个字节，
+    `shared_mutex` 改 12 个；在加了锁的对象上不调析构、重建 100 万次，堆用量不变。条目 10 的 [basic.life]/5 一半成立。
+  - `refresh_after_fork` 重建 `recursive_mutex` 时抛 `system_error`（M4，interposer 让 `pthread_mutex_init` 失败一次）：
+    正常情况下 100 万次构造一次都没抛；注入失败后第一次 `lock()` 抛 `system_error`，第二次成功。若在重试成功之前析构，
+    `~TMutex` 作用在没有对象的存储上，属于 UB（实测无害，`pthread_mutex_destroy` 作用在旧的字节上）。三个平台都走不到：
+    Apple 的 `pthread_mutex_init` 不分配内存，glibc 的 `recursive_mutex` 构造不抛，Windows 没有 `fork`。不改代码，记录在此。
 
 ### 未覆盖
-
-**仍需真机**
-
-- **macOS**：`querylocale` 的返回值、Apple `newlocale(LC_ALL_MASK, "C", NULL)` 是否共享对象；libc++ 上各 mutex 的析构是否
-  无副作用（条目 10 的 [basic.life] 一半依赖于此）、`refresh_after_fork` 重建 `recursive_mutex` 抛 `system_error` 的路径。
-  （存疑 4、5 已在真机上确认并修复，见条目 38、39。）
 
 **Windows 后端**
 
