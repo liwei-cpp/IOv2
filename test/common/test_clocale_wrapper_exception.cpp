@@ -10,16 +10,25 @@
 //    clocale_wrapper.h from including it again.
 #define clocale_create clocale_create_real
 #define clocale_duplicate clocale_duplicate_real
+#define clocale_ctype_name clocale_ctype_name_real
+#define clocale_release clocale_release_real
 #include <IOv2/common/platform/clocale_backend.h>
 #undef clocale_create
 #undef clocale_duplicate
+#undef clocale_ctype_name
+#undef clocale_release
 
 #include <gtest/gtest.h>
+
+#include <new>
+#include <string>
 
 namespace
 {
 bool mock_create_fail = false;
 bool mock_duplicate_fail = false;
+bool mock_name_fail = false;
+int  mock_releases = 0;
 }
 
 namespace IOv2::detail
@@ -35,11 +44,25 @@ static clocale_handle clocale_duplicate_mock(clocale_handle loc)
     if (mock_duplicate_fail) return nullptr;
     return clocale_duplicate_real(loc);
 }
+
+static std::string clocale_ctype_name_mock(clocale_handle loc, const char* requested)
+{
+    if (mock_name_fail) throw std::bad_alloc();
+    return clocale_ctype_name_real(loc, requested);
+}
+
+static void clocale_release_mock(clocale_handle loc) noexcept
+{
+    ++mock_releases;
+    clocale_release_real(loc);
+}
 }
 
 // 2. The wrapper calls the mocks, and its classes are renamed too.
 #define clocale_create clocale_create_mock
 #define clocale_duplicate clocale_duplicate_mock
+#define clocale_ctype_name clocale_ctype_name_mock
+#define clocale_release clocale_release_mock
 #define clocale_wrapper clocale_wrapper_mock
 #define clocale_user clocale_user_mock
 
@@ -47,6 +70,8 @@ static clocale_handle clocale_duplicate_mock(clocale_handle loc)
 
 #undef clocale_create
 #undef clocale_duplicate
+#undef clocale_ctype_name
+#undef clocale_release
 // We keep the class renames active for the rest of this file so we can use the names naturally
 
 using namespace IOv2;
@@ -64,8 +89,19 @@ protected:
     {
         mock_create_fail = false;
         mock_duplicate_fail = false;
+        mock_name_fail = false;
+        mock_releases = 0;
     }
 };
+
+// The name is settled last, once the locale exists. A failure there has to free the locale
+// in the constructor itself: the destructor of an object never constructed does not run.
+TEST_F(ClocaleWrapperMock, NameFailureFreesTheLocale)
+{
+    mock_name_fail = true;
+    EXPECT_THROW((void)clocale_wrapper_mock("C"), std::bad_alloc);
+    EXPECT_EQ(mock_releases, 1);
+}
 
 TEST_F(ClocaleWrapperMock, CreateFailureThrows)
 {

@@ -16,6 +16,7 @@
 #include <IOv2/common/platform/clocale_backend.h>
 
 #include <string>
+#include <utility>
 
 namespace IOv2
 {
@@ -90,7 +91,18 @@ struct clocale_wrapper
                   throw io_error("Cannot construct a C locale: " + name);
               return h;
           }())
-    { }
+    {
+        // Only std::bad_alloc gets here, and the destructor will not run.
+        try
+        {
+            m_ctype_name = detail::clocale_ctype_name(c_locale, name.c_str());
+        }
+        catch (...)
+        {
+            detail::clocale_release(c_locale);
+            throw;
+        }
+    }
 
     ~clocale_wrapper() noexcept
     {
@@ -99,7 +111,8 @@ struct clocale_wrapper
     }
 
     clocale_wrapper(const clocale_wrapper& val)
-        : c_locale(val.c_locale ? detail::clocale_duplicate(val.c_locale) : nullptr)
+        : m_ctype_name(val.m_ctype_name)
+        , c_locale(val.c_locale ? detail::clocale_duplicate(val.c_locale) : nullptr)
     {
         if (val.c_locale && !c_locale)
             throw io_error("clocale_wrapper: copying the locale failed during copy construction");
@@ -109,6 +122,7 @@ struct clocale_wrapper
     {
         if (this != &val)
         {
+            std::string name = val.m_ctype_name;
             auto tmp = val.c_locale ? detail::clocale_duplicate(val.c_locale) : nullptr;
             if (val.c_locale && !tmp)
                 throw io_error("clocale_wrapper: copying the locale failed during assignment");
@@ -116,12 +130,14 @@ struct clocale_wrapper
             if (c_locale)
                 detail::clocale_release(c_locale);
             c_locale = tmp;
+            m_ctype_name = std::move(name);
         }
         return *this;
     }
 
     clocale_wrapper(clocale_wrapper&& val) noexcept
-        : c_locale(val.c_locale)
+        : m_ctype_name(std::move(val.m_ctype_name))
+        , c_locale(val.c_locale)
     {
         val.c_locale = nullptr;
     }
@@ -134,6 +150,7 @@ struct clocale_wrapper
                 detail::clocale_release(c_locale);
             c_locale = val.c_locale;
             val.c_locale = nullptr;
+            m_ctype_name = std::move(val.m_ctype_name);
         }
         return *this;
     }
@@ -142,18 +159,21 @@ struct clocale_wrapper
      * @lang{ZH}
      * 返回本 locale 的 `LC_CTYPE` 类别**解析后**的名字。
      *
-     * 不是构造时的实参，而是 locale 自己报出的名字：以 `""` 构造时，返回的是当时查环境得到的
+     * 不是构造时的实参，而是 C 库解析后的名字：以 `""` 构造时，返回的是当时查环境得到的
      * 具体名字（如 `"C.UTF-8"`）；别名按平台规范化（glibc 把 `"POSIX"` 报成 `"C"`）。返回值
      * 可原样再交给本类构造或 `newlocale`，得到同一个编码。宽字符标准流的 `code()` 经
      * `code_cvt::code()` 报告的就是它。
      *
      * 名字取自 `LC_CTYPE` 类别——编码由它决定；本类以 `LC_ALL_MASK` 构造，各类别通常一致
-     * （例外见下面 macOS 的注记）。
+     * （例外见下面 macOS 的注记）。名字在构造时确定、随对象保存，拷贝带走同一个名字；此后进程里
+     * 再建什么 locale 都不影响它。
      *
-     * @note 名字由 `common/platform/` 下的后端取得：glibc 上用扩展
-     *       `nl_langinfo_l(_NL_LOCALE_NAME(LC_CTYPE), …)`，macOS 上用 `querylocale`，Windows 上
-     *       是构造时 `setlocale(LC_CTYPE, nullptr)` 报出并保存的名字。POSIX 没有等价接口，musl
-     *       等其他 libc 不受支持。
+     * @note 名字由 `common/platform/` 下的后端在构造时取得：glibc 上用扩展
+     *       `nl_langinfo_l(_NL_LOCALE_NAME(LC_CTYPE), …)`；macOS 上是 `newlocale` 自己用的名字，即
+     *       构造时给的名字，`""` 则取 `LC_ALL`、`LC_CTYPE`、`LANG` 中第一个非空的，都没有时为 `"C"`
+     *       （不用 `querylocale`：它对 `"C"` 与 `"POSIX"` 报的是两者共用的一块缓冲区，别处建另一个
+     *       时被改写，并发时还会读到写了一半的名字）；Windows 上是 `setlocale(LC_CTYPE, nullptr)`
+     *       报出的名字。POSIX 没有等价接口，musl 等其他 libc 不受支持。
      * @note macOS 与 glibc 有两处不同：别名不规范化，`"POSIX"` 仍报 `"POSIX"`；`LC_CTYPE` 可以
      *       来自只有这一个类别的 locale，如 `LC_CTYPE=UTF-8` 时以 `""` 构造得到的 `"UTF-8"`——
      *       它能交给 `newlocale(LC_CTYPE_MASK, …)`，但本类构造用的 `newlocale(LC_ALL_MASK, …)`
@@ -173,7 +193,7 @@ struct clocale_wrapper
      * @lang{EN}
      * Return the **resolved** name of this locale's `LC_CTYPE` category.
      *
-     * Not the argument it was built from, but the name the locale reports for itself: for a
+     * Not the argument it was built from, but the name the C library resolved it to: for a
      * locale constructed from `""` it is the concrete name the environment resolved to at
      * that time (e.g. `"C.UTF-8"`), and aliases are normalized the way the platform
      * normalizes them (glibc reports `"POSIX"` as `"C"`). The result can be handed back
@@ -182,13 +202,18 @@ struct clocale_wrapper
      *
      * The name is taken from the `LC_CTYPE` category, the one that decides the encoding;
      * this class constructs with `LC_ALL_MASK`, so the categories normally agree (for the
-     * exception see the macOS note below).
+     * exception see the macOS note below). The name is settled at construction and kept with
+     * the object, a copy taking the same name along; no locale built in the process afterwards
+     * changes it.
      *
-     * @note The name comes from the backend under `common/platform/`: the glibc extension
-     *       `nl_langinfo_l(_NL_LOCALE_NAME(LC_CTYPE), …)` on glibc, `querylocale` on macOS,
-     *       and on Windows the name `setlocale(LC_CTYPE, nullptr)` reported at construction,
-     *       kept since. POSIX has no equivalent, so other C libraries (musl, say) are not
-     *       supported.
+     * @note The name comes from the backend under `common/platform/`, at construction: the
+     *       glibc extension `nl_langinfo_l(_NL_LOCALE_NAME(LC_CTYPE), …)` on glibc; on macOS the
+     *       name `newlocale` itself went by, which is the name given or, for `""`, the first of
+     *       `LC_ALL`, `LC_CTYPE` and `LANG` that is set and not empty, `"C"` if none is (not
+     *       `querylocale`: for `"C"` and `"POSIX"` it reports one buffer the two share, rewritten
+     *       whenever the other one is built elsewhere and read half-written under concurrency);
+     *       on Windows the name `setlocale(LC_CTYPE, nullptr)` reports. POSIX has no equivalent,
+     *       so other C libraries (musl, say) are not supported.
      * @note macOS differs from glibc in two ways: aliases are not normalized, so `"POSIX"`
      *       comes back as `"POSIX"`; and `LC_CTYPE` may come from a locale that has that
      *       category alone, such as the `"UTF-8"` a wrapper built from `""` gets under
@@ -215,7 +240,7 @@ struct clocale_wrapper
         if (!c_locale)
             throw io_error("clocale_wrapper::ctype_name: wrapper is in moved-from state");
 
-        return detail::clocale_ctype_name(c_locale);
+        return m_ctype_name;
     }
 
     /**
@@ -295,6 +320,8 @@ struct clocale_wrapper
     [[nodiscard]] detail::clocale_handle handle() const noexcept { return c_locale; }
 
 private:
+    // Declared first, so that a copy has its name before the locale it may have to free.
+    std::string            m_ctype_name;   // settled at construction: see ctype_name()
     detail::clocale_handle c_locale;
 };
 

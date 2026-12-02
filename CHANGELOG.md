@@ -120,6 +120,14 @@
 - Windows 上，传给 `clocale_wrapper` 的窄名字含调用线程的代码页不允许的字节序列时，构造抛
   `io_error`，不再由 CRT 当作无效参数而终止进程。名字一进来就照 CRT 的读法（调用线程的代码页，
   `"C"` 下逐字节）转成宽字符，此后只用宽名字，复合名字的逐个类别检查也一样。
+- macOS 上，`"C"` 与 `"POSIX"` 的 `ctype_name()`（以及宽字符标准流的 `code()`）不再随别处建另一个而
+  改变，并发时也不再报出 `"COSIX"`、`"P"` 这样写坏的名字。Apple 的 libc 里两者共用一个 `LC_CTYPE`
+  组件，每次 `newlocale` 另一个都改写组件里的名字，`querylocale` 报的就是它：持有的 `"C"` 在别处建过
+  `"POSIX"` 之后报 `"POSIX"`；多线程混用两者时（库里每次浮点输出都建 `"C"`）读到写了一半的名字，交回
+  `clocale_wrapper` 构造即抛异常。现在名字在构造时确定、由 wrapper 保存。macOS 上不再问
+  `querylocale`，而是取 `newlocale` 自己用的名字：给的名字，`""` 则按 `LC_ALL`、`LC_CTYPE`、`LANG`
+  查环境。glibc 与 Windows 上报的名字不变。`clocale_wrapper` 的布局随之改变，标准流对象在共享库里，
+  按 2.0 以共享库模式编译的程序须重新编译（「变更」里已有同样的要求）。
 
 ### [2.0.0] - 2026-11-29
 
@@ -711,6 +719,19 @@ have no release line of their own.
   to take it for an invalid parameter and end the process. The name is widened on the way in
   as the CRT reads it (with the calling thread's code page, byte for byte under `"C"`) and used
   wide from then on, the per-category check of a composite name included.
+- On macOS, `ctype_name()` of `"C"` and `"POSIX"` (and the wide standard streams' `code()`) no
+  longer changes when the other one is built elsewhere, nor comes back as a half-written name
+  such as `"COSIX"` or `"P"` under concurrency. In Apple's libc the two share one `LC_CTYPE`
+  component, whose name each `newlocale` of the other rewrites, and that name is what
+  `querylocale` reports: a `"C"` held while `"POSIX"` was built elsewhere reported `"POSIX"`, and
+  with threads mixing the two (the library builds a `"C"` for every floating-point output) a
+  half-written name could be read, which `clocale_wrapper` refused when handed back. The name is
+  now settled at construction and kept by the wrapper. On macOS `querylocale` is no longer asked;
+  the name is the one `newlocale` itself went by: the name given, or for `""` the environment's,
+  by `LC_ALL`, `LC_CTYPE` and `LANG`. The names reported on glibc and Windows are unchanged.
+  `clocale_wrapper`'s layout changes with it, and the standard stream objects live in the shared
+  library, so a program built in shared-library mode against 2.0 has to be rebuilt (as "Changed"
+  already requires).
 
 ### [2.0.0] - 2026-11-29
 
