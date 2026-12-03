@@ -64,8 +64,7 @@ clang 的 TSan、valgrind；Windows 用 clang-cl + xwin 的真实静态 UCRT 在
 名字有关的结论经探针分支 `probe/quc-user-default` 在 windows-latest（Server 2025）与 windows-2022 上确认，
 `/MD`、`/MT` 都跑。确认问题的修复都在 PR #598；五项存疑与调研中、审查中的范围外发现确认后修在
 PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现两处，修在 PR #603、#604（条目 40、41），探针的结论见本节
-末尾的「真机核实」，未做完的方向见「未覆盖」。各审查员的底稿与探针在 `.review/`（不入库）；
-存疑调研的探针在 `.review/tmp/main/doubt/`，macOS 真机探针在分支 `probe/macos-atfork`（run 46563336851）。
+末尾的「真机核实」，未做完的方向见「未覆盖」。macOS 真机探针在分支 `probe/macos-atfork`（run 46563336851）。
 
 ### 已修复
 
@@ -88,8 +87,8 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
     `LruCache.SelfMoveAssignmentKeepsContents`、`LruCache.MoveAssignmentOverAFilledCacheLeavesBothUsable`。
 18. **`lru_cache` 移动构造中途分配失败（仅 MSVC STL）**：MSVC 的 list 与 unordered_map 移动构造先分配后交换，
     失败时源对象的哈希表指向已释放的节点。移动构造改为成员默认构造后与源交换；两个移动操作的 noexcept 条件
-    写明，libstdc++/libc++ 上仍是 noexcept。分配失败的路径只有探针（xwin + Wine），没写成用例（要替换全局
-    `operator new`）。
+    写明，libstdc++/libc++ 上仍是 noexcept。分配失败的路径本轮只有探针（xwin + Wine），第三轮补了用例
+    `LruCacheAllocFailure.AFailedMoveConstructionLeavesTheSourceIntact`（见第三轮「补上的用例」）。
 19. **`lru_cache` 驱逐时键的 hash 或 `==` 抛出**：驱逐在新项加入之后、回滚范围之外，调用方收到异常时新项
     已插入，缓存从此比容量多一项。驱逐挪进回滚范围、在新项加入哈希表之前；新项仍先拷进链表，参数引用将被
     驱逐的项时也安全。用例 `LruCacheFaultInjection.AHashThrowingWhileFullKeepsTheCapacity`。
@@ -299,8 +298,6 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
   在 macOS 上已不可卸载（条目 38），共享库模式下各模块都被钉住。
 - `defs.h:87` 向前兼容：libc++ 若删掉 `_LIBCPP_HAS_EXPERIMENTAL_TZDB`，`IOV2_HAS_CHRONO_TZDB` 安静变 0，且测试构建
   `-Wundef -Werror` 下编译失败；libc++ 22/23 发布时复查。
-- 测试缺口：`prefix_tree` 缺"跨类型 channel 先部分匹配再放回"的用例；`lru_cache` 在 MSVC STL 上移动构造中途分配失败
-  （条目 18）只有探针 `.review/tmp/E/lru_move_fail.cpp`，没有用例。
 - 方法提示：涉及 `std::list`（可能还有 `std::map`/`set`）的 TSan 探针必须 `clang++ -stdlib=libc++`；TSan 在多线程进程
   fork 出的子进程里抑制一切报告；GCC 15 在 `-O0` 时默认打开 libstdc++ 断言，要看"不开断言"的行为须加
   `-D_GLIBCXX_NO_ASSERTIONS`；Wine 只在 wineserver 启动时读 `LANG`，且本机 glibc 没有 `quc_GT.UTF-8`，quc 用户缺省
@@ -312,3 +309,98 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
   但牵涉 `clocale_wrapper`、locale 与 facet 的构造、`code_cvt::code()` 等公开接口，POSIX 上又天然是窄的，属破坏性改动，
   留待 3.0 讨论；2.x 里可先加宽字符的重载（如 `clocale_wrapper(std::wstring_view)`、`ctype_wname()`）。
 - 刻意不做（承第一轮）：宽字符输入命中字节键树里的非 ASCII 条目。
+
+---
+
+## 第三轮（2026-12-02，基于 `e4998230`）：`common/`
+
+六名审查员分文件并行，方法同第二轮；Windows 的结论用 clang-cl + xwin 的真实静态 UCRT 与 MSVC STL 在 Wine 下运行，
+macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与本机编出的 macOS 分支。完整报告在仓库根目录 `issues.md`
+（确认问题 6 条、存疑 8 条）。问题 1、6 修在 PR #605（条目 42、43），同一 PR 补了两条测试缺口的用例；其余问题处理后再
+补入本节。
+
+### 已修复
+
+42. **Windows：复合名里某类别的值达 131 个字符时 CRT 终止进程**：单类别的 `_wsetlocale` 接受任意长的值（`,` 之后当修饰符
+    整体忽略，`.代码页` 只取前 15 个字符），UCRT 的复合名解析器却把每个值拷进 131 个宽字符的内部缓冲区（`MAX_LC_LEN`，不在
+    公开头文件里），放不下即以无效参数 fast-fail（0xC0000409），`catch`、SEH、无效参数处理器都拦不住。`clocale_create` 逐类别
+    校验复合名后又把它整个交给 `_wsetlocale(LC_ALL, …)`，于是这样的名字让构造 `clocale_wrapper` 的程序直接退出；`LC_ALL` 等
+    环境变量是这种名字时，只包含 `objects.h` 的程序在静态初始化期间就退出。校验本已逐类别设好线程的 locale，复合名通过后不再
+    交给复合名解析器，直接读回 CRT 报出的名字。顺带：类别值为空（如末尾的 `LC_TIME=`）的复合名此前抛 `io_error`，现在该类别
+    取用户缺省，与单类别 `setlocale` 一致；第三轮 C2 的 26 个畸形名里只有这两个结果改变。Wine（`/MT`）下 130、131、200、10 万
+    字符的两种变体都能构造，同一程序里的裸 CRT 在 131 处照样终止（对照），设环境变量的子进程退出 0；改后新走到的 CRT 调用遇到
+    长输入都返回 NULL，不终止。用例 `ClocaleWrapperWindows.ACompositeNameWithALongValueBuilds`（改动前的头文件上进程终止）。
+43. **`stamp_input_iterator` 双向特化能从 `std::default_sentinel` 隐式构造**：条目 14 把哨兵比较交给底层迭代器，但以
+    `default_sentinel_t` 构造的构造函数不是 `explicit`。底层迭代器（`std::vector` 的迭代器、指针）不接受 `default_sentinel`
+    时，`it == std::default_sentinel` 经隐式转换照样编译，比较的却是值初始化的迭代器（未定义行为，调试迭代器断言）；
+    `std::sentinel_for` 因此误判为真，`std::ranges::find(it, std::default_sentinel, x)` 越过末尾读（ASan heap-buffer-overflow）。
+    构造改为 `explicit`，这样的写法编译不过；直接初始化不受影响，库里没有用到这个转换（timeio、prefix_tree 及其用例在 g++、
+    clang、clang-cl 下照常编译）。依赖隐式转换的代码本来就是未定义行为，所以算缺陷修复进 2.x；构造本身仍留待 3.0 删除。用例
+    `StampInputIterator.ASentinelIsJudgedByTheWrappedIterator` 加两条 `static_assert`（改动前的头文件上正好这两条失败）。
+
+### 补上的用例
+
+- 跨类型 channel 先部分匹配再放回（第二轮「未覆盖」的测试缺口，本轮实测路径无缺陷）：
+  `PrefixTree.AChannelOfAnotherCharacterTypePutsBackWhatItWentPast`，12 组输入 × 两种形态（`ichannel_iterator` 与 stamp
+  包装），查匹配值、剩余流的内容与顺序、返回迭代器的位置。少放回一个、反序放回、stamp 形态少退一步、去掉 ASCII 守卫四个
+  突变都被抓到。
+- 条目 18 的分配失败路径：`LruCacheAllocFailure.AFailedMoveConstructionLeavesTheSourceIntact`，在独立的可执行文件
+  （`test/common/alloc_failure/`）里替换全局 `operator new`，依次让移动构造的每次分配失败，查源对象内容不变、能照常淘汰；
+  最后断言"移动是否分配"与它的 noexcept 一致（MSVC STL 上分配，其余 0 次）。53a5076d 的头文件在第 2 次分配失败后访问违例
+  （阳性对照）；`_ITERATOR_DEBUG_LEVEL != 0` 时跳过（见下面「其它」里 MSVC STL 的代理分配）。替换时要连同 nothrow、数组形式
+  一起换（否则 ASan 自己的 nothrow 版配上我们的 `free`），并禁止内联（否则 valgrind 按名字换掉的 new 配上内联进来的 `free`，
+  GCC -O2 也报 `-Wmismatched-new-delete`）。
+
+### 未覆盖
+
+**需真机**
+
+- `prefix_tree` 析构在 MSVC 迭代器调试构建（`_ITERATOR_DEBUG_LEVEL != 0`）下遇分配失败即终止：只在 clang-cl + xwin 的
+  MSVC 14.44 头文件上跑过，终止点全在 STL 头文件里；未在真 cl.exe 的 `/MTd` 上复跑。
+- Windows 复合名里某类别的值 ≥131 字符时 UCRT 以无效参数终止进程、`_wsetlocale(…, nullptr)` 返回 NULL 时访问冲突、OOM 下
+  `_wsetlocale(LC_ALL, 名字)` 部分成功：都只在 `/MT` 的静态 UCRT 上验证（注入靠顶替 libucrt.lib 的分配函数）；`/MD` 的
+  ucrtbase.dll 无法这样顶替，真机可用 Application Verifier 的低资源模拟。长值那一条已修（条目 42），修前修后都只在 Wine 上跑过；
+  不涉及分配，真机 `/MT`、`/MD` 各跑一次即可。
+- macOS `is_utf8()` 按名字里的编码后缀判断（`"de_DE"` 之类恒为 false），是否与 LC_CTYPE 的实际数据不符，要真机比对
+  `locale -a` 的每个名字；若成立，顺带查 macOS 上其它按 CODESET 判断编码的地方。
+- macOS 钉住用的 `dlopen` 不带 `RTLD_LOCAL`，按 dyld 源码会把宿主以 `RTLD_LOCAL` 载入的插件去隐藏（共享库模式
+  `src/iov2_objects.cpp` 的 `pin_module_of` 同型），待真机；arm64e 上函数指针带 PAC 签名、钉住静默失效，只有 IR 证据，
+  需要能跑第三方 arm64e 的 macOS。
+- `sing_temp` 单例落在插件里、插件卸载后悬空的 macOS 一半：dyld 弱定义绑定到别的映像时记动态引用（`Loader.cpp:3075–3079`），
+  读码预期与 glibc 一样不可触发，未上真机。
+- Windows：Wine 下同一个 CRT 名字的 BCP-47 名随线程先前是否设过 `""` 而为 `en-US` 或 `en`（`_expandlocale` 的每线程缓存）；
+  真机若也如此，交给 NLS 的 `ctype_bcp47` 等会随构造时的线程历史而变。UTF-8 线程（清单 `activeCodePage`）下"每种线程
+  locale × 每个名字"的矩阵也没在真机跑。
+- `clocale_widen_name` 在 `INT_MAX`、`INT_MAX + 1` 字节的名字上只做了逐行核对，需内存充裕的机器实跑。
+- `stamp_input_iterator` 第三特化的约束偏序在 cl.exe 前端上是否同样不二义。
+
+**待作者裁定后再做**
+
+- channel 版 `max_match` 放回后仍置 eofbit：若定为缺陷、在 `ichannel_iterator::putbackc` 里复位，要一并复查 timeio 的 `%z`、
+  `facet_helper::step_back` 与 `stamp_input_iterator<ichannel_iterator>` 的 `--`/`rollback()`。
+- 放回阶段（`putbackc` 让通道的放回存储越过 SSO 容量而扩容）抛 `bad_alloc` 时剩余流出现缺口：若要修，需 io 层提供预留放回
+  容量的手段；同型的逐个放回循环还有 `facet_helper::step_back` 与 `stamp_input_iterator::rollback()`（只读码）。放回阶段只在
+  libstdc++ 上跑过，MSVC STL 与 libc++ 的 SSO 容量不同，未另跑。
+- atfork 子进程回调先于 IOv2 登记时加 `copyable_mutex` 永久阻塞，其同根变体：多线程的子进程再 fork 时父进程某线程正持有
+  `fork_state.refresh`，孙进程里早登记的回调会卡在 `refresh` 上。若按"prepare 回调置标志 + `getpid()`"修可一并覆盖。
+
+**其它**
+
+- UCRT 的复合名解析器对各类别的值是否还有第二种"单类别接受、复合解析器拒绝或终止"的形状：本轮只找到"值 ≥131 字符"一种，
+  xwin 不带 UCRT 源码，需在有源码的环境逐一核对。
+- `defs.h:87`：libc++ 22、23 与 main（2026-12-02）都没问题；LLVM 24 分支（预计 2027 年 7 月前后）出来时再查
+  `_LIBCPP_HAS_EXPERIMENTAL_TZDB` 是否仍在。
+- pthread 对象放在堆上的平台（FreeBSD libthr）上，`construct_at` 不先析构会泄漏旧对象，`recursive_mutex` 重建可因 ENOMEM
+  抛出（第二轮 M4 的 UB 由此可达）；不在支持平台之列，若将来支持 BSD 再看。
+- MSVC STL 在 `_ITERATOR_DEBUG_LEVEL != 0` 时于 noexcept 构造里分配容器代理（`unordered_map` 的 `_Hash_vec`、`vector()`），
+  分配失败即 terminate；`prefix_tree`、`lru_cache` 只要还用 `unordered_map` 就绕不开。是否向 microsoft/STL 报告，未查重。
+- 测试缺口：`prefix_tree` 析构在分配失败下的行为（修好 MSVC 调试构建那条之后）；`lru_cache` 在 MSVC 上插入引发 rehash 时
+  hash 或 `==` 抛出（容量 ≥9，hash 恒为 0 让所有键同桶）。两者分别是问题 4、5 的回归用例，随修复一起加；前者要替换
+  `operator new`，可放进 `test/common/alloc_failure/`。另两条见「补上的用例」。
+- 第二轮「未覆盖」里 io/cvt 层的两项（其它设备与转换器的末尾误报、数值等提取遇 `eof_error` 时的稳健性）不在本轮范围，
+  仍有效；其余各项本轮都有去向，见 `issues.md`「未覆盖线索的处理」。
+- 方法提示：Windows `/MT` 下要让 UCRT 内部的分配失败，可在探针里定义 `_malloc_base`/`_calloc_base`/`_realloc_base`，顶替
+  libucrt.lib 中各自独立的同名成员；逐 k 扫描放在一个进程里（每个 k 一个新线程、`__try/__except` 接访问冲突），比逐进程快
+  几倍。MSVC 调试构建（`/MTd`）在分配失败注入下会因 STL 自己的代理分配而终止，release 与调试要分开跑。Wine 11 的
+  `msvcp140_atomic_wait.dll` 里 `__std_tzdb_*` 是未实现的桩，`/MD` 编的共享库要 `-DIOV2_HAS_CHRONO_TZDB=0` 才能在 Wine 下
+  初始化；Wine 报中性 BCP-47 名，比较 `*_bcp47` 的探针在 Wine 下不稳定。
