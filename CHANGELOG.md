@@ -77,6 +77,12 @@
   `std::default_sentinel` 相等的迭代器会越过末尾继续读；`std::counted_iterator` 违反比较的前置
   条件，MSVC 的调试迭代器在此断言。只在 locale 有纪元时发生，`ichannel_iterator` 与一对迭代器
   不受影响。
+- `stamp_input_iterator` 包装双向迭代器时，以 `std::default_sentinel_t` 构造改为 `explicit`。此前
+  `std::default_sentinel` 能隐式转换成它：底层迭代器（如 `std::vector` 的迭代器、指针）不接受
+  `std::default_sentinel` 时，`it == std::default_sentinel` 照样编译，比较的却是值初始化的迭代器
+  （未定义行为，调试模式下断言）；`std::sentinel_for` 也因此误判为真，`std::ranges::find(it,
+  std::default_sentinel, x)` 之类会越过末尾读。现在这样的写法编译不过。直接初始化
+  （`stamp_input_iterator<…> it{std::default_sentinel}`）不受影响，库里没有用到这个转换。
 - `%EY` 的一个纪元格式失败、改试下一个时，对 C++20 概念为双向、C++17 类别只是 input 的迭代器
   （如按值返回的 `std::views::transform` 的迭代器）也能退回起点。此前回退用的 `std::advance` 按
   C++17 类别处理，这类迭代器原地不动（开启标准库断言时 abort），下一个格式从中途开始匹配，合法的
@@ -662,6 +668,15 @@ have no release line of their own.
   the precondition of its comparison, on which MSVC's debug iterators assert. This happened
   only with a locale that has eras; `ichannel_iterator` and a pair of iterators were not
   affected.
+- `stamp_input_iterator` wrapping a bidirectional iterator has its `std::default_sentinel_t`
+  constructor `explicit`. `std::default_sentinel` used to convert to it implicitly: where the
+  underlying iterator (a `std::vector` iterator, a pointer) does not take
+  `std::default_sentinel`, `it == std::default_sentinel` still compiled but compared with a
+  value-initialized iterator (undefined, asserted on in debug modes), `std::sentinel_for` held
+  wrongly for the same reason, and `std::ranges::find(it, std::default_sentinel, x)` and the
+  like read past the end. Such code no longer compiles. Direct initialization
+  (`stamp_input_iterator<...> it{std::default_sentinel}`) is unaffected, and the library never
+  relied on the conversion.
 - When an era format fails and `%EY` tries the next one, it steps back to the start for an
   iterator that is bidirectional by the C++20 concept but only input by its C++17 category,
   such as that of a `std::views::transform` returning by value. The `std::advance` it used

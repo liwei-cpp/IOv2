@@ -311,6 +311,10 @@ TEST(StampInputIterator, ASentinelIsJudgedByTheWrappedIterator)
     IOv2::stamp_input_iterator v(vec.begin());
     static_assert(std::sentinel_for<std::vector<int>::iterator, decltype(v)>);
     static_assert(std::sentinel_for<std::unreachable_sentinel_t, decltype(v)>);
+    // A vector iterator does not take std::default_sentinel, so neither does the wrapper: once
+    // it was converted into a value-initialized wrapper and compared with that.
+    static_assert(!std::sentinel_for<std::default_sentinel_t, decltype(v)>);
+    static_assert(!std::convertible_to<std::default_sentinel_t, decltype(v)>);
     EXPECT_TRUE(v != vec.end());
     ++v;
     EXPECT_TRUE(v == vec.end());
