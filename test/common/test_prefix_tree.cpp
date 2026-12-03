@@ -14,9 +14,11 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace IOv2;
@@ -473,6 +475,84 @@ TEST(PrefixTree, AChannelOfAnotherCharacterTypeIsComparedInAsciiOnly)
 
     EXPECT_FALSE(out.has_value());
     EXPECT_EQ(*it, U'Ã');
+}
+
+namespace
+{
+    // Matches `input` against a tree of `keys` through a channel of another character type, in
+    // both forms: the channel's iterator, and the stamp_input_iterator around it that timeio's
+    // era path hands over. Checks the value found, and that the channel holds `rest`: what the
+    // walk went past the match put back unconverted and in order, the returned iterator at it.
+    template <typename K, typename C>
+    void check_putback(const std::vector<std::pair<std::basic_string<K>, int>>& keys,
+                       const std::basic_string<C>& input, int value,
+                       const std::basic_string<C>& rest)
+    {
+        prefix_tree<K, int> tree;
+        for (const auto& [key, v] : keys)
+            tree.add(key, v);
+
+        for (const bool stamped : {false, true})
+        {
+            SCOPED_TRACE(stamped ? "stamp_input_iterator" : "ichannel_iterator");
+            mem_device<C> dev(input);
+            ichannel chan(dev);
+            ichannel_iterator raw(chan);
+            typename prefix_tree<K, int>::match_out_type out{};
+            std::optional<C> next;   // what the returned iterator reads
+            if (stamped)
+            {
+                stamp_input_iterator beg(raw);
+                decltype(beg) end;
+                auto it = tree.max_match(beg, end, out);
+                if (it != end)
+                    next = *it;
+            }
+            else
+            {
+                decltype(raw) end;
+                auto it = tree.max_match(raw, end, out);
+                if (it != end)
+                    next = *it;
+            }
+            EXPECT_EQ(out.value_or(-1), value);
+
+            std::basic_string<C> left;
+            while (const auto c = chan.bumpc())
+                left.push_back(*c);
+            EXPECT_EQ(left, rest);
+            if (rest.empty())
+                EXPECT_FALSE(next.has_value());
+            else
+                EXPECT_EQ(next, std::optional<C>(rest.front()));
+        }
+    }
+}
+
+// A channel of another character type that has walked past the longest match puts back what it
+// went past. The walk ends at a character no key goes on with, at the end of the input, or at a
+// non-ASCII character, which stays unread even where narrowing it gives the key's next one.
+TEST(PrefixTree, AChannelOfAnotherCharacterTypePutsBackWhatItWentPast)
+{
+    // One character back, to a shorter key.
+    check_putback<char8_t, char32_t>({{u8"ab", 2}, {u8"abcd", 1}}, U"abcXYZ", 2, U"cXYZ");
+    check_putback<wchar_t, char>({{L"ab", 2}, {L"abcd", 1}}, "abcQ", 2, "cQ");
+    // The input ends inside a key.
+    check_putback<char, wchar_t>({{"ab", 2}, {"abcd", 1}}, L"abc", 2, L"c");
+    check_putback<char, char32_t>({{"abcd", 1}}, U"abc", -1, U"abc");
+    // No shorter key, or only the root's value: all of it back.
+    check_putback<char, char32_t>({{"abcd", 1}}, U"abcQr", -1, U"abcQr");
+    check_putback<char, char8_t>({{"", 9}, {"abcde", 1}}, u8"abcdQ", 9, u8"abcdQ");
+    // Two characters back, past a key on the way.
+    check_putback<char32_t, wchar_t>({{U"a", 1}, {U"abc", 2}, {U"abcdef", 3}}, L"abcdeX", 2,
+                                     L"deX");
+    // A non-ASCII character ends the walk; a negative char too.
+    check_putback<char, wchar_t>({{"abcd", 1}}, L"abcéz", -1, L"abcéz");
+    check_putback<char, wchar_t>({{"ab", 2}, {"abcd", 1}}, L"abcéz", 2, L"céz");
+    check_putback<wchar_t, char>({{L"a", 3}, {L"abÃ", 1}}, "ab\xC3z", 3, "b\xC3z");
+    // Narrowed, U+0163 would be 'c' and U+FF64 'd'.
+    check_putback<char, char32_t>({{"ab", 2}, {"abcd", 1}}, U"abţd", 2, U"ţd");
+    check_putback<char, char16_t>({{"ab", 2}, {"abcd", 1}}, u"abc､", 2, u"c､");
 }
 
 // A tree used to be taken apart recursively, a few stack frames per character, so a key a few
