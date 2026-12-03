@@ -101,7 +101,9 @@ struct stamp_input_iterator<TIter>
      * 以值初始化的底层迭代器构造。
      *
      * @warning 得到的不是末尾：双向迭代器值初始化后通常是奇异的，与它比较是未定义行为。要判断
-     *          是否到达末尾，直接写 `it == std::default_sentinel`，由下面的哨兵比较交给底层迭代器。
+     *          是否到达末尾，直接写 `it == std::default_sentinel`，由下面的哨兵比较交给底层迭代器；
+     *          底层迭代器自己不能与 `std::default_sentinel` 比较时，这样写编译不过。本构造因此是
+     *          `explicit` 的，`std::default_sentinel` 不会隐式变成值初始化的迭代器再来比较。
      * @endif
      *
      * @lang{EN}
@@ -110,10 +112,13 @@ struct stamp_input_iterator<TIter>
      * @warning The result is not an end: a value-initialized bidirectional iterator is usually
      *          singular, and comparing with it is undefined. To test for the end, write
      *          `it == std::default_sentinel` and let the sentinel comparison below hand it to
-     *          the underlying iterator.
+     *          the underlying iterator; where the underlying iterator cannot be compared with
+     *          `std::default_sentinel`, that does not compile. Hence this constructor is
+     *          `explicit`: `std::default_sentinel` does not turn into a value-initialized
+     *          iterator to be compared with instead.
      * @endif
      */
-    stamp_input_iterator(std::default_sentinel_t)
+    explicit stamp_input_iterator(std::default_sentinel_t)
         : m_internal()
         , m_pos(0) {}
 
