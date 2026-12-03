@@ -120,6 +120,11 @@
 - Windows 上，传给 `clocale_wrapper` 的窄名字含调用线程的代码页不允许的字节序列时，构造抛
   `io_error`，不再由 CRT 当作无效参数而终止进程。名字一进来就照 CRT 的读法（调用线程的代码页，
   `"C"` 下逐字节）转成宽字符，此后只用宽名字，复合名字的逐个类别检查也一样。
+- Windows 上，复合名字里某个类别的名字长达 131 个字符以上、而 CRT 单独设置这个类别时接受它（如
+  `"English_United States.1252,"` 之后接任意长的修饰符），`clocale_wrapper` 照常构造，不再由 CRT 当作
+  无效参数而终止进程。`LC_ALL` 等环境变量是这样的名字时，包含 IOv2 标准流的程序都会在解析初始 locale
+  时退出。现在复合名字逐个类别设置，不再交给 CRT 解析复合名字的那段代码。顺带，末尾一个类别的名字为空
+  时（`…;LC_TIME=`）与其它位置一样取用户缺省，此前抛 `io_error`。
 - macOS 上，`"C"` 与 `"POSIX"` 的 `ctype_name()`（以及宽字符标准流的 `code()`）不再随别处建另一个而
   改变，并发时也不再报出 `"COSIX"`、`"P"` 这样写坏的名字。Apple 的 libc 里两者共用一个 `LC_CTYPE`
   组件，每次 `newlocale` 另一个都改写组件里的名字，`querylocale` 报的就是它：持有的 `"C"` 在别处建过
@@ -719,6 +724,14 @@ have no release line of their own.
   to take it for an invalid parameter and end the process. The name is widened on the way in
   as the CRT reads it (with the calling thread's code page, byte for byte under `"C"`) and used
   wide from then on, the per-category check of a composite name included.
+- On Windows, a composite name in which one category's name runs to 131 characters or more,
+  though the CRT takes it for that category alone (`"English_United States.1252,"` followed by a
+  modifier of any length, say), builds a `clocale_wrapper`, where the CRT used to take it for an
+  invalid parameter and end the process. With such a name in `LC_ALL` or the like, a program
+  including IOv2's standard streams exited while resolving the initial locales. A composite name
+  is now set a category at a time and no longer handed to the CRT's code that parses composite
+  names. Along with it, an empty name for the last category (`...;LC_TIME=`) means the user's
+  default, as it does elsewhere in the name; it used to throw `io_error`.
 - On macOS, `ctype_name()` of `"C"` and `"POSIX"` (and the wide standard streams' `code()`) no
   longer changes when the other one is built elsewhere, nor comes back as a half-written name
   such as `"COSIX"` or `"P"` under concurrency. In Apple's libc the two share one `LC_CTYPE`

@@ -525,6 +525,27 @@ TEST(ClocaleWrapperWindows, ACompositeNameGivesEveryCategoryOnce)
 #endif
 }
 
+// setlocale takes a category's name of any length when "," starts a modifier it ignores, but
+// the CRT's parser of composite names ends the process on a value of 131 characters or more.
+// The wrapper sets a composite name a category at a time and keeps the name the CRT reports.
+TEST(ClocaleWrapperWindows, ACompositeNameWithALongValueBuilds)
+{
+#if IOV2_TEST_WINDOWS
+    const std::string time = "English_United States.1252," + std::string(200, 'x');
+    const clocale_wrapper loc("LC_COLLATE=C;LC_CTYPE=C;LC_MONETARY=C;LC_NUMERIC=C;LC_TIME=" + time);
+    EXPECT_EQ(loc.ctype_name(), "C");
+    const clocale_wrapper copy(loc);
+    std::thread t([&] {
+        const clocale_user user(copy);
+        EXPECT_EQ(thread_locale(), "LC_COLLATE=C;LC_CTYPE=C;LC_MONETARY=C;LC_NUMERIC=C;"
+                                   "LC_TIME=English_United States.1252");
+    });
+    t.join();
+#else
+    GTEST_SKIP() << "the CRT's composite locale names";
+#endif
+}
+
 // A thread in per-thread mode whose locale is quc gets it back after a wrapper is built and
 // after a clocale_user ends, whether its own setlocale or an outer clocale_user put quc
 // there; on newer Windows the narrow name quc reports does not read back.
