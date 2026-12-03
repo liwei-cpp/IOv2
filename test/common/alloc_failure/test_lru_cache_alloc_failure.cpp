@@ -22,9 +22,6 @@
 namespace
 {
     thread_local int t_alloc_countdown = 0;   // 0: disarmed
-
-    void arm(int n) { t_alloc_countdown = n; }
-    void disarm() { t_alloc_countdown = 0; }
 }
 
 // Never inlined: Valgrind swaps each of these for its own by name, and a copy inlined where it
@@ -93,9 +90,21 @@ NOT_INLINED void operator delete[](void* p, const std::nothrow_t&) noexcept
     ::operator delete(p);
 }
 
+// MSVC STL's iterator debugging, under which the case below cannot run. What only the case uses
+// is left out there, as cl.exe warns of functions nothing calls (C4505).
+#if defined(_ITERATOR_DEBUG_LEVEL)
+#define ITERATOR_DEBUGGING (_ITERATOR_DEBUG_LEVEL != 0)
+#else
+#define ITERATOR_DEBUGGING 0
+#endif
+
+#if !ITERATOR_DEBUGGING
 namespace
 {
     using cache_type = IOv2::lru_cache<int, int, 4>;
+
+    void arm(int n) { t_alloc_countdown = n; }
+    void disarm() { t_alloc_countdown = 0; }
 
     void fill(cache_type& cache)
     {
@@ -117,6 +126,7 @@ namespace
         EXPECT_EQ(cache.get(5), 50);
     }
 }
+#endif
 
 // MSVC STL's list and unordered_map allocate in their move constructors before they take the
 // nodes over. Defaulted, lru_cache's moved the list, then the map: a failure in the map's left
@@ -125,12 +135,11 @@ namespace
 // the source keeps its contents and works on. Each allocation of the move fails in turn.
 TEST(LruCacheAllocFailure, AFailedMoveConstructionLeavesTheSourceIntact)
 {
-#ifdef _ITERATOR_DEBUG_LEVEL
-#if _ITERATOR_DEBUG_LEVEL != 0
+    // In #else, not after the skip: cl.exe would warn that the rest is unreachable (C4702).
+#if ITERATOR_DEBUGGING
     GTEST_SKIP() << "MSVC STL allocates a container proxy in a noexcept constructor on the way, "
                     "and a failure there ends the process";
-#endif
-#endif
+#else
     int failures = 0;
     bool moved = false;
     for (int n = 1; !moved && n <= 64; ++n)
@@ -161,4 +170,5 @@ TEST(LruCacheAllocFailure, AFailedMoveConstructionLeavesTheSourceIntact)
     // A move constructor that may throw is one that allocates, and only then did the loop test
     // anything; one that may not allocates nothing.
     EXPECT_EQ(failures > 0, !std::is_nothrow_move_constructible_v<cache_type>);
+#endif
 }
