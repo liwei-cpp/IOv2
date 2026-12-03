@@ -166,7 +166,8 @@ inline void clocale_restore(const clocale_saved& old) noexcept
 // Whether name, if it is a composite one ("LC_COLLATE=...;LC_CTYPE=..."), gives each of the
 // five categories once, each a name the CRT knows. setlocale(LC_ALL, ...) takes a composite
 // name as soon as one category is known, and leaves the missing and unknown ones as the
-// thread had them. Run in per-thread mode; changes the thread's locale.
+// thread had them. Run in per-thread mode; changes the thread's locale, and when a composite
+// name passes, leaves the thread in it, every category set.
 inline bool clocale_composite_name_ok(std::wstring_view name)
 {
     if (name.find(L'=') == std::wstring_view::npos)
@@ -276,7 +277,11 @@ inline clocale_handle clocale_create(const char* name)
     const wchar_t* all = nullptr;
     try
     {
-        if (clocale_composite_name_ok(*wide) && _wsetlocale(LC_ALL, wide->c_str()))
+        // A composite name is set by the check, a category at a time, and never handed to the
+        // CRT's parser of composite names: it ends the process on a value of 131 characters or
+        // more, which setlocale takes for a category alone. The name read back is the CRT's own.
+        const bool composite = wide->find(L'=') != std::wstring::npos;
+        if (clocale_composite_name_ok(*wide) && (composite || _wsetlocale(LC_ALL, wide->c_str())))
             all = _wsetlocale(LC_ALL, nullptr);
         if (all)
         {
