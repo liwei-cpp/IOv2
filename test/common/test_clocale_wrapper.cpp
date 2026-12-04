@@ -186,6 +186,14 @@ TEST(ClocaleWrapper, IsUtf8TellsTheEncoding)
     EXPECT_FALSE(clocale_wrapper("zh_CN.GBK").is_utf8());
     EXPECT_TRUE(clocale_wrapper("C.UTF-8").is_utf8());
 #endif
+#if IOV2_TEST_MACOS
+    // macOS works CODESET out from the name: "" for these, whose data is UTF-8, and
+    // "UTF-8@latin" for the last. A single-byte encoding stays no UTF-8.
+    EXPECT_TRUE(clocale_wrapper("en_US").is_utf8());
+    EXPECT_TRUE(clocale_wrapper("zh_CN").is_utf8());
+    EXPECT_TRUE(clocale_wrapper("sr_RS.UTF-8@latin").is_utf8());
+    EXPECT_FALSE(clocale_wrapper("cs_CZ.ISO8859-2").is_utf8());
+#endif
     EXPECT_TRUE(clocale_wrapper("zh_CN.UTF-8").is_utf8());
 }
 

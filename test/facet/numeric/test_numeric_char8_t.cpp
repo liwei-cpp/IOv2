@@ -308,6 +308,24 @@ TEST(NumericChar8, ANonUtf8LocaleIsReadThroughWchar)
 #endif
 }
 
+// macOS works CODESET out from the name, "" without an encoding suffix: such a name, whose
+// data is UTF-8, used to count as no UTF-8, and the configuration refused it. It reads the
+// same as the name with the suffix.
+TEST(NumericChar8, AMacNameWithoutAnEncodingSuffixIsUtf8)
+{
+#if IOV2_TEST_MACOS
+    const numeric_conf<char8_t> bare("en_US");
+    const numeric_conf<char8_t> suffixed("en_US.UTF-8");
+    EXPECT_EQ(bare.decimal_point(), u8".");
+    EXPECT_EQ(bare.thousands_sep(), suffixed.thousands_sep());
+    EXPECT_EQ(bare.grouping(), suffixed.grouping());
+    EXPECT_EQ(bare.truename(), suffixed.truename());
+    EXPECT_EQ(bare.falsename(), suffixed.falsename());
+#else
+    GTEST_SKIP() << "only macOS works the encoding out from the name";
+#endif
+}
+
 // A UTF-8 locale's separator is taken byte for byte, however many bytes it is.
 TEST(NumericChar8, AMultibyteSeparatorIsKeptWhole)
 {

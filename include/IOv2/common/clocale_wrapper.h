@@ -270,8 +270,10 @@ struct clocale_wrapper
      *
      * 看的是 `LC_CTYPE` 类别——编码由它决定，与 `ctype_name()` 相同。
      *
-     * @note POSIX 上看 `nl_langinfo_l(CODESET, …)` 是否为 `"UTF-8"`；Windows 上看构造时保存的
-     *       `LC_CTYPE` 代码页是否为 65001。`"C"` locale 在各平台上都不是 UTF-8。
+     * @note glibc 上看 `nl_langinfo_l(CODESET, …)` 是否为 `"UTF-8"`。macOS 的 CODESET 由名字推出
+     *       （不带编码后缀的 `"en_US"` 为空串，数据却是 UTF-8），要求名字不声明别的编码、且本
+     *       locale 按 UTF-8 解出 2、3、4 字节的样例字符各一个；拿不准时为 `false`。Windows 上看
+     *       构造时保存的 `LC_CTYPE` 代码页是否为 65001。`"C"` locale 在各平台上都不是 UTF-8。
      * @return 编码为 UTF-8 时为 `true`。
      * @throws io_error 若本对象处于 moved-from 状态。
      * @endif
@@ -282,9 +284,12 @@ struct clocale_wrapper
      * It is the `LC_CTYPE` category that is asked, the one that decides the encoding, as for
      * `ctype_name()`.
      *
-     * @note On POSIX this is whether `nl_langinfo_l(CODESET, …)` is `"UTF-8"`; on Windows,
-     *       whether the `LC_CTYPE` code page kept at construction is 65001. The `"C"` locale
-     *       is not UTF-8 on any platform.
+     * @note On glibc this is whether `nl_langinfo_l(CODESET, …)` is `"UTF-8"`. macOS works
+     *       that CODESET out from the name (`""` for `"en_US"`, without an encoding suffix,
+     *       whose data is UTF-8), so there the name must claim no other encoding and this
+     *       locale must decode a sample character of 2, 3 and 4 bytes as UTF-8 does; when in
+     *       doubt the answer is `false`. On Windows it is whether the `LC_CTYPE` code page kept
+     *       at construction is 65001. The `"C"` locale is not UTF-8 on any platform.
      * @return `true` if the encoding is UTF-8.
      * @throws io_error If this object is in a moved-from state.
      * @endif

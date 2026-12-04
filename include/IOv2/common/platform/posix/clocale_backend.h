@@ -8,7 +8,8 @@
  * 取 `LC_CTYPE` 名字没有 POSIX 接口，glibc 上用扩展 `nl_langinfo_l(_NL_LOCALE_NAME(LC_CTYPE), …)`；
  * macOS 上不问 C 库——`querylocale` 报的 `"C"`、`"POSIX"` 是两者共用的一块缓冲区，随别处建另一个而
  * 改写——而按 `newlocale` 自己的规则从构造时给的名字得出。其他 libc 不受支持。
- * `LC_CTYPE` 的编码是否为 UTF-8 则看 `nl_langinfo_l(CODESET, …)`。
+ * `LC_CTYPE` 的编码是否为 UTF-8：glibc 上看 `nl_langinfo_l(CODESET, …)`；macOS 的 CODESET 由名字
+ * 推出，改为要求名字不声明别的编码、且该 locale 实际按 UTF-8 解码（见 `clocale_ctype_is_utf8`）。
  *
  * `clocale_native_name` 供 `ori_facet_buf` 解析初始 locale：没有设置任何 locale 环境变量时
  * `setlocale(category, "")` 给出的名字，glibc 与 macOS 上都是 `"C"`。
@@ -20,7 +21,9 @@
  * not asked -- what `querylocale` reports for `"C"` and `"POSIX"` is one buffer the two share,
  * rewritten whenever the other one is built elsewhere -- and the name is worked out from the
  * one the locale was built from, by `newlocale`'s own rules. Other C libraries are not
- * supported. Whether `LC_CTYPE`'s encoding is UTF-8 is read from `nl_langinfo_l(CODESET, …)`.
+ * supported. Whether `LC_CTYPE`'s encoding is UTF-8 is read from `nl_langinfo_l(CODESET, …)` on
+ * glibc; macOS works that CODESET out from the name, so there the name must claim no other
+ * encoding and the locale must decode as UTF-8 does (see `clocale_ctype_is_utf8`).
  *
  * `clocale_native_name` is for `ori_facet_buf`'s initial locales: the name
  * `setlocale(category, "")` gives when no locale variable is set, `"C"` on glibc and macOS
@@ -39,6 +42,7 @@
 #include <langinfo.h>
 
 #if defined(__APPLE__)
+#include <cwchar>
 #include <xlocale.h>
 #include <xlocale/_langinfo.h>
 #elif !defined(__GLIBC__)
@@ -86,11 +90,34 @@ inline std::string clocale_ctype_name([[maybe_unused]] clocale_handle loc,
 #endif
 }
 
-// Whether loc's LC_CTYPE codeset is UTF-8. glibc names it "UTF-8" in every UTF-8 locale,
-// C.UTF-8 included, and so does macOS.
+// Whether loc's LC_CTYPE encoding is UTF-8. glibc's CODESET comes from the LC_CTYPE data and
+// is "UTF-8" in every UTF-8 locale, C.UTF-8 included. macOS's is worked out from the name
+// (Apple Libc's nl_langinfo.c): "" without ".codeset", as for "en_US", whose data is UTF-8,
+// and "UTF-8@latin" with a modifier. There loc counts as UTF-8 only if the name claims no
+// other encoding and loc decodes U+00E9, U+4E2D and U+1F600 (2, 3 and 4 bytes) as UTF-8 does.
+// Apple's other decoders all fail that: a single-byte one takes one byte, ASCII's rejects it,
+// the multibyte ones (EUC, GBK, GB18030, GB2312, Big5, MSKanji) store the bytes packed, not a
+// code point, and UTF2, a UTF-8 of at most 3 bytes, rejects the 4-byte character.
 inline bool clocale_ctype_is_utf8(clocale_handle loc) noexcept
 {
-    return std::strcmp(nl_langinfo_l(CODESET, loc), "UTF-8") == 0;
+    const char* codeset = nl_langinfo_l(CODESET, loc);
+#if defined(__APPLE__)
+    if (*codeset != '\0' && std::strcmp(codeset, "UTF-8") != 0
+        && std::strncmp(codeset, "UTF-8@", 6) != 0)
+        return false;
+    const auto decodes = [](const char* bytes, std::size_t size, wchar_t code_point) {
+        std::mbstate_t state{};
+        wchar_t wc = 0;
+        return std::mbrtowc(&wc, bytes, size, &state) == size && wc == code_point;
+    };
+    const locale_t old = uselocale(loc);
+    const bool utf8 = decodes("\xC3\xA9", 2, 0xE9) && decodes("\xE4\xB8\xAD", 3, 0x4E2D)
+                      && decodes("\xF0\x9F\x98\x80", 4, 0x1F600);
+    uselocale(old);
+    return utf8;
+#else
+    return std::strcmp(codeset, "UTF-8") == 0;
+#endif
 }
 
 // What clocale_use hands back for clocale_restore: the thread's previous locale.
