@@ -4,8 +4,8 @@
 - **Upstream project / component**: GCC / filed as `c++`; the bug it duplicates, PR 122197 "[16/17 Regression] predictively devirtualization vs middle-end warnings since r16-4000", is `tree-optimization`
 - **Bug ID**: PR 126408 (duplicate of PR 122197)
 - **Reported**: 2026-07-26 00:22 UTC by liwei (Version: 16.1.0)
-- **Last modified upstream**: 2026-07-26 00:43 UTC (PR 126408)
-- **Current status**: `RESOLVED DUPLICATE` of PR 122197 — Drea Pinski, comment #1 ("Dup."), 43 minutes after submission. The reporter was added to PR 122197's CC list. PR 122197 itself is still open (`NEW`, Target Milestone 16.3, per the gcc-bugs archive on 2026-11-12); the commits on it so far only suppress the warning inside libstdc++'s `shared_ptr`, and GCC 16.2.1 still warns on the reproducer below.
+- **Last modified upstream**: 2026-07-27 19:48 UTC (PR 126408: Eric Gallager added the `diagnostic` keyword and made it block the `-Warray-bounds` meta-bug PR 56456; checked 2026-12-04)
+- **Current status**: `RESOLVED DUPLICATE` of PR 122197 — Drea Pinski, comment #1 ("Dup."), 43 minutes after submission. The reporter was added to PR 122197's CC list. PR 122197 itself is still open (`NEW`, `P2`, Target Milestone 16.3, checked 2026-12-04); the commits on it so far only suppress the warning inside libstdc++'s `shared_ptr`, GCC 16.2.1 still warns on the reproducer below, and a third party's reproducer still warns on trunk (comment #30, 2026-11-26).
 
 [中文](#中文) | [English](#english)
 
@@ -21,7 +21,7 @@
 
 `RESOLVED DUPLICATE`。Drea Pinski 在 comment #1 写 "Dup." 并标记为 PR 122197 的重复;PR 122197 的 comment #22 记录了这次合并,提交者被加入其 CC 列表。
 
-PR 122197 标题为 "[16/17 Regression] predictively devirtualization vs middle-end warnings since r16-4000",即从 r16-4000 起,推测性去虚化与中端警告(`-Warray-bounds` 等)相互作用产生误报,是 GCC 16 的回归。据 2026-11-12 的 gcc-bugs 邮件存档,PR 122197 仍为 `NEW`,Target Milestone 16.3(2026-08-07 由 16.2 推迟)。它上面的提交都是 libstdc++ 侧在 `shared_ptr` 内部压制警告,并未修正去虚化本身:r16-7106(2026-01)与 r17-2781 / 回移 gcc-16 的 r16-9434(2026-07-28,"libstdc++: Disable more false positives in shared_ptr [PR122197]")。2026-08-05 有人在 comment #25 附了一个让 array-bounds 检查忽略对象末尾 clobber 的补丁,尚未合入。GCC 16.2.1(20261029 快照,已含 r16-9434)对下面的复现器仍然报警。后续请以上游链接为准:<https://gcc.gnu.org/bugzilla/show_bug.cgi?id=122197>。
+PR 122197 标题为 "[16/17 Regression] predictively devirtualization vs middle-end warnings since r16-4000",即从 r16-4000 起,推测性去虚化与中端警告(`-Warray-bounds` 等)相互作用产生误报,是 GCC 16 的回归。2026-12-04 核对,PR 122197 仍为 `NEW`,`P2`,Target Milestone 16.3(2026-08-07 由 16.2 推迟)。它上面的提交都是 libstdc++ 侧在 `shared_ptr` 内部压制警告,并未修正去虚化本身:r16-7106(2026-01)与 r17-2781 / 回移 gcc-16 的 r16-9434(2026-07-28,"libstdc++: Disable more false positives in shared_ptr [PR122197]")。2026-08-05 有人在 comment #25 附了一个让 array-bounds 检查忽略对象末尾 clobber 的补丁,尚未合入。GCC 16.2.1(20261029 快照,已含 r16-9434)对下面的复现器仍然报警。2026-11-26 有第三方在 comment #30 贴了一个独立复现器,在主干(17.0.0 20261126)上仍然报警。后续请以上游链接为准:<https://gcc.gnu.org/bugzilla/show_bug.cgi?id=122197>。
 
 ### Bug 描述
 
@@ -61,7 +61,7 @@ Submitted to GCC Bugzilla on 2026-07-26 00:22 UTC and marked a duplicate of PR 1
 
 `RESOLVED DUPLICATE`. Drea Pinski wrote "Dup." in comment #1 and marked it a duplicate of PR 122197; PR 122197's comment #22 records the merge, and the reporter was added to its CC list.
 
-PR 122197 is titled "[16/17 Regression] predictively devirtualization vs middle-end warnings since r16-4000": since r16-4000, speculative devirtualization combines with middle-end warnings such as `-Warray-bounds` to produce false positives, a GCC 16 regression. According to the gcc-bugs archive on 2026-11-12, PR 122197 is still `NEW`, Target Milestone 16.3 (moved from 16.2 on 2026-08-07). The commits on it all suppress the warning inside libstdc++'s `shared_ptr` rather than fix the devirtualization: r16-7106 (2026-01), and r17-2781 with its gcc-16 backport r16-9434 (2026-07-28, "libstdc++: Disable more false positives in shared_ptr [PR122197]"). A patch making the array-bounds check ignore end-of-object clobbers was attached in comment #25 on 2026-08-05 and has not been committed. GCC 16.2.1 (a 20261029 snapshot, which includes r16-9434) still warns on the reproducer below. See <https://gcc.gnu.org/bugzilla/show_bug.cgi?id=122197> for later changes.
+PR 122197 is titled "[16/17 Regression] predictively devirtualization vs middle-end warnings since r16-4000": since r16-4000, speculative devirtualization combines with middle-end warnings such as `-Warray-bounds` to produce false positives, a GCC 16 regression. As checked on 2026-12-04, PR 122197 is still `NEW`, `P2`, Target Milestone 16.3 (moved from 16.2 on 2026-08-07). The commits on it all suppress the warning inside libstdc++'s `shared_ptr` rather than fix the devirtualization: r16-7106 (2026-01), and r17-2781 with its gcc-16 backport r16-9434 (2026-07-28, "libstdc++: Disable more false positives in shared_ptr [PR122197]"). A patch making the array-bounds check ignore end-of-object clobbers was attached in comment #25 on 2026-08-05 and has not been committed. GCC 16.2.1 (a 20261029 snapshot, which includes r16-9434) still warns on the reproducer below. On 2026-11-26 a third party posted a standalone reproducer in comment #30 that still warns on trunk (17.0.0 20261126). See <https://gcc.gnu.org/bugzilla/show_bug.cgi?id=122197> for later changes.
 
 ### Description
 

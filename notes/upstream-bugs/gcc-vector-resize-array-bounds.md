@@ -1,11 +1,11 @@
 # GCC — bogus `-Warray-bounds` in `std::vector<char>::resize(1)` at `-O3` (reallocation branch of `_M_default_append`)
 
 - **Upstream tracker**: <https://gcc.gnu.org/bugzilla/show_bug.cgi?id=128679>
-- **Upstream project / component**: GCC / filed as `c++`
+- **Upstream project / component**: GCC / filed as `c++`, moved to `tree-optimization`
 - **Bug ID**: PR 128679
 - **Reported**: 2026-11-12 19:39 UTC by liwei (Version: 16.2.1)
-- **Last modified upstream**: 2026-11-12 19:39 UTC
-- **Current status**: `UNCONFIRMED` — submitted, awaiting maintainer triage; `Assignee: unassigned`, no comments yet.
+- **Last modified upstream**: 2026-11-13 16:38 UTC (checked 2026-12-04)
+- **Current status**: `ASSIGNED` to Andrew Pinski, `P2`, Target Milestone 16.3. Fixed on trunk by r17-6233-g785a4b3e6071 (2026-11-13); he doubts it will be backported to gcc-16, and the testcase is still to be added.
 
 [中文](#中文) | [English](#english)
 
@@ -19,7 +19,13 @@
 
 ### 当前状态
 
-`UNCONFIRMED`(已提交,尚未被 GCC 维护者确认),无人接手,暂无评论。后续状态变更请以上游链接为准:<https://gcc.gnu.org/bugzilla/show_bug.cgi?id=128679>。
+`ASSIGNED`(截至 2026-12-04)。进展:
+
+- 2026-11-12:提交后几分钟内,Andrew Pinski 把组件从 `c++` 改为 `tree-optimization`,挂到 `-Warray-bounds` 的总跟踪 PR 56456 下,标题改为 "[16/17 Regression]"。
+- 2026-11-13:他确认并接手,Target Milestone 16.3,加上 `diagnostic` 与 `missed-optimization` 关键字;Richard Biener 把优先级调为 `P2`。他在评论 #1 中说,警告是被一处漏掉的优化暴露出来的,他已有去掉这处漏掉的补丁([gcc-patches](https://inbox.sourceware.org/gcc-patches/20261027010152.2642509-2-andrew.pinski@oss.qualcomm.com/))。
+- 2026-11-13:评论 #2 宣布由 [r17-6233-g785a4b3e6071](https://gcc.gnu.org/g:785a4b3e6071366e99655a8001aef04da3e1064e) 在主干修复,标题改回 "[16 Regression]",Known to work 记为 17.0。他认为这是优化修正而非诊断修改,不太会回移到 gcc-16。测试用例说要随后补上,至今仍挂着 `fixed-but-no-testcase`。
+
+本机没有 GCC 17,修复效果未在本机核验。后续状态变更请以上游链接为准:<https://gcc.gnu.org/bugzilla/show_bug.cgi?id=128679>。
 
 ### 发现经过
 
@@ -52,7 +58,7 @@
 
 ### IOv2 的处理
 
-已规避,见 PR #550:`cvt_reader::reset` 与 `cvt_writer::reset` 不再调用 `resize(buf_size)`,改为 `m_buffer.insert(m_buffer.end(), buf_size - m_buffer.size(), char_type{})`,在末尾追加同样的值初始化元素,语义不变。先试过的 `resize(buf_size, char_type{})` 在真实代码里只是把这个警告换成了一个 `-Wstringop-overflow` 误报("writing 8 bytes into a region of size 2"),因此没有采用。规避后 GCC 16.2.1 与 15.3.1 在 `-O3 -Werror` 下都能编过 `test_zlib_cvt_char.cpp`。上游修复后可改回 `resize`。
+已规避,见 PR #550:`cvt_reader::reset` 与 `cvt_writer::reset` 不再调用 `resize(buf_size)`,改为 `m_buffer.insert(m_buffer.end(), buf_size - m_buffer.size(), char_type{})`,在末尾追加同样的值初始化元素,语义不变。先试过的 `resize(buf_size, char_type{})` 在真实代码里只是把这个警告换成了一个 `-Wstringop-overflow` 误报("writing 8 bytes into a region of size 2"),因此没有采用。规避后 GCC 16.2.1 与 15.3.1 在 `-O3 -Werror` 下都能编过 `test_zlib_cvt_char.cpp`。上游只在 GCC 17 修复、多半不回移到 16,所以支持 GCC 16 期间规避要保留。
 
 ---
 
@@ -64,7 +70,13 @@
 
 ### Current status
 
-`UNCONFIRMED` (submitted, not yet confirmed by a GCC maintainer), unassigned, no comments yet. For later status changes, see <https://gcc.gnu.org/bugzilla/show_bug.cgi?id=128679>.
+`ASSIGNED` (as of 2026-12-04). Progress:
+
+- 2026-11-12: within minutes of submission, Andrew Pinski moved it from `c++` to `tree-optimization`, made it block the `-Warray-bounds` meta-bug PR 56456, and retitled it "[16/17 Regression]".
+- 2026-11-13: he confirmed it and took it, Target Milestone 16.3, with the keywords `diagnostic` and `missed-optimization`; Richard Biener raised it to `P2`. In comment #1 he said the warning is exposed by a missed optimization, which a patch of his removes ([gcc-patches](https://inbox.sourceware.org/gcc-patches/20261027010152.2642509-2-andrew.pinski@oss.qualcomm.com/)).
+- 2026-11-13: comment #2 reports it fixed on trunk by [r17-6233-g785a4b3e6071](https://gcc.gnu.org/g:785a4b3e6071366e99655a8001aef04da3e1064e); the title went back to "[16 Regression]" and Known to work to 17.0. He doubts a backport to gcc-16, since the fix is to a missed optimization rather than to the diagnostic. The testcase was to follow; `fixed-but-no-testcase` is still set.
+
+No GCC 17 here, so the fix was not checked locally. For later status changes, see <https://gcc.gnu.org/bugzilla/show_bug.cgi?id=128679>.
 
 ### How it was found
 
@@ -114,4 +126,4 @@ In function '... std::__fill_a1(_Up*, _Up*, const _Tp&) [with _Up = char; _Tp = 
 
 ### What IOv2 does
 
-Worked around in PR #550: `cvt_reader::reset` and `cvt_writer::reset` no longer call `resize(buf_size)` but `m_buffer.insert(m_buffer.end(), buf_size - m_buffer.size(), char_type{})`, which appends the same value-initialized elements. `resize(buf_size, char_type{})` was tried first; in the real code it only traded this warning for a bogus `-Wstringop-overflow` ("writing 8 bytes into a region of size 2"), so it was not used. With the workaround, GCC 16.2.1 and 15.3.1 both build `test_zlib_cvt_char.cpp` at `-O3 -Werror`. Once upstream fixes the bug, `resize` can come back.
+Worked around in PR #550: `cvt_reader::reset` and `cvt_writer::reset` no longer call `resize(buf_size)` but `m_buffer.insert(m_buffer.end(), buf_size - m_buffer.size(), char_type{})`, which appends the same value-initialized elements. `resize(buf_size, char_type{})` was tried first; in the real code it only traded this warning for a bogus `-Wstringop-overflow` ("writing 8 bytes into a region of size 2"), so it was not used. With the workaround, GCC 16.2.1 and 15.3.1 both build `test_zlib_cvt_char.cpp` at `-O3 -Werror`. Upstream fixed it only for GCC 17 and a backport to 16 is unlikely, so the workaround stays while GCC 16 is supported.

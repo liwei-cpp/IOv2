@@ -5,7 +5,7 @@
 - **Bug ID**: FB25523856
 - **Reported**: 2026-11-10 (macOS 27.2, arm64)
 - **Last modified upstream**: n/a. Feedback reports are private; the status is only visible to the submitter.
-- **Current status**: `Reported`. In the public source mirror, `fread.c` was last changed in 2024-09 and still has the behavior below as of 2026-04-17. No public report found.
+- **Current status**: `Reported`. In the public source mirror, `fread.c` was last changed in 2024-09 (Libc-1669.0.4) and still has the behavior below; the newest tag, Libc-1752.120.2 (2026-06-15), changes nothing under `stdio/` (checked 2026-12-04). No public report found.
 
 [中文](#中文) | [English](#english)
 
