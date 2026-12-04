@@ -38,6 +38,8 @@
 | GCC / C++ | [PR 128679](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=128679) | [`std::vector<char>::resize(1)` 在 `-O3` 下报 `-Warray-bounds` 误报(`_M_default_append` 重新分配分支,GCC 16 回归)](gcc-vector-resize-array-bounds.md) | `UNCONFIRMED` |
 | LLVM / Clang | [Issue #230610](https://github.com/llvm/llvm-project/issues/230610) | [经私有基类用限定名调用显式对象成员函数（deducing this）不报错,违反 [class.access.base]/6](llvm-clang-explicit-object-private-base-access.md) | `Open` |
 | Apple / libc | `FB25523856`(Feedback Assistant,不公开) | [`_IONBF` 流上 `ungetc` 回退 N 字节后,`fread` 读 2..N 字节返回 0 并置 EOF](apple-libc-fread-unbuffered-ungetc.md) | `Reported` |
+| Microsoft / STL | [Issue #6596](https://github.com/microsoft/STL/issues/6596) | [插入引发 rehash 时 `key_eq` 抛出,无序容器被整个清空,违反 [unord.req.except]/2](msvc-stl-rehash-key-eq-clears.md) | `Open` |
+| Microsoft / STL | [Issue #6597](https://github.com/microsoft/STL/issues/6597)(相关:[#1035](https://github.com/microsoft/STL/issues/1035)) | [调试模式下构造无序容器时容器代理分配失败,调用 `terminate()` 而非抛 `bad_alloc`](msvc-stl-debug-unordered-proxy-terminate.md) | `Open` |
 
 > 表格中的"编号"指上游缺陷追踪系统分配的 ID(如 GCC PR 号、LLVM Issue 号)。状态字段建议使用 `Reported` / `Confirmed` / `Fixed` / `WontFix` 等简短标记。
 
@@ -77,5 +79,7 @@ Bug reports do not reproduce upstream implementation source verbatim. When imple
 | GCC / C++ | [PR 128679](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=128679) | [Bogus `-Warray-bounds` in `std::vector<char>::resize(1)` at `-O3` (reallocation branch of `_M_default_append`, GCC 16 regression)](gcc-vector-resize-array-bounds.md) | `UNCONFIRMED` |
 | LLVM / Clang | [Issue #230610](https://github.com/llvm/llvm-project/issues/230610) | [A qualified call to an explicit object member function (deducing this) through a private base is accepted, violating [class.access.base]/6](llvm-clang-explicit-object-private-base-access.md) | `Open` |
 | Apple / libc | `FB25523856` (Feedback Assistant, private) | [On an `_IONBF` stream, `fread` of 2..N bytes after N bytes were pushed back with `ungetc` returns 0 and sets EOF](apple-libc-fread-unbuffered-ungetc.md) | `Reported` |
+| Microsoft / STL | [Issue #6596](https://github.com/microsoft/STL/issues/6596) | [An insertion that rehashes clears an unordered container when `key_eq` throws, violating [unord.req.except]/2](msvc-stl-rehash-key-eq-clears.md) | `Open` |
+| Microsoft / STL | [Issue #6597](https://github.com/microsoft/STL/issues/6597) (related: [#1035](https://github.com/microsoft/STL/issues/1035)) | [In debug mode, constructing an unordered container calls `terminate()` instead of throwing `bad_alloc` when the container proxy cannot be allocated](msvc-stl-debug-unordered-proxy-terminate.md) | `Open` |
 
 > The `ID` column refers to the identifier assigned by the upstream tracker (e.g. GCC PR number, LLVM Issue number). Recommended status values: `Reported` / `Confirmed` / `Fixed` / `WontFix`.
