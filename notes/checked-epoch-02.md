@@ -49,7 +49,6 @@
 
 ### 未覆盖
 
-- 并发部分没跑 TSan；macOS 分支没上真机；`cl.exe` 本机无法验证。
 - Windows CI 只跑 `windows-latest`，依赖 NLS 数据的行为在旧版 Windows 上测不到。
 - 刻意不做：宽字符输入命中字节键树里的非 ASCII 条目（需要转码；现有唯一用法时区树的键全是
   ASCII）。
@@ -192,7 +191,9 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
     没有时为 `"C"`），于是 `ctype_name()` 文档里"macOS 上 `"POSIX"` 仍报 `"POSIX"`"从此总成立。除名字外，共用的组件上只有
     原子的引用计数会变（初值 1、析构函数为空，不会释放），分类表与转换函数只读；libc 内部按这个名字做的判断（`_modifylocale`
     的 `strcmp`、`wcstod` 一族用的 `__numeric_ctype`）读错了，也只是多写一次名字或多建一个同样是 C 的辅助 locale。剩下的竞争
-    在 libc 内部，IOv2 不再读那块缓冲区。本机以 `-D__APPLE__` 在 glibc 上编出 macOS 分支，查环境得出的名字与 glibc 自己解析
+    在 libc 内部：`ctype_name()` 不再读那块缓冲区；`is_utf8()` 经 `nl_langinfo_l(CODESET)` 仍会间接读到，但缓冲区只会是
+    "C" 或 "POSIX"，CODESET 只可能是 US-ASCII 或空串，判为 false 正是两者的答案（第三轮枚举了全部 204 种混合状态）。本机以
+    `-D__APPLE__` 在 glibc 上编出 macOS 分支，查环境得出的名字与 glibc 自己解析
     `""` 的结果逐项一致。修后在真机上重跑（run 46929991311）：M5 的 8 线程混用只见 `"C"`、`"POSIX"` 两种名字，原件与拷贝
     0 轮不同，持有的 `"POSIX"` 读 20 万次都是 `"POSIX"`（plain 与 ASan/UBSan）；新探针 M6（下面两个 macOS 用例的独立版）
     全过，以 main 的头文件编译则 C/POSIX 四项全错（阳性对照），`""` 的解析两边都与 `querylocale` 一致；M2 的 wrapper 多线程
@@ -241,7 +242,6 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
   （见「真机核实」）。
 - 条目 12：只对插入阶段与非自移动成立，见 17–19。
 - 条目 13：推翻，见 14。
-- 第一轮「未覆盖」的"并发部分没跑 TSan"已做完（见 23、27–31）。
 - `checked-epoch-01.md` 的 #54–#55、#126 仍写 `istreambuf_iterator`/`sputbackc`，现在是
   `ichannel_iterator`/`putbackc`，结论不变。
 
@@ -270,34 +270,17 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
 
 **Windows 后端**
 
-- `clocale_enter_thread_mode` 的 `_wsetlocale(LC_ALL, nullptr)` 与 `clocale_create` 里读 LC_TIME 名字的
-  `_wsetlocale(LC_TIME, nullptr)`，返回值直接赋给 `std::wstring`，为 NULL 时是 UB。按 UCRT 实现只在其内部分配失败时
-  返回 NULL；只读码，需 hook `_malloc_crt` 注入验证。
-- Windows 共享库：`/MT` 下 exe 与 dll 各有一份 CRT 状态，`clocale_user`（内联，实例化在哪个模块）切换的 per-thread
-  locale 只对该模块的 CRT 生效；未查共享库构建用哪种运行库、facet 的 `_l`/非 `_l` 调用落在哪个模块。
 - quc 机器上 CRT 报出的复合名字各类别都是读不回的窄名字，条目 22 之后明确拒绝。若要接受，接口得收宽名字。
 
 **io / facet 层（未验证）**
 
-- channel 版 `prefix_tree::max_match` 走到输入结尾后把多读的字符放回，提取结束时仍按 `saw_eof` 置 eofbit
-  （`io/utilities/istream_operators.h:1410`），流里还有字符时 eofbit 已置上（如 `%Z` 读 "EST5"）。是预期语义还是放回后
-  应撤销，需结合 sread 的设计判断。
-- 读取中途通道抛异常（converter 有待报错误时 `is_eof` 为假、接下来的 `*b` 才抛）时，`max_match` 已消费的字符不放回。
 - 其它设备与转换器是否也有条目 35（`zlib_cvt`）那样的末尾误报：本轮查过 `code_cvt`、`newline_cvt`、vigenere、zlib；
   `code_cvt_stdio`、`runtime_cvt` 包装后的组合、`std_device`（管道、终端）没查。
 - io 层的稳健性（条目 35 调研时提出，未做）：数值等提取在 `!= end` 之后解引用遇到 `eof_error` 时，按"输入结束"收尾，
   而不是丢弃已解析的值。`zlib_cvt` 修好后库内已无此触发路径，只防转换器报错末尾的情形。
-- `stdin_root_cvt.h:312` 的 `std::distance`、`facet_helper.h:477` 的 `std::next`：迭代器类型是否有条目 15 那样
-  "C++20 概念与 C++17 类别不一致"的情形。
-- 外部模块在 `pthread_atfork` 子进程回调里使用 IOv2 的锁（先于 IOv2 的回调执行，代数尚未加一）时仍可能死锁，未写探针。
 
 **其它**
 
-- `sing_temp` 的存储全进程共用之后（条目 39），单例落在第一个定义它的模块里；那个模块若是插件、被卸载后别的模块还在用
-  这个单例，就会悬空。不加任何可见性开关的默认构建里存储本来就跨模块合并，这不是条目 39 带来的；库自己的单例所在的模块
-  在 macOS 上已不可卸载（条目 38），共享库模式下各模块都被钉住。
-- `defs.h:87` 向前兼容：libc++ 若删掉 `_LIBCPP_HAS_EXPERIMENTAL_TZDB`，`IOV2_HAS_CHRONO_TZDB` 安静变 0，且测试构建
-  `-Wundef -Werror` 下编译失败；libc++ 22/23 发布时复查。
 - 方法提示：涉及 `std::list`（可能还有 `std::map`/`set`）的 TSan 探针必须 `clang++ -stdlib=libc++`；TSan 在多线程进程
   fork 出的子进程里抑制一切报告；GCC 15 在 `-O0` 时默认打开 libstdc++ 断言，要看"不开断言"的行为须加
   `-D_GLIBCXX_NO_ASSERTIONS`；Wine 只在 wineserver 启动时读 `LANG`，且本机 glibc 没有 `quc_GT.UTF-8`，quc 用户缺省
@@ -308,16 +291,15 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
 - locale 名的接口改用宽字符（2026-12-01 维护者提出）：Windows 上能从根本上避开代码页问题（内部的 `all_name` 本来就是宽的），
   但牵涉 `clocale_wrapper`、locale 与 facet 的构造、`code_cvt::code()` 等公开接口，POSIX 上又天然是窄的，属破坏性改动，
   留待 3.0 讨论；2.x 里可先加宽字符的重载（如 `clocale_wrapper(std::wstring_view)`、`ctype_wname()`）。
-- 刻意不做（承第一轮）：宽字符输入命中字节键树里的非 ASCII 条目。
 
 ---
 
 ## 第三轮（2026-12-02，基于 `e4998230`）：`common/`
 
 六名审查员分文件并行，方法同第二轮；Windows 的结论用 clang-cl + xwin 的真实静态 UCRT 与 MSVC STL 在 Wine 下运行，
-macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与本机编出的 macOS 分支。完整报告在仓库根目录 `issues.md`
-（确认问题 6 条、存疑 8 条）。问题 1、6 修在 PR #605（条目 42、43），同一 PR 补了两条测试缺口的用例；其余问题处理后再
-补入本节。
+macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与本机编出的 macOS 分支。确认问题 6 条、存疑 8 条，报告在仓库
+根目录 `issues.md`，已处理的移入本节后即从报告中删去。问题 1、6 修在 PR #605（条目 42、43），同一 PR 补了两条测试缺口的
+用例；问题 2、3 见条目 44、45；其余问题处理后再补入本节。确认无误的部分见条目 46–52。
 
 ### 已修复
 
@@ -337,6 +319,29 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     构造改为 `explicit`，这样的写法编译不过；直接初始化不受影响，库里没有用到这个转换（timeio、prefix_tree 及其用例在 g++、
     clang、clang-cl 下照常编译）。依赖隐式转换的代码本来就是未定义行为，所以算缺陷修复进 2.x；构造本身仍留待 3.0 删除。用例
     `StampInputIterator.ASentinelIsJudgedByTheWrappedIterator` 加两条 `static_assert`（改动前的头文件上正好这两条失败）。
+44. **比 IOv2 早登记的 `pthread_atfork` 子进程回调里加 `copyable_mutex`，子进程永久阻塞**：glibc 按登记顺序执行子进程回调，
+    header-only 模式下 IOv2 的回调在第一个包含 `copyable_mutex.h` 的翻译单元初始化时才登记。排在前面的回调（带优先级的构造
+    函数、依赖库，或只靠链接顺序：不含 IOv2 头文件、链接在前的源文件的静态初始化）执行时代数还没加一，`refresh_after_fork`
+    当作没 fork 过，去等子进程里不存在的持有者。同根变体：多线程的子进程再 fork 时它的别的线程正持有 `refresh`，孙进程里这样
+    的回调加一把过期的锁，卡在 `refresh` 上。共享库模式下 libiov2 先于依赖它的模块初始化，实测不触发。改为另登记 prepare 与
+    parent 回调：prepare 记下 `getpid()`、`forking` 加一，parent 减一（用计数而非标志：glibc 2.42 实测两个线程可同时处在
+    prepare 阶段，标志会被另一次 fork 的 parent 回调清掉）。加锁的快路径多查 `forking`，不为零且进程号不同，即是 IOv2 的子进程
+    回调还没跑的子进程，先补做子进程回调的事（代数加一、重建 `refresh`、计数清零）；子进程回调见计数已为零就不再加代数。先查
+    计数再比代数，孙进程变体（锁的代数已过期，会直接去抢 `refresh`）才一并覆盖；审查报告里"代数相等时才查标志"的草案漏掉它。
+    慢路径拆成单独的成员函数，否则 clang 不再内联 `lock()`，无竞争的一对 lock/unlock 慢约 1 ns；拆开后 gcc、clang 上与改前
+    相差 0.3–0.4 ns（9 种代码对齐取中位数，基数约 10–11 ns），在布局噪声之内。父进程一侧：4 个线程加锁、2 个线程并发各 fork
+    200 次、早登记的 prepare 回调也加锁，父进程代数始终为 0、计数归 0，子进程全部通过，ASan/UBSan 与 clang TSan 都干净。
+    用例 `CopyableMutex.AChildHandlerRegisteredBeforeIOv2sTakesALockAnotherThreadHeld` 与
+    `CopyableMutex.AnEarlyChildHandlerInAGrandchildGetsPastARebuildUnderWayAtFork`（优先级 101 的构造函数登记，只在 Linux
+    glibc 的 header-only 模式下做，共享库模式下 libiov2 总是先登记；先断言早登记的回调确实先于 IOv2 的执行）：补做改成空
+    操作时两例都失败，照草案只在代数相等时补做时孙进程一例失败。
+45. **Windows：`_wsetlocale(…, nullptr)` 返回 NULL 时赋给 `std::wstring`**：UCRT 的 `_wsetlocale` 即使只是查询也要分配
+    （为本次调用复制一份 locale 数据，LC_ALL 还要拼复合名），失败时返回 NULL。`clocale_enter_thread_mode` 与
+    `clocale_create` 读 LC_TIME 名字的两处直接把它赋给 `std::wstring`，在 MSVC STL 上就是 `wcslen(nullptr)`：访问冲突，
+    `catch (...)` 拦不住；而库对分配失败的约定是抛 `std::bad_alloc`，同文件其余查询都判了空。两处改为判空后抛
+    `bad_alloc`，由已有的 catch 恢复线程的 locale 与模式。在 xwin `/MT` + Wine 下顶替 libucrt.lib 的分配函数、逐次注入
+    失败：构造 `clocale_wrapper`、`clocale_user`、解析初始 locale 时改前崩溃的注入点都变为抛 `bad_alloc`，线程状态全部
+    复原。注入要在链接时顶替静态 UCRT 的分配函数，没有写成用例。
 
 ### 补上的用例
 
@@ -351,6 +356,38 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
   一起换（否则 ASan 自己的 nothrow 版配上我们的 `free`），并禁止内联（否则 valgrind 按名字换掉的 new 配上内联进来的 `free`，
   GCC -O2 也报 `-Wmismatched-new-delete`）。
 
+### 确认无误
+
+46. `prefix_tree`：跨字符类型 channel 先部分匹配再放回，值、返回迭代器、剩余流的内容与顺序都正确（见「补上的用例」）；
+    bfc02f8d 的工作表析构在分配失败下不泄漏、不重复释放（libstdc++、libc++ 逐点注入，LSan 干净，三个突变为阳性对照；
+    MSVC 迭代器调试构建例外，待修）；MSVC STL 上移动构造会分配，抛出时两棵树都保持原样；条目 33 的修复对 10^6（Linux）、
+    10^5（Windows `/Od`）字符的键有效。向量构造里重复的字符串会让 `add` 抛 "duplicate items"，不在 @throw 列表里（文档
+    小缺口，库内没有调用）。
+47. `iochannel_defs.h`、`copyable_atomic.h`、`defs.h` 自 53a5076d 未改，条目 24、11、28、32 仍成立（重跑一致，有突变
+    对照）。`defs.h:87`：libc++ 22.1.8、23.1.7 与 main 上 `_LIBCPP_HAS_EXPERIMENTAL_TZDB` 仍在、语义不变。
+48. `stamp_input_iterator`：第三特化（9e1a5c87）的选择不二义，回滚记账在连续 rollback、净步数为负、`--` 中途抛出等边界下
+    都对；`steppable_back` 不会误选（15 条选择断言，53a5076d 的头文件恰好 3 条失败）；5d788bea、aee7ea28 的修复有效；channel
+    特化在底层 `*`、`++` 抛出时日志与通道一致。`stdin_root_cvt.h` 的 `std::distance` 遇到 C++17 类别为 input 的 C++20 双向
+    迭代器只退化为 O(n)，结果正确；`facet_helper.h` 的 `std::next` 的迭代器固定为 `vector` 的。`%EY` 经 channel 读到一半
+    设备抛错时已读字符丢失，与第一期 #117 的既定语义一致。第三特化移动后不把源的 `m_pos` 清零，被移走的对象没有承诺，
+    记录不改。
+49. `clocale_wrapper`（POSIX、macOS）：5f5d0d8e 加了名字成员后强异常保证仍成立（逐点注入加 `--wrap`，三个突变对照）；glibc
+    上 `ctype_name()` 与旧 `name()` 在 890 个 locale × 5 种环境下逐项一致；macOS 的名字推导与 Apple Libc 的 `newlocale`
+    逐行一致（216 种环境组合）；多线程读名字、拷贝 TSan 干净；macOS 的 `is_utf8()` 读到共享名字缓冲区也不会错（条目 41
+    已据此改正）。glibc 上名字指针不为空（条目 7）有 glibc 2.42 源码佐证。
+50. Windows 的 clocale/env 后端：共享库模式在编译期强制 `/MD`（`/MT` 触发 `#error`），`/MD` 下守卫跨模块生效；复合名
+    判定对 26 个畸形名与裸 CRT 一致（值的长度例外，即条目 42；比 CRT 严的两例是末尾带 `;` 的复合名、含 `=` 的普通名）；
+    `io_error` 之后线程的 locale 与模式恢复完整；`clocale_widen_name` 的长度与空名边界逐行核对正确；`env_backend.h` 未改，
+    条目 6 仍成立。
+51. `copyable_mutex`、`sing_temp`、fork 后端：`sing_temp` 的五个静态数据成员都是常量初始化，与跨 TU 的初始化顺序无关（两个
+    突变对照）；`_Fork()`、裸 `clone` 不执行 atfork 回调，属契约外，`vfork`、`posix_spawn` 的子进程走不到加锁；
+    `pin_image_of` 的映像遍历（本机编出的 macOS 分支 16 例，三个突变对照）与并发正确；`sing_temp` 单例在插件卸载后悬空在
+    glibc 上不可触发（12 种组合）；条目 8 的 launder 一半逐个访问路径核对，不需要；M4 在三个平台上仍走不到；Windows 上
+    `copyable_mutex_fork_watch` 是常量初始化。
+52. `lru_cache`：条目 18 的修复在 MSVC STL 上成立（`/MT`、`/MTd` 逐点注入，53a5076d 的头文件为阳性对照），noexcept 条件
+    与实际分配一致；04764124 之后 @note 逐字成立，只有 MSVC STL 上插入引发 rehash 时 hash 或 `==` 抛出例外（待修）；有状态
+    的 hash 随元素交换，被移走的对象可用。
+
 ### 未覆盖
 
 **需真机**
@@ -359,8 +396,8 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
   MSVC 14.44 头文件上跑过，终止点全在 STL 头文件里；未在真 cl.exe 的 `/MTd` 上复跑。
 - Windows 复合名里某类别的值 ≥131 字符时 UCRT 以无效参数终止进程、`_wsetlocale(…, nullptr)` 返回 NULL 时访问冲突、OOM 下
   `_wsetlocale(LC_ALL, 名字)` 部分成功：都只在 `/MT` 的静态 UCRT 上验证（注入靠顶替 libucrt.lib 的分配函数）；`/MD` 的
-  ucrtbase.dll 无法这样顶替，真机可用 Application Verifier 的低资源模拟。长值那一条已修（条目 42），修前修后都只在 Wine 上跑过；
-  不涉及分配，真机 `/MT`、`/MD` 各跑一次即可。
+  ucrtbase.dll 无法这样顶替，真机可用 Application Verifier 的低资源模拟。前两条已修（条目 42、45），修前修后都只在 Wine 上
+  跑过；长值那一条不涉及分配，真机 `/MT`、`/MD` 各跑一次即可。
 - macOS `is_utf8()` 按名字里的编码后缀判断（`"de_DE"` 之类恒为 false），是否与 LC_CTYPE 的实际数据不符，要真机比对
   `locale -a` 的每个名字；若成立，顺带查 macOS 上其它按 CODESET 判断编码的地方。
 - macOS 钉住用的 `dlopen` 不带 `RTLD_LOCAL`，按 dyld 源码会把宿主以 `RTLD_LOCAL` 载入的插件去隐藏（共享库模式
@@ -373,6 +410,8 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
   locale × 每个名字"的矩阵也没在真机跑。
 - `clocale_widen_name` 在 `INT_MAX`、`INT_MAX + 1` 字节的名字上只做了逐行核对，需内存充裕的机器实跑。
 - `stamp_input_iterator` 第三特化的约束偏序在 cl.exe 前端上是否同样不二义。
+- 条目 44 在 macOS 上只核对了代码：Apple libpthread 按 POSIX 逆序执行 prepare、顺序执行 parent 与子进程回调，钉住改为三个
+  回调各钉一次；两条用例只在 Linux glibc 上跑（macOS 上构造函数的优先级没有保证），未上真机。
 
 **待作者裁定后再做**
 
@@ -381,8 +420,6 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 - 放回阶段（`putbackc` 让通道的放回存储越过 SSO 容量而扩容）抛 `bad_alloc` 时剩余流出现缺口：若要修，需 io 层提供预留放回
   容量的手段；同型的逐个放回循环还有 `facet_helper::step_back` 与 `stamp_input_iterator::rollback()`（只读码）。放回阶段只在
   libstdc++ 上跑过，MSVC STL 与 libc++ 的 SSO 容量不同，未另跑。
-- atfork 子进程回调先于 IOv2 登记时加 `copyable_mutex` 永久阻塞，其同根变体：多线程的子进程再 fork 时父进程某线程正持有
-  `fork_state.refresh`，孙进程里早登记的回调会卡在 `refresh` 上。若按"prepare 回调置标志 + `getpid()`"修可一并覆盖。
 
 **其它**
 
