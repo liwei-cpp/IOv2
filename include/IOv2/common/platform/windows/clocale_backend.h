@@ -84,6 +84,7 @@
 #include <cstddef>
 #include <limits>
 #include <memory>
+#include <new>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -146,7 +147,11 @@ inline clocale_saved clocale_enter_thread_mode()
     res.mode = _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
     try
     {
-        res.name = _wsetlocale(LC_ALL, nullptr);
+        // Even a query allocates inside the CRT, and reports a failure as null.
+        const wchar_t* name = _wsetlocale(LC_ALL, nullptr);
+        if (name == nullptr)
+            throw std::bad_alloc();
+        res.name = name;
     }
     catch (...)
     {
@@ -298,8 +303,11 @@ inline clocale_handle clocale_create(const char* name)
                 res->time_bcp47 = bcp47;
                 // No ___lc_*_func reports LC_TIME's code page: let LC_CTYPE take LC_TIME's name.
                 // clocale_restore below puts LC_CTYPE back. The name is the wide one, as in
-                // clocale_saved.
-                const std::wstring time_name = _wsetlocale(LC_TIME, nullptr);
+                // clocale_saved; null means the CRT failed to allocate, as there.
+                const wchar_t* queried = _wsetlocale(LC_TIME, nullptr);
+                if (queried == nullptr)
+                    throw std::bad_alloc();
+                const std::wstring time_name = queried;   // copied before setlocale reuses the buffer
                 res->time_cp = _wsetlocale(LC_CTYPE, time_name.c_str()) ? ___lc_codepage_func()
                                                                         : res->ctype_cp;
             }

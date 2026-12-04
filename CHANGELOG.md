@@ -146,6 +146,9 @@
   时，孙进程里这样的回调也会卡住，同样修好。现在 IOv2 另登记 prepare 与 parent 回调，子进程里
   第一次加锁即按进程号认出自己。每次加锁多一次读；共享库模式下 fork 记录的布局随之改变（「变更」里
   已要求重新编译）。
+- Windows 上，内存不足时构造 `clocale_wrapper`、`clocale_user` 或解析初始 locale 抛 `std::bad_alloc`，
+  不再访问冲突。CRT 查询线程 locale 的名字也要分配内存，失败时返回空指针，此前有两处直接把它当作
+  名字使用。
 
 ### [2.0.0] - 2026-11-29
 
@@ -777,6 +780,10 @@ have no release line of their own.
   now registers prepare and parent handlers too, and the child recognizes itself by its process
   id on its first lock. A lock costs one more load; the fork record's layout changes in
   shared-library mode (where "Changed" already requires a rebuild).
+- On Windows, building a `clocale_wrapper` or a `clocale_user`, or resolving the initial
+  locales, throws `std::bad_alloc` when memory runs out, where it used to cause an access
+  violation. Asking the CRT for the name of the thread's locale allocates too and returns a null
+  pointer on failure, which two places used as a name.
 
 ### [2.0.0] - 2026-11-29
 
