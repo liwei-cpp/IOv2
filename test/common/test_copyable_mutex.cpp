@@ -19,6 +19,7 @@
 
 #if IOV2_TEST_LINUX_GLIBC || IOV2_TEST_MACOS
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -290,9 +291,9 @@ TEST(CopyableMutex, SharedFlavorForwardsTheSharedLocks)
 namespace
 {
     // Forks; the child runs `in_child` and, if it returns true, writes one byte back.
-    // True when that byte arrived within 5 s.
+    // True when that byte arrived within `timeout_ms`.
     template <typename F>
-    bool child_gets_through(F in_child)
+    bool child_gets_through(F in_child, int timeout_ms = 5000)
     {
         int fds[2];
         if (::pipe(fds) != 0)
@@ -310,7 +311,7 @@ namespace
         ::close(fds[1]);
         pollfd p{fds[0], POLLIN, 0};
         char c = 0;
-        const bool got = pid > 0 && ::poll(&p, 1, 5000) == 1 && ::read(fds[0], &c, 1) == 1;
+        const bool got = pid > 0 && ::poll(&p, 1, timeout_ms) == 1 && ::read(fds[0], &c, 1) == 1;
         if (pid > 0 && !got)
             ::kill(pid, SIGKILL);
         if (pid > 0)
@@ -405,5 +406,84 @@ TEST(CopyableMutex, AForkLeavesTheParentsLockAlone)
     m.unlock();
 #else
     GTEST_SKIP() << "needs fork()";
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// 9. 比 IOv2 早登记的 atfork 子进程回调先于 IOv2 的执行，此时子进程的代数还没加一。在其中加
+//    fork 时别的线程持有的锁，或者在孙进程里加一把过期的锁、而子进程里别的线程 fork 时正持有
+//    重建用的 refresh，都不应阻塞。优先级 101 的构造函数先于普通的静态初始化执行，IOv2 的登记
+//    也在其中；只在 Linux glibc 上做，macOS 上构造函数的优先级没有保证。共享库模式下 libiov2
+//    先于程序的一切构造函数登记，造不出更早的回调，跳过。
+// ---------------------------------------------------------------------------
+#if IOV2_TEST_LINUX_GLIBC && !defined(IOV2_SHARED)
+namespace
+{
+    // What the early child handler locks; while null it does nothing.
+    copyable_mutex<std::mutex>* g_early_lock = nullptr;
+    // Written by the handler in a child, read there; the parent's copies stay false.
+    bool g_early_saw_a_fork_pending = false;
+    bool g_early_locked = false;
+
+    void early_child_handler()
+    {
+        if (g_early_lock == nullptr)
+            return;
+        // Nonzero only until IOv2's child handler has run, so this handler ran first.
+        g_early_saw_a_fork_pending = detail::copyable_mutex_fork_state.forking.load() != 0;
+        g_early_lock->lock();
+        g_early_lock->unlock();
+        g_early_locked = true;
+    }
+
+    __attribute__((constructor(101))) void register_early_child_handler()
+    {
+        ::pthread_atfork(nullptr, nullptr, &early_child_handler);
+    }
+
+    // Points the early child handler at `m` for the scope.
+    class early_lock_scope
+    {
+    public:
+        explicit early_lock_scope(copyable_mutex<std::mutex>& m) { g_early_lock = &m; }
+        early_lock_scope(const early_lock_scope&) = delete;
+        early_lock_scope& operator=(const early_lock_scope&) = delete;
+        ~early_lock_scope() { g_early_lock = nullptr; }
+    };
+}
+#endif
+
+TEST(CopyableMutex, AChildHandlerRegisteredBeforeIOv2sTakesALockAnotherThreadHeld)
+{
+#if IOV2_TEST_LINUX_GLIBC && !defined(IOV2_SHARED)
+    copyable_mutex<std::mutex> m;
+    const early_lock_scope scope(m);
+    ASSERT_TRUE(child_gets_through([] { return g_early_saw_a_fork_pending; }))
+        << "the early child handler has to run before IOv2's";
+    while_another_thread_holds(m, [](auto& x) { x.lock(); }, [](auto& x) { x.unlock(); }, [&] {
+        EXPECT_TRUE(child_gets_through([] { return g_early_locked; }));
+    });
+#else
+    GTEST_SKIP() << "needs fork(), glibc's constructor priorities and header-only mode";
+#endif
+}
+
+// `m` is never locked in the child, so it is stale there and in the grandchild alike. The
+// child waits less than the parent does, so that a stuck grandchild is killed, not orphaned.
+TEST(CopyableMutex, AnEarlyChildHandlerInAGrandchildGetsPastARebuildUnderWayAtFork)
+{
+#if IOV2_TEST_LINUX_GLIBC && !defined(IOV2_SHARED)
+    copyable_mutex<std::mutex> m;
+    EXPECT_TRUE(child_gets_through([&] {
+        const early_lock_scope scope(m);
+        auto& refresh = detail::copyable_mutex_fork_state.refresh;
+        bool got = false;
+        while_another_thread_holds(refresh, [](auto& r) { r.lock(); }, [](auto& r) { r.unlock(); }, [&] {
+            got = child_gets_through([] { return g_early_saw_a_fork_pending && g_early_locked; });
+        });
+        return got;
+    }, 10000));
+#else
+    GTEST_SKIP() << "needs fork(), glibc's constructor priorities and header-only mode";
 #endif
 }

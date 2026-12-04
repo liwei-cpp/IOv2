@@ -139,6 +139,13 @@
   `querylocale`，而是取 `newlocale` 自己用的名字：给的名字，`""` 则按 `LC_ALL`、`LC_CTYPE`、`LANG`
   查环境。glibc 与 Windows 上报的名字不变。`clocale_wrapper` 的布局随之改变，标准流对象在共享库里，
   按 2.0 以共享库模式编译的程序须重新编译（「变更」里已有同样的要求）。
+- `copyable_mutex` 在比 IOv2 更早登记的 `pthread_atfork` 子进程回调里加锁时，不再因 fork 时别的
+  线程持有这把锁而永久阻塞。这样的回调先于 IOv2 的执行，此前那时子进程还没被认出来，锁不会重建；
+  header-only 模式下只靠链接顺序就会这样（不含 IOv2 头文件的源文件排在前面、在静态初始化里登记
+  回调），回调里往 IOv2 的流写日志即可触发。多线程的子进程再 fork、而它的别的线程正在重建一把锁
+  时，孙进程里这样的回调也会卡住，同样修好。现在 IOv2 另登记 prepare 与 parent 回调，子进程里
+  第一次加锁即按进程号认出自己。每次加锁多一次读；共享库模式下 fork 记录的布局随之改变（「变更」里
+  已要求重新编译）。
 
 ### [2.0.0] - 2026-11-29
 
@@ -760,6 +767,16 @@ have no release line of their own.
   `clocale_wrapper`'s layout changes with it, and the standard stream objects live in the shared
   library, so a program built in shared-library mode against 2.0 has to be rebuilt (as "Changed"
   already requires).
+- `copyable_mutex` locked in a `pthread_atfork` child handler registered before IOv2's no longer
+  blocks forever when another thread held the lock at the fork. Such a handler runs before
+  IOv2's, when the child had not yet been recognized, so the lock was not rebuilt; in
+  header-only mode link order alone brings it about (a source file without IOv2 headers listed
+  first, registering its handler in a static initializer), and a handler logging to an IOv2
+  stream triggers it. When a multithreaded child forked while another of its threads was
+  rebuilding a lock, such a handler in the grandchild got stuck too; that is fixed as well. IOv2
+  now registers prepare and parent handlers too, and the child recognizes itself by its process
+  id on its first lock. A lock costs one more load; the fork record's layout changes in
+  shared-library mode (where "Changed" already requires a rebuild).
 
 ### [2.0.0] - 2026-11-29
 
