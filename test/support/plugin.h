@@ -87,13 +87,14 @@ inline void close(handle h)
 #endif
 }
 
-// Whether the plugin at `path` is loaded, without loading it.
+// Whether the plugin at `path` is loaded, without loading it. RTLD_LOCAL, or dyld would make
+// a plugin loaded with RTLD_LOCAL global.
 inline bool resident(const char* path)
 {
 #if defined(_WIN32)
     return ::GetModuleHandleW(std::filesystem::path(path).make_preferred().c_str()) != nullptr;
 #else
-    return ::dlopen(path, RTLD_NOW | RTLD_NOLOAD) != nullptr;
+    return ::dlopen(path, RTLD_NOW | RTLD_NOLOAD | RTLD_LOCAL) != nullptr;
 #endif
 }
 }

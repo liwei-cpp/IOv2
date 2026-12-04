@@ -112,6 +112,12 @@
   dyld 却在 `dlclose` 时真正卸载插件，此后每次 `fork` 的子进程都跳进已解除映射的地址（SIGSEGV），
   宿主自己不用 IOv2 也一样。现在这样的模块在 macOS 上载入后不可卸载，与共享库模式相同。Linux 上
   glibc 卸载模块时注销它的回调，不受影响。
+- macOS 上，包含 IOv2、被宿主以 `RTLD_LOCAL` 载入的插件，不再被 IOv2 改为全局。这样的插件载入时，
+  IOv2 再 `dlopen` 它一次，使它不可卸载（共享库模式，以及上一条的 header-only 模式）；这次 `dlopen`
+  不带 `RTLD_LOCAL`，dyld 遇到这种调用会把原本隐藏的映像改为全局。于是 `dlsym(RTLD_DEFAULT, …)`
+  能找到插件的符号，之后载入的映像合并弱定义（inline 变量、模板实例等）时也会用上插件里的那份：两个
+  插件带着同一个库的不同版本时，一个会读到另一个的数据。宿主本来以全局方式载入的插件不受影响；Linux
+  上 `RTLD_LOCAL` 的值是 0，也不受影响。
 - 主程序与插件都用到同一个自定义的 `sing_temp` 单例、又以 `-fvisibility-inlines-hidden`（Xcode 的默认
   设置）编译时，插件里的 init 对象析构不再把主程序还在用的单例析构掉。此前单例指针全进程一份，init
   的计数与单例的存储却是内联函数里的静态量，在这个开关下每个模块一份：插件那边以为自己是最后一个
@@ -728,6 +734,14 @@ have no release line of their own.
   a host that does not use IOv2 itself. Such a module now cannot be unloaded on macOS once
   loaded, as in shared mode. glibc drops a module's handler as it unloads the module, so Linux
   is unaffected.
+- On macOS, a plugin that includes IOv2 and that the host loaded with `RTLD_LOCAL` is no longer
+  made global by IOv2. As such a plugin loads, IOv2 opens it once more with `dlopen`, so that it
+  cannot be unloaded (in shared mode, and in header-only mode as in the entry above); that
+  `dlopen` lacked `RTLD_LOCAL`, and on such a call dyld takes a hidden image out of hiding.
+  `dlsym(RTLD_DEFAULT, …)` then found the plugin's symbols, and images loaded later merged their
+  weak definitions (inline variables, template instantiations and the like) with the plugin's:
+  of two plugins carrying different versions of one library, one read the other's data. A
+  plugin the host loaded globally is unaffected, and so is Linux, where `RTLD_LOCAL` is 0.
 - A program and a plugin that both use the same `sing_temp` singleton of their own, built with
   `-fvisibility-inlines-hidden` (Xcode's default), no longer have the plugin's init object
   destroy the singleton the program still uses. The singleton pointer was one per process, but

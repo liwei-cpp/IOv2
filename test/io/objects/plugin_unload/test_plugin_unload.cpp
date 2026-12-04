@@ -14,6 +14,10 @@
  * variables are STB_GNU_UNIQUE, glibc never unloads it, and the test proves nothing.
  * On Windows FreeLibrary stands for dlclose, and GetModuleHandleW for the RTLD_NOLOAD
  * check. Only the installed-shared consumer builds the plugin; elsewhere the test skips.
+ *
+ * On macOS the pin must leave a plugin the host loaded with RTLD_LOCAL hidden: a dlopen without
+ * RTLD_LOCAL makes dyld take a loaded image out of hiding, its weak definitions then merged into
+ * those of every image loaded later.
  */
 #include <IOv2/io/objects/objects.h>
 #include <IOv2/io/traits/arithmetic.h>
@@ -66,6 +70,29 @@ TEST(PluginUnload, AFacetCachedByAnUnloadedPluginStaysUsable)
     ASSERT_EQ(run_test_child("PluginUnload.AFacetCachedByAnUnloadedPluginStaysUsable"), 0);
     std::ifstream out("plugin_unload.out");
     EXPECT_EQ(std::string(std::istreambuf_iterator<char>(out), {}), "421");
+#endif
+}
+
+TEST(PluginUnload, APluginLoadedLocallyStaysHidden)
+{
+#if !IOV2_TEST_MACOS
+    GTEST_SKIP() << "the unhiding is dyld's: glibc's RTLD_LOCAL is 0, and Windows has no dlopen";
+#elif !defined(IOV2_TEST_UNLOAD_PLUGIN)
+    GTEST_SKIP() << "needs the installed-shared consumer";
+#else
+    if (in_test_child())
+    {
+        const char* name = "iov2_test_plugin_write";
+        void* h = ::dlopen(IOV2_TEST_UNLOAD_PLUGIN, RTLD_NOW | RTLD_LOCAL);
+        if (h == nullptr || ::dlsym(h, name) == nullptr) std::_Exit(1);
+        if (::dlsym(RTLD_DEFAULT, name) != nullptr) std::_Exit(2);
+        // The control: loaded globally, the plugin shows.
+        if (::dlopen(IOV2_TEST_UNLOAD_PLUGIN, RTLD_NOW | RTLD_GLOBAL) == nullptr) std::_Exit(3);
+        if (::dlsym(RTLD_DEFAULT, name) == nullptr) std::_Exit(4);
+        std::_Exit(0);
+    }
+    EXPECT_EQ(run_test_child("PluginUnload.APluginLoadedLocallyStaysHidden"), 0)
+        << "1: the plugin did not load; 2: its pin made it global; 3, 4: the control failed";
 #endif
 }
 
