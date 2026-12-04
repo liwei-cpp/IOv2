@@ -92,9 +92,12 @@ inline void pin_image_of(const void* addr) noexcept
                 {
                     if (header->filetype == MH_EXECUTE)
                         return;
-                    // A failure leaves an error pending for the program's next dlerror(); drop it.
+                    // RTLD_LOCAL: without it dyld makes an image the host loaded with RTLD_LOCAL
+                    // global, its weak definitions then merged into later images'. It never hides
+                    // a global one. A failure leaves an error pending for the program's next
+                    // dlerror(); drop it.
                     const char* name = ::_dyld_get_image_name(i);
-                    if (name == nullptr || ::dlopen(name, RTLD_LAZY) == nullptr)
+                    if (name == nullptr || ::dlopen(name, RTLD_LAZY | RTLD_LOCAL) == nullptr)
                         ::dlerror();
                     return;
                 }

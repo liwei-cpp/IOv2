@@ -345,8 +345,10 @@ IOV2_API void pin_module_of(const void* addr) noexcept
         return;
     const char* name = info.dli_fname;
 #endif
-    // A failure leaves an error pending for the program's next dlerror(); drop it.
-    if (::dlopen(name, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE) == nullptr)
+    // RTLD_LOCAL: without it dyld makes a module the host loaded with RTLD_LOCAL global, its
+    // weak definitions then merged into later modules'; it never hides a global one, and
+    // glibc's is 0. A failure leaves an error pending for the program's next dlerror(); drop it.
+    if (::dlopen(name, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE | RTLD_LOCAL) == nullptr)
         ::dlerror();
 }
 #elif defined(_WIN32)

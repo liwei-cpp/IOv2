@@ -16,6 +16,10 @@
  * arm64e signs function pointers in their high bits, and the pin has to look past the signature.
  * An arm64 process cannot load an arm64e module, so on a Mac that runs arm64e programs the suite
  * starts helpers/test_fork_host.cpp, built for arm64e, on an arm64e copy of the plugin.
+ *
+ * On macOS the pin must leave a plugin the host loaded with RTLD_LOCAL hidden: a dlopen without
+ * RTLD_LOCAL makes dyld take a loaded image out of hiding, its weak definitions then merged into
+ * those of every image loaded later.
  */
 #include <support/platform_macros.h>
 
@@ -25,6 +29,9 @@
 
 #if defined(IOV2_TEST_FORK_PLUGIN)
 #include <support/plugin.h>
+#include <support/test_child.h>
+
+#include <cstdlib>
 
 #include <sys/wait.h>
 #include <unistd.h>
@@ -64,6 +71,30 @@ TEST(ForkUnload, AForkAfterAPluginIsUnloadedGivesAHealthyChild)
     ASSERT_EQ(::waitpid(pid, &status, 0), pid);
     ASSERT_TRUE(WIFEXITED(status)) << "the child died of signal " << WTERMSIG(status);
     EXPECT_EQ(WEXITSTATUS(status), 0);
+#endif
+}
+
+TEST(ForkUnload, APluginLoadedLocallyStaysHidden)
+{
+#if !IOV2_TEST_MACOS
+    GTEST_SKIP() << "the unhiding is dyld's: glibc's RTLD_LOCAL is 0, and Windows has no dlopen";
+#elif !defined(IOV2_TEST_FORK_PLUGIN)
+    GTEST_SKIP() << "needs a plugin in header-only mode";
+#else
+    // In a fresh process: the case above left the plugin loaded, and global.
+    if (in_test_child())
+    {
+        const char* name = "iov2_test_plugin_fork_watch";
+        void* h = ::dlopen(IOV2_TEST_FORK_PLUGIN, RTLD_NOW | RTLD_LOCAL);
+        if (h == nullptr || ::dlsym(h, name) == nullptr) std::_Exit(1);
+        if (::dlsym(RTLD_DEFAULT, name) != nullptr) std::_Exit(2);
+        // The control: loaded globally, the plugin shows.
+        if (::dlopen(IOV2_TEST_FORK_PLUGIN, RTLD_NOW | RTLD_GLOBAL) == nullptr) std::_Exit(3);
+        if (::dlsym(RTLD_DEFAULT, name) == nullptr) std::_Exit(4);
+        std::_Exit(0);
+    }
+    EXPECT_EQ(run_test_child("ForkUnload.APluginLoadedLocallyStaysHidden"), 0)
+        << "1: the plugin did not load; 2: its pin made it global; 3, 4: the control failed";
 #endif
 }
 
