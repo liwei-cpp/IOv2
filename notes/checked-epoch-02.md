@@ -299,7 +299,7 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
 六名审查员分文件并行，方法同第二轮；Windows 的结论用 clang-cl + xwin 的真实静态 UCRT 与 MSVC STL 在 Wine 下运行，
 macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与本机编出的 macOS 分支。确认问题 6 条、存疑 8 条，报告在仓库
 根目录 `issues.md`，已处理的移入本节后即从报告中删去。问题 1、6 修在 PR #605（条目 42、43），同一 PR 补了两条测试缺口的
-用例；问题 2、3 见条目 44、45；其余问题处理后再补入本节。确认无误的部分见条目 46–52。
+用例；问题 2、3 见条目 44、45，问题 4、5 见条目 53、54；存疑处理后再补入本节。确认无误的部分见条目 46–52。
 
 ### 已修复
 
@@ -342,6 +342,31 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     `bad_alloc`，由已有的 catch 恢复线程的 locale 与模式。在 xwin `/MT` + Wine 下顶替 libucrt.lib 的分配函数、逐次注入
     失败：构造 `clocale_wrapper`、`clocale_user`、解析初始 locale 时改前崩溃的注入点都变为抛 `bad_alloc`，线程状态全部
     复原。注入要在链接时顶替静态 UCRT 的分配函数，没有写成用例。
+53. **MSVC 迭代器调试构建下，析构 `prefix_tree` 时任一次分配失败即终止进程**：条目 33 的修复用 `std::vector` 做工作表拆树，
+    而 MSVC STL 在 `_ITERATOR_DEBUG_LEVEL != 0` 时连 `vector` 的默认构造（noexcept）也要分配容器代理，失败即 `std::terminate`，
+    放进 `try` 也接不到。于是每个节点（叶子、空树的根也算）析构都要分配一次；`add` 抛 `bad_alloc` 后栈展开销毁树时，本可由
+    流转成失败位的异常变成进程终止。别的标准库上工作表扩容失败会退回递归，长键照样可能爆栈。改为把待拆的节点穿成单链表，
+    链指针 `next_pending` 放在节点自身（每个节点多 8 字节），拆树不再分配，`try`/`catch` 与递归退路一并删去。不加成员的
+    指针反转（Deutsch–Schorr–Waite）要靠"总从第一个非空槽位下行"认回反转的指针，度数大的节点还会退化成平方，没有采用。
+    xwin `/MTd`、`/MT` 下，三种析构情形在所有分配都失败时都存活，析构中 0 次分配；逐点注入扫描（构造、`add`、移动三类入口，
+    一次失败与持续失败）与 53a5076d 逐行相同，只有节点大小 96 B → 104 B 不同：改前 58 次终止，改后 12 次，其中 10 次在
+    MSVC STL 自己的 `unordered_map` 代理分配里，2 次是演示 `try` 接不住的对照。用例
+    `PrefixTreeAllocFailure.TakingATreeApartAllocatesNothing` 数全局 `operator new` 的调用：空树、分叉的树、千字符的长链
+    析构时都是 0 次；改前的头文件上 libstdc++ 分别多 0、3、1 次，`/MTd` 下多 1、8、1002 次。它不随迭代器调试跳过，CI 的
+    windows-msvc-debug（cl.exe `/MDd`）照常运行。替换 `operator new` 的代码随之从 lru 的用例移到
+    `test/common/alloc_failure/` 下共用的 `replaced_new.cpp`。
+54. **MSVC STL：插入引发 rehash 时 hash 或 `==` 抛出，`lru_cache` 的哈希表被整个清空**：MSVC 的 `unordered_map` 不缓存
+    哈希值，rehash 时对每个键重算 hash，落到非空桶还调 `==`，中途抛出即由守卫清空整张表。`lru_cache` 的回滚只撤掉链表里的
+    新项，于是链表 N 项、哈希表 0 项：旧键全部取不中，再放这些键时链表里出现重复键的节点，驱逐可能删错哈希表项，直到孤儿
+    节点被逐个挤出才自愈。04764124 的 @note（抛出时最多丢掉最久未使用的一项）因此在 MSVC 上不成立；容量 ≥9 才可能触发，
+    库内两个实例的 hash 与 `==` 都是 noexcept，触发不了。改为：hash 或 `==` 可能抛出时，`put`/`try_put` 在改动之前、哈希表
+    为空时先 `reserve(Capacity)`。空表 rehash 两者都不调；之后哈希表最多 `Capacity` 项（先驱逐再插入），桶数只增不减（erase
+    不 rehash，移动时随元素转移，`reserve` 只增，均对 MSVC 14.44 的 `xhash` 核对过），不再 rehash；被移走的对象哈希表变空，
+    下次插入重新 reserve。代价是这类键的缓存第一次插入就按容量分配桶。@note 不改，CHANGELOG 不记（04764124 未发布）。用例
+    `LruCacheFaultInjection.AHashThrowingInARehashLosesNoKey`、`AnEqualityThrowingInARehashLosesNoKey`：容量 16 的缓存放
+    8 项，放第 9 项时 hash（或 `==`，此时 hash 恒为 0）逐次抛出，put、try_put 各分新建与被移走两种。xwin `/MTd` 下改前的
+    头文件在 hash 第 3–10 次、`==` 第 17–44 次抛出时丢键，与读码预测的 rehash 内 8 次 hash、28 次 `==` 吻合，四种组合都
+    失败；改后 `/MTd`、`/MT` 都通过。libstdc++、libc++ 的 rehash 两者都不调，改前即通过。
 
 ### 补上的用例
 
@@ -360,7 +385,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 
 46. `prefix_tree`：跨字符类型 channel 先部分匹配再放回，值、返回迭代器、剩余流的内容与顺序都正确（见「补上的用例」）；
     bfc02f8d 的工作表析构在分配失败下不泄漏、不重复释放（libstdc++、libc++ 逐点注入，LSan 干净，三个突变为阳性对照；
-    MSVC 迭代器调试构建例外，待修）；MSVC STL 上移动构造会分配，抛出时两棵树都保持原样；条目 33 的修复对 10^6（Linux）、
+    MSVC 迭代器调试构建例外，见条目 53）；MSVC STL 上移动构造会分配，抛出时两棵树都保持原样；条目 33 的修复对 10^6（Linux）、
     10^5（Windows `/Od`）字符的键有效。向量构造里重复的字符串会让 `add` 抛 "duplicate items"，不在 @throw 列表里（文档
     小缺口，库内没有调用）。
 47. `iochannel_defs.h`、`copyable_atomic.h`、`defs.h` 自 53a5076d 未改，条目 24、11、28、32 仍成立（重跑一致，有突变
@@ -385,15 +410,13 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     glibc 上不可触发（12 种组合）；条目 8 的 launder 一半逐个访问路径核对，不需要；M4 在三个平台上仍走不到；Windows 上
     `copyable_mutex_fork_watch` 是常量初始化。
 52. `lru_cache`：条目 18 的修复在 MSVC STL 上成立（`/MT`、`/MTd` 逐点注入，53a5076d 的头文件为阳性对照），noexcept 条件
-    与实际分配一致；04764124 之后 @note 逐字成立，只有 MSVC STL 上插入引发 rehash 时 hash 或 `==` 抛出例外（待修）；有状态
+    与实际分配一致；04764124 之后 @note 逐字成立，只有 MSVC STL 上插入引发 rehash 时 hash 或 `==` 抛出例外（见条目 54）；有状态
     的 hash 随元素交换，被移走的对象可用。
 
 ### 未覆盖
 
 **需真机**
 
-- `prefix_tree` 析构在 MSVC 迭代器调试构建（`_ITERATOR_DEBUG_LEVEL != 0`）下遇分配失败即终止：只在 clang-cl + xwin 的
-  MSVC 14.44 头文件上跑过，终止点全在 STL 头文件里；未在真 cl.exe 的 `/MTd` 上复跑。
 - Windows 复合名里某类别的值 ≥131 字符时 UCRT 以无效参数终止进程、`_wsetlocale(…, nullptr)` 返回 NULL 时访问冲突、OOM 下
   `_wsetlocale(LC_ALL, 名字)` 部分成功：都只在 `/MT` 的静态 UCRT 上验证（注入靠顶替 libucrt.lib 的分配函数）；`/MD` 的
   ucrtbase.dll 无法这样顶替，真机可用 Application Verifier 的低资源模拟。前两条已修（条目 42、45），修前修后都只在 Wine 上
@@ -431,9 +454,6 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
   抛出（第二轮 M4 的 UB 由此可达）；不在支持平台之列，若将来支持 BSD 再看。
 - MSVC STL 在 `_ITERATOR_DEBUG_LEVEL != 0` 时于 noexcept 构造里分配容器代理（`unordered_map` 的 `_Hash_vec`、`vector()`），
   分配失败即 terminate；`prefix_tree`、`lru_cache` 只要还用 `unordered_map` 就绕不开。是否向 microsoft/STL 报告，未查重。
-- 测试缺口：`prefix_tree` 析构在分配失败下的行为（修好 MSVC 调试构建那条之后）；`lru_cache` 在 MSVC 上插入引发 rehash 时
-  hash 或 `==` 抛出（容量 ≥9，hash 恒为 0 让所有键同桶）。两者分别是问题 4、5 的回归用例，随修复一起加；前者要替换
-  `operator new`，可放进 `test/common/alloc_failure/`。另两条见「补上的用例」。
 - 第二轮「未覆盖」里 io/cvt 层的两项（其它设备与转换器的末尾误报、数值等提取遇 `eof_error` 时的稳健性）不在本轮范围，
   仍有效；其余各项本轮都有去向，见 `issues.md`「未覆盖线索的处理」。
 - 方法提示：Windows `/MT` 下要让 UCRT 内部的分配失败，可在探针里定义 `_malloc_base`/`_calloc_base`/`_realloc_base`，顶替
