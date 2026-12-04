@@ -118,6 +118,13 @@
   能找到插件的符号，之后载入的映像合并弱定义（inline 变量、模板实例等）时也会用上插件里的那份：两个
   插件带着同一个库的不同版本时，一个会读到另一个的数据。宿主本来以全局方式载入的插件不受影响；Linux
   上 `RTLD_LOCAL` 的值是 0，也不受影响。
+- macOS 上，不带编码后缀的 locale 名字（`en_US`、`zh_CN`、`de_DE` 等）与 `sr_RS.UTF-8@latin`，
+  `clocale_wrapper::is_utf8()` 现在报 UTF-8。macOS 的 `nl_langinfo_l(CODESET, …)` 由名字推出，前者为
+  空串，后者为 `"UTF-8@latin"`，而它们的数据都是 UTF-8。此前判为否，而 macOS 的 `wchar_t` 不算
+  Unicode，没有经宽字符转换的退路，于是用这些名字时 `numeric_conf`、`monetary_conf`、`timeio_conf`、
+  `collate_conf` 的 `char8_t` 版抛 `io_error`，`messages_conf<char>`、`messages_conf<wchar_t>` 抛出或
+  得到空词典。现在 macOS 上要求名字不声明别的编码、且该 locale 实际按 UTF-8 解出样例字符，拿不准时
+  仍判为否；Linux 照旧看 CODESET。
 - 主程序与插件都用到同一个自定义的 `sing_temp` 单例、又以 `-fvisibility-inlines-hidden`（Xcode 的默认
   设置）编译时，插件里的 init 对象析构不再把主程序还在用的单例析构掉。此前单例指针全进程一份，init
   的计数与单例的存储却是内联函数里的静态量，在这个开关下每个模块一份：插件那边以为自己是最后一个
@@ -742,6 +749,15 @@ have no release line of their own.
   weak definitions (inline variables, template instantiations and the like) with the plugin's:
   of two plugins carrying different versions of one library, one read the other's data. A
   plugin the host loaded globally is unaffected, and so is Linux, where `RTLD_LOCAL` is 0.
+- On macOS, `clocale_wrapper::is_utf8()` now reports UTF-8 for a locale named without an
+  encoding suffix (`en_US`, `zh_CN`, `de_DE` and so on) and for `sr_RS.UTF-8@latin`. macOS works
+  `nl_langinfo_l(CODESET, …)` out from the name, `""` for the former and `"UTF-8@latin"` for the
+  latter, while their data is UTF-8. They counted as no UTF-8, and macOS's `wchar_t` is not
+  Unicode, leaving no way round through a wide conversion: with such a name the `char8_t`
+  forms of `numeric_conf`, `monetary_conf`, `timeio_conf` and `collate_conf` threw `io_error`,
+  and `messages_conf<char>` and `messages_conf<wchar_t>` threw or got an empty dictionary. On
+  macOS the name must now claim no other encoding and the locale must decode sample characters
+  as UTF-8 does, the answer staying no when in doubt; Linux still reads CODESET.
 - A program and a plugin that both use the same `sing_temp` singleton of their own, built with
   `-fvisibility-inlines-hidden` (Xcode's default), no longer have the plugin's init object
   destroy the singleton the program still uses. The singleton pointer was one per process, but
