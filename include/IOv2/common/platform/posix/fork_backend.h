@@ -45,6 +45,9 @@ namespace IOv2::detail
  * 包就这样做）而没有定义 `_DARWIN_C_SOURCE` 时看不见，头文件又改不了特性宏。这里逐个检查已载入
  * 映像的 `__TEXT` 段，找到 `addr` 所在的映像，用 POSIX 的 `dlopen` 再打开它一次、不关闭：引用计数
  * 不归零，宿主的 `dlclose` 就卸不掉它。主程序本来不会卸载，跳过；失败时什么都不做。
+ *
+ * arm64e 上函数指针的高位带有指针认证的签名，比较之前先剥掉，否则 `addr` 落不进任何映像，
+ * 什么都钉不住。
  * @endif
  *
  * @lang{EN}
@@ -61,10 +64,16 @@ namespace IOv2::detail
  * image is checked for the one holding `addr`, which is opened once more with POSIX `dlopen`
  * and never closed: its reference count never drops to zero, so the host's `dlclose` cannot
  * unload it. The main program is never unloaded and is skipped; a failure does nothing.
+ *
+ * On arm64e a function pointer carries a pointer-authentication signature in its high bits,
+ * stripped before the comparison: with it `addr` would fall in no image and nothing be pinned.
  * @endif
  */
 inline void pin_image_of(const void* addr) noexcept
 {
+#if defined(__arm64e__)
+    addr = __builtin_ptrauth_strip(addr, 0); // 0: ptrauth_key_asia, the key of function pointers
+#endif
     const auto target = reinterpret_cast<std::uintptr_t>(addr);
     for (std::uint32_t i = 0, n = ::_dyld_image_count(); i < n; ++i)
     {

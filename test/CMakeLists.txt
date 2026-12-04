@@ -66,9 +66,10 @@ include(IOv2GoogleTest)
 # tests silently while staying green.
 file(GLOB_RECURSE IOV2_TEST_ALL_SOURCES CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
-# A plugins/ directory holds modules a suite dlopens, not tests of its own, and
-# cmake/ holds the main() every suite links.
-list(FILTER IOV2_TEST_ALL_SOURCES EXCLUDE REGEX "/plugins/")
+# A plugins/ directory holds modules a suite dlopens and a helpers/ directory
+# programs it starts, not tests of their own, and cmake/ holds the main() every
+# suite links.
+list(FILTER IOV2_TEST_ALL_SOURCES EXCLUDE REGEX "/(plugins|helpers)/")
 set(IOV2_TEST_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gtest_main.cpp")
 list(REMOVE_ITEM IOV2_TEST_ALL_SOURCES "${IOV2_TEST_MAIN}")
 if(NOT IOV2_TEST_ALL_SOURCES)
@@ -237,6 +238,42 @@ if(NOT WIN32 AND NOT IOV2_TEST_CONSUMER STREQUAL "installed-shared")
   target_compile_definitions(test_common_fork_unload PRIVATE
       IOV2_TEST_FORK_PLUGIN="$<TARGET_FILE:test_plugin_fork_handler>"
       ${IOV2_TEST_PLUGIN_DEFS})
+
+  # arm64e signs function pointers, and the pin has to look past the signature. An arm64
+  # process cannot load an arm64e module, so the suite starts an arm64e host on an arm64e
+  # copy of the plugin. Only where arm64e programs of a third party run (macOS 26 runs them
+  # without a boot argument), and not under the sanitizers, untried on arm64e.
+  if(APPLE AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64"
+     AND IOV2_TEST_MODE MATCHES "^(release|debug)$")
+    try_run(iov2_arm64e_runs iov2_arm64e_builds
+        SOURCE_FROM_CONTENT arm64e_runs.cpp "int main() { return 0; }\n"
+        CMAKE_FLAGS -DCMAKE_OSX_ARCHITECTURES=arm64e
+        NO_CACHE)
+    if(iov2_arm64e_builds AND iov2_arm64e_runs EQUAL 0)
+      add_library(test_plugin_fork_handler_arm64e MODULE
+          "${CMAKE_CURRENT_SOURCE_DIR}/common/fork_unload/plugins/test_plugin_fork_handler.cpp")
+      target_link_libraries(test_plugin_fork_handler_arm64e PRIVATE
+          iov2_test_subject iov2_test_options)
+      target_include_directories(test_plugin_fork_handler_arm64e PRIVATE
+          ${IOV2_TEST_SUBJECT_INCLUDE_DIRS})
+      set_target_properties(test_plugin_fork_handler_arm64e PROPERTIES
+          OSX_ARCHITECTURES arm64e
+          LIBRARY_OUTPUT_DIRECTORY "${IOV2_TEST_BIN_DIR}")
+      add_executable(test_fork_host_arm64e
+          "${CMAKE_CURRENT_SOURCE_DIR}/common/fork_unload/helpers/test_fork_host.cpp")
+      target_link_libraries(test_fork_host_arm64e PRIVATE iov2_test_options ${CMAKE_DL_LIBS})
+      target_include_directories(test_fork_host_arm64e PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+      target_compile_definitions(test_fork_host_arm64e PRIVATE ${IOV2_TEST_PLUGIN_DEFS})
+      set_target_properties(test_fork_host_arm64e PROPERTIES
+          OSX_ARCHITECTURES arm64e
+          RUNTIME_OUTPUT_DIRECTORY "${IOV2_TEST_BIN_DIR}")
+      add_dependencies(test_common_fork_unload
+          test_plugin_fork_handler_arm64e test_fork_host_arm64e)
+      target_compile_definitions(test_common_fork_unload PRIVATE
+          IOV2_TEST_FORK_ARM64E_HOST="$<TARGET_FILE:test_fork_host_arm64e>"
+          IOV2_TEST_FORK_ARM64E_PLUGIN="$<TARGET_FILE:test_plugin_fork_handler_arm64e>")
+    endif()
+  endif()
 endif()
 
 # A singleton of the user's own, used from the program and from a plugin, both built with
