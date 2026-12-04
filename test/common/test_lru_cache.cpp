@@ -52,6 +52,22 @@ namespace
 
         bool operator==(const HashThrowingKey&) const = default;
     };
+
+    // Fault injection: == throws on the throw_at-th call. Hashing never throws, and puts every
+    // key in one bucket, so that a rehash has keys to compare.
+    struct EqThrowingKey
+    {
+        int val;
+        static inline int eq_count = 0;
+        static inline int throw_at = -1;
+
+        bool operator==(const EqThrowingKey& other) const
+        {
+            if (throw_at != -1 && ++eq_count >= throw_at)
+                throw std::runtime_error("Simulated == failure");
+            return val == other.val;
+        }
+    };
 }
 
 template <>
@@ -70,6 +86,12 @@ struct std::hash<HashThrowingKey>
             throw std::runtime_error("Simulated hash failure");
         return hash<int>{}(k.val);
     }
+};
+
+template <>
+struct std::hash<EqThrowingKey>
+{
+    std::size_t operator()(const EqThrowingKey&) const noexcept { return 0; }
 };
 
 TEST(LruCache, Basic)
@@ -294,8 +316,8 @@ TEST(LruCache, MoveAssignmentOverAFilledCacheLeavesBothUsable)
 class LruCacheFaultInjection : public ::testing::Test
 {
 protected:
-    void SetUp() override { arm(-1); arm_hash(-1); }
-    void TearDown() override { arm(-1); arm_hash(-1); }
+    void SetUp() override { arm(-1); arm_hash(-1); arm_eq(-1); }
+    void TearDown() override { arm(-1); arm_hash(-1); arm_eq(-1); }
 
     static void arm(int throw_at)
     {
@@ -307,6 +329,68 @@ protected:
     {
         HashThrowingKey::hash_count = 0;
         HashThrowingKey::throw_at = throw_at;
+    }
+
+    static void arm_eq(int throw_at)
+    {
+        EqThrowingKey::eq_count = 0;
+        EqThrowingKey::throw_at = throw_at;
+    }
+
+    // A cache of 16 holds keys 1-8, and putting key 9 fails at its n-th hash (or ==) for
+    // n = 1, 2, ... until the put goes through. A failed put must leave 1-8 in and 9 out, and the
+    // cache must then fill up to 16 without losing a key. With moved_from, the cache is one a
+    // filled cache was moved out of: its map is empty again, with the fewest buckets.
+    template <typename Key>
+    static void put_ninth_key_failing_each_call(bool use_put, bool moved_from)
+    {
+        const auto arm_key = [](int throw_at) {
+            if constexpr (std::is_same_v<Key, HashThrowingKey>)
+                arm_hash(throw_at);
+            else
+                arm_eq(throw_at);
+        };
+
+        bool went_through = false;
+        for (int n = 1; !went_through && n <= 1000; ++n)
+        {
+            SCOPED_TRACE(std::string(use_put ? "put" : "try_put") + (moved_from ? ", moved from" : "") +
+                         ", call #" + std::to_string(n) + " throws");
+            lru_cache<Key, int, 16> cache;
+            if (moved_from)
+            {
+                for (int k = 1; k <= 16; ++k)
+                    cache.put({k}, k);
+                const lru_cache<Key, int, 16> taker(std::move(cache));
+            }
+            for (int k = 1; k <= 8; ++k)
+                cache.put({k}, k * 10);
+
+            arm_key(n);
+            try
+            {
+                if (use_put)
+                    cache.put({9}, 90);
+                else
+                    (void)cache.try_put({9}, 90);
+                went_through = true;
+            }
+            catch (const std::runtime_error&) {}
+            arm_key(-1);
+
+            const auto present = [&](int k) { return cache.get({k}).has_value(); };
+            for (int k = 1; k <= 8; ++k)
+                EXPECT_TRUE(present(k)) << "key " << k;
+            EXPECT_EQ(present(9), went_through);
+
+            for (int k = 10; k <= 17; ++k)
+                cache.put({k}, k * 10);
+            int held = 0;
+            for (int k = 1; k <= 17; ++k)
+                held += present(k) ? 1 : 0;
+            EXPECT_EQ(held, 16);
+        }
+        EXPECT_TRUE(went_through);
     }
 };
 
@@ -394,4 +478,23 @@ TEST_F(LruCacheFaultInjection, AHashThrowingWhileFullKeepsTheCapacity)
             EXPECT_EQ(present(1) + present(2) + present(3) + present(4) + present(5), 2);
             EXPECT_EQ(cache.get({5}).value_or(-1), 50);
         }
+}
+
+// The MSVC STL's rehash hashes and compares every key again, and clears the whole map should
+// either throw. Putting the ninth key into a cache of 16 grows its eight buckets, so a throw
+// there used to lose every key the cache held, and leave their nodes behind to be evicted in
+// place of live ones. A cache whose hash or == may throw now reserves its buckets while empty.
+// Elsewhere a rehash calls neither, and these cases held before.
+TEST_F(LruCacheFaultInjection, AHashThrowingInARehashLosesNoKey)
+{
+    for (const bool use_put : {true, false})
+        for (const bool moved_from : {false, true})
+            put_ninth_key_failing_each_call<HashThrowingKey>(use_put, moved_from);
+}
+
+TEST_F(LruCacheFaultInjection, AnEqualityThrowingInARehashLosesNoKey)
+{
+    for (const bool use_put : {true, false})
+        for (const bool moved_from : {false, true})
+            put_ninth_key_failing_each_call<EqThrowingKey>(use_put, moved_from);
 }
