@@ -4,12 +4,13 @@
 /**
  * @file fork_backend.h
  * @lang{ZH}
- * 登记 `fork()` 子进程回调的 POSIX 后端：`pthread_atfork`。macOS 上 header-only 模式下，
- * 先把回调所在的映像钉住。
+ * 登记 `fork()` 回调的 POSIX 后端：`pthread_atfork`，进程号取自 `getpid()`。macOS 上
+ * header-only 模式下，先把回调所在的映像钉住。
  * @endif
  * @lang{EN}
- * POSIX backend for registering a `fork()` child handler: `pthread_atfork`. On macOS in
- * header-only mode the image holding the handler is pinned first.
+ * POSIX backend for registering `fork()` handlers: `pthread_atfork`, with the process id
+ * from `getpid()`. On macOS in header-only mode the images holding the handlers are pinned
+ * first.
  * @endif
  */
 
@@ -18,6 +19,7 @@
 #include <IOv2/common/iov2_export.h>
 
 #include <pthread.h>
+#include <unistd.h>
 
 #if defined(__APPLE__) && !defined(IOV2_SHARED)
 #include <cstdint>
@@ -94,14 +96,22 @@ inline void pin_image_of(const void* addr) noexcept
 }
 #endif
 
-// Has handler run in the child of every later fork(); returns pthread_atfork's result. On
-// macOS in header-only mode the image holding handler is pinned first; pin and registration
-// take the same address, so the image pinned is the one the registered handler lives in.
-inline int register_fork_child(void (*handler)()) noexcept
+// Has the handlers run around every later fork(); returns pthread_atfork's result. On macOS
+// in header-only mode the image holding each handler is pinned first; pin and registration
+// take the same addresses, so the images pinned are the ones the registered handlers live in.
+inline int register_fork_handlers(void (*prepare)(), void (*parent)(), void (*child)()) noexcept
 {
 #if defined(__APPLE__) && !defined(IOV2_SHARED)
-    pin_image_of(reinterpret_cast<const void*>(handler));
+    pin_image_of(reinterpret_cast<const void*>(prepare));
+    pin_image_of(reinterpret_cast<const void*>(parent));
+    pin_image_of(reinterpret_cast<const void*>(child));
 #endif
-    return ::pthread_atfork(nullptr, nullptr, handler);
+    return ::pthread_atfork(prepare, parent, child);
+}
+
+// pid_t is int on Linux and macOS.
+inline long current_process_id() noexcept
+{
+    return static_cast<long>(::getpid());
 }
 }

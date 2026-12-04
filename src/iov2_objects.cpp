@@ -318,7 +318,7 @@ IOV2_API copyable_mutex<std::recursive_mutex>& detail::stdin_io_mutex()
  * @lang{EN}
  * The fork record of `copyable_mutex`: its single definition point in shared mode, for the
  * reason above -- one generation in the whole process, so the lock code inlined into the `.so`
- * and into the executable compares against the same value. Each module registers the handler
+ * and into the executable compares against the same value. Each module registers the handlers
  * itself; see copyable_mutex.h.
  * @endif
  */
