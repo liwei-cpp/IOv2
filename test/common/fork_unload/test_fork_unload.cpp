@@ -12,6 +12,10 @@
  * _POSIX_C_SOURCE IOv2's CMake package gives a user, and under g++ with -fno-gnu-unique, so that
  * glibc does unload it. It is built neither for the installed-shared consumer, whose modules
  * iov2_export.h pins (see plugin_unload), nor on Windows, which has no fork(); the test skips there.
+ *
+ * arm64e signs function pointers in their high bits, and the pin has to look past the signature.
+ * An arm64 process cannot load an arm64e module, so on a Mac that runs arm64e programs the suite
+ * starts helpers/test_fork_host.cpp, built for arm64e, on an arm64e copy of the plugin.
  */
 #include <support/platform_macros.h>
 
@@ -24,6 +28,12 @@
 
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
+
+#if defined(IOV2_TEST_FORK_ARM64E_HOST)
+#include <spawn.h>
+
+extern char** environ;
 #endif
 
 TEST(ForkUnload, AForkAfterAPluginIsUnloadedGivesAHealthyChild)
@@ -54,5 +64,22 @@ TEST(ForkUnload, AForkAfterAPluginIsUnloadedGivesAHealthyChild)
     ASSERT_EQ(::waitpid(pid, &status, 0), pid);
     ASSERT_TRUE(WIFEXITED(status)) << "the child died of signal " << WTERMSIG(status);
     EXPECT_EQ(WEXITSTATUS(status), 0);
+#endif
+}
+
+TEST(ForkUnload, AnArm64ePluginIsPinnedToo)
+{
+#if !defined(IOV2_TEST_FORK_ARM64E_HOST)
+    GTEST_SKIP() << "needs a Mac that runs arm64e programs, and the release or debug mode";
+#else
+    char host[] = IOV2_TEST_FORK_ARM64E_HOST;
+    char plugin[] = IOV2_TEST_FORK_ARM64E_PLUGIN;
+    char* argv[] = {host, plugin, nullptr};
+    pid_t pid = 0;
+    ASSERT_EQ(::posix_spawn(&pid, host, nullptr, nullptr, argv, environ), 0);
+    int status = 0;
+    ASSERT_EQ(::waitpid(pid, &status, 0), pid);
+    ASSERT_TRUE(WIFEXITED(status)) << "the arm64e host died of signal " << WTERMSIG(status);
+    EXPECT_EQ(WEXITSTATUS(status), 0) << "the arm64e host says why above";
 #endif
 }
