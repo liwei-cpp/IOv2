@@ -4,7 +4,7 @@
 - **Upstream project / component**: GCC / `libstdc++`
 - **Bug ID**: PR 127815
 - **Reported**: 2026-10-10 18:33 UTC by liwei (Version: 15.3.0)
-- **Last modified upstream**: 2026-11-06 14:50 UTC (checked 2026-11-12)
+- **Last modified upstream**: 2026-11-06 14:50 UTC (checked 2026-12-04)
 - **Current status**: `ASSIGNED` to Jonathan Wakely, Target Milestone 16.3. Fixed on master by r17-5617-gdad7575e1d2e (2026-10-27) and backported to releases/gcc-16 by r16-9917-g25e5e8638baa (2026-11-06), so the first release with the fix should be 16.3; GCC 16.2.1 20261029 (Fedora 45) still reproduces it. Comment #6 (a third party) reports a mirror-image problem at the upper bound that the fix leaves alone; no maintainer reply yet.
 
 [中文](#中文) | [English](#english)
@@ -19,7 +19,7 @@
 
 ### 当前状态
 
-`ASSIGNED`(截至 2026-11-12)。进展:
+`ASSIGNED`(截至 2026-12-04)。进展:
 
 - 2026-10-11:Jonathan Wakely 确认并接手,Target Milestone 设为 16.3,在 comment #3 给出修复思路的 diff。
 - 2026-10-15:补丁发到 gcc-patches(经 Tomasz Kamiński 评审,出了 v2),bug 加上 `patch` 关键字。
@@ -89,7 +89,7 @@ Plain: ok, abbrev=CST
 
 ### Current status
 
-`ASSIGNED` (as of 2026-11-12). Progress:
+`ASSIGNED` (as of 2026-12-04). Progress:
 
 - 2026-10-11: Jonathan Wakely confirmed and took it, set Target Milestone to 16.3, and sketched the fix as a diff in comment #3.
 - 2026-10-15: patch posted to gcc-patches (reviewed by Tomasz Kamiński, followed by a v2); the bug got the `patch` keyword.
