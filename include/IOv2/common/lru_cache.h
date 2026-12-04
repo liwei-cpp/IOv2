@@ -224,6 +224,7 @@ public:
             return false;
         }
 
+        reserve_if_hash_may_throw();
         // The new item is copied in first, as value may refer to the item about to be evicted;
         // the eviction comes inside the try, so a hash or == throwing there changes nothing.
         m_cache_list.emplace_front(key, value);
@@ -281,6 +282,7 @@ public:
             return;
         }
 
+        reserve_if_hash_may_throw();
         // As in try_put: copied in first, evicted inside the try.
         m_cache_list.emplace_front(key, std::move(value));
         try
@@ -300,6 +302,21 @@ public:
     }
 
 private:
+    // Called before an insert changes anything. The MSVC STL's rehash hashes and compares every
+    // key again, and clears the whole map should either throw; an empty map rehashes without
+    // them. Reserved while empty, the map never rehashes again: an insert follows its eviction,
+    // so the map holds at most Capacity items, and its buckets only grow, or move with the items.
+    // A clear() or a copy added later must keep that.
+    void reserve_if_hash_may_throw()
+    {
+        if constexpr (!std::is_nothrow_invocable_v<const typename map_type::hasher&, const TK&> ||
+                      !noexcept(std::declval<const TK&>() == std::declval<const TK&>()))
+        {
+            if (m_cache_map.empty())
+                m_cache_map.reserve(Capacity);
+        }
+    }
+
     list_type m_cache_list;
     map_type m_cache_map;
 };
