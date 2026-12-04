@@ -299,7 +299,8 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
 六名审查员分文件并行，方法同第二轮；Windows 的结论用 clang-cl + xwin 的真实静态 UCRT 与 MSVC STL 在 Wine 下运行，
 macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与本机编出的 macOS 分支。确认问题 6 条、存疑 8 条，报告在仓库
 根目录 `issues.md`，已处理的移入本节后即从报告中删去。问题 1、6 修在 PR #605（条目 42、43），同一 PR 补了两条测试缺口的
-用例；问题 2、3 见条目 44、45，问题 4、5 见条目 53、54；存疑处理后再补入本节。确认无误的部分见条目 46–52。
+用例；问题 2、3 见条目 44、45，问题 4、5 见条目 53、54；存疑 8、7、4 见条目 55–57，其余存疑处理后再补入本节。确认
+无误的部分见条目 46–52。
 
 ### 已修复
 
@@ -367,6 +368,53 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     8 项，放第 9 项时 hash（或 `==`，此时 hash 恒为 0）逐次抛出，put、try_put 各分新建与被移走两种。xwin `/MTd` 下改前的
     头文件在 hash 第 3–10 次、`==` 第 17–44 次抛出时丢键，与读码预测的 rehash 内 8 次 hash、28 次 `==` 吻合，四种组合都
     失败；改后 `/MTd`、`/MT` 都通过。libstdc++、libc++ 的 rehash 两者都不调，改前即通过。
+55. **macOS arm64e：传给 `pin_image_of` 的函数指针带 PAC 签名，钉住静默失效**（存疑 8）：arm64e 上函数指针的高位是指针
+    认证的签名，`reinterpret_cast` 不剥掉它，条目 38 的钉住拿它比对各映像 `__TEXT` 段的区间，一个也落不进（真机上带签名的
+    `0x865c800104aec510` 找不到映像，剥掉后的 `0x104aec510` 找到插件），于是什么都没钉、也不报错。插件卸载后宿主再 fork，
+    libpthread 先在父进程里调 prepare 回调（条目 44 加的），宿主自己 SIGSEGV；条目 38 那时只有子进程回调，崩的是子进程。
+    arm64、Linux 与共享库模式不受影响。审查时以为第三方 arm64e 程序要加启动参数才能运行，只拿到 IR 证据；macOS 26 的托管机
+    其实直接运行，端到端探针（宿主不用 IOv2，插件 header-only）在 arm64e 上：改前卸载后不驻留、宿主退出码 139，剥签名后仍
+    驻留、fork 正常。改为定义了 `__arm64e__` 时先 `__builtin_ptrauth_strip`（密钥 0，即函数指针用的 IA）。没用
+    `__has_feature(ptrauth_calls)`：要分两层 `#if`，否则没有 `__has_feature` 的编译器在预处理时就报错（`&&` 不短路）；
+    `__PTRAUTH__` 恰在内建函数可用时定义，但没核实 Apple clang 是否定义它。本机以 `arm64e-apple-macos14` 为目标编出
+    macOS 分支：`pin_image_of` 收到 `ptrauth (ptr @…, i32 0)` 并调 `llvm.ptrauth.strip`，arm64 目标上没有。用例
+    `ForkUnload.AnArm64ePluginIsPinnedToo`：arm64 进程载入不了 arm64e 模块，套件以 `posix_spawn` 启动按 arm64e 编的宿主
+    `helpers/test_fork_host.cpp`，由它载入按 arm64e 再编一份的插件，流程同条目 38 的用例。配置时试跑一个 arm64e 程序成功
+    才编这一对；sanitizer 模式不编（运行库没在 arm64e 上试过）；其余情形跳过并写明原因。
+56. **macOS：钉住用的 `dlopen` 不带 `RTLD_LOCAL`，把宿主以 `RTLD_LOCAL` 载入的插件改为全局**（存疑 7，连同「顺带看到」
+    第 3 条）：macOS 的 `dlopen` 两个标志都不写时按全局处理；dyld-1378（`DyldAPIs.cpp:1430–1432`）对已载入、隐藏的映像
+    这样调用时把它去隐藏，而且在 `RTLD_NOLOAD` 提前返回之前。条目 38 的钉住（`dlopen(name, RTLD_LAZY)`）与共享库模式的
+    `pin_module_of`（`RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE`，v2.0.0 起就有）都在插件自己的静态初始化里执行，宿主的
+    `dlopen(plugin, RTLD_LOCAL)` 还没返回，插件已是全局：`dlsym(RTLD_DEFAULT, …)` 找得到它的符号，之后载入的映像合并弱
+    定义时不再跳过它（`Loader.cpp:3005–3007`），并记进进程级的 `weakDefMap`。macos-latest 真机：插件 P、Q 各有一份
+    `inline int skew_var`（1 与 2），Q 以 `RTLD_LOCAL` 后载入；P 包含 IOv2 时 Q 读到 1，P 不包含或钉住带 `RTLD_LOCAL`
+    时读到 2，P 以 `RTLD_GLOBAL` 载入时读到 1（对照）。glibc 的 `RTLD_LOCAL` 为 0，`RTLD_NOLOAD` 只在带 `RTLD_GLOBAL` 时
+    提升，Linux 不受影响。两处都加 `RTLD_LOCAL`：dyld 只在新载入时按它设隐藏，对已载入的映像只会去隐藏
+    （`JustInTimeLoader::hiddenFromFlat` 只有清除的分支），宿主以全局方式载入的插件照旧是全局；`RTLD_LOCAL` 不在 Apple
+    `dlfcn.h` 的 Darwin 扩展块里，只定义 `_POSIX_C_SOURCE` 的 header-only 插件也看得见。测试辅助 `plugin::resident()` 的
+    `dlopen(…, RTLD_NOLOAD)` 同样会去隐藏，一并加上。用例 `ForkUnload.APluginLoadedLocallyStaysHidden`（header-only）与
+    `PluginUnload.APluginLoadedLocallyStaysHidden`（installed-shared），只在 macOS 上做：在新进程里以 `RTLD_LOCAL` 载入
+    插件，查 `dlsym(RTLD_DEFAULT, …)` 找不到它导出的函数；再以 `RTLD_GLOBAL` 打开一次应找得到，作为用例自带的对照。共享库
+    模式那一半在 v2.0.0 里，CHANGELOG 记一条。
+57. **macOS：`is_utf8()` 按名字推出的 CODESET 判断，不带编码后缀的 UTF-8 locale 判为否**（存疑 4）：Apple Libc 的
+    `nl_langinfo.c:54–65` 取名字里 `.` 之后的部分作 CODESET，没有 `.` 时只认 `C`/`POSIX`/`UTF-8`，其余为空串。macOS
+    26.7.2 真机 288 个名字里数据是 UTF-8 的 166 个，判错 83 个：82 个不带后缀的名字（`en_US`、`zh_CN`……，LC_CTYPE 都链到
+    `../C.UTF-8/LC_CTYPE`）与 `sr_RS.UTF-8@latin`（CODESET 报 `"UTF-8@latin"`）；没有反向误判。82 个名字其余类别里 IOv2
+    会读的字符串全是合法 UTF-8（ISO8859 名字为阳性对照），所以当 UTF-8 locale 站得住。macOS 的 `wchar_t` 不算 Unicode，
+    没有经宽字符转换的退路：用这些名字时 `numeric_conf`、`monetary_conf`、`timeio_conf` 与 `collate_conf`（经 posix 的
+    `collate_is_utf8`）的 `char8_t` 版抛 `io_error`，`messages_conf<char>`、`<wchar_t>` 抛出或在 `throw_if_fail` 为假时
+    悄悄得到空词典；审查报告只列了其中三处。改为 macOS 上两层都过才为真：名字不声明别的编码（CODESET 为 `"UTF-8"`、空串或
+    以 `"UTF-8@"` 开头），且在该 locale 下 `mbrtowc` 把 U+00E9、U+4E2D、U+1F600（2、3、4 字节）解成这些码位；拿不准时为
+    否，Linux 照旧看 CODESET。Apple Libc 的 `setrunelocale.c` 按 LC_CTYPE 文件的编码字段选解码器，14 个名字对应 11 种实现，
+    逐个读码：NONE 吃一个字节，ASCII 对 0xC3 报 EILSEQ，EUC（含 -CN/-JP/-KR/-TW）、GBK、GB18030、GB2312、BIG5 把字节拼成
+    `wchar_t`（`C3 A9` 存 0xC3A9，`E4 B8 AD` 只吃两个字节），MSKanji 把 0xC3 当单字节字符，都过不了；UTF2 是 `utf8.c` 改出的
+    最多 3 字节的变体，前两项与 UTF-8 一致，第三项（4 字节）把它挡掉。只看名字的旧判法对"名为 `.UTF-8`、数据却不是"的
+    locale 会误判为真，两层判法不会。本机以 `-D__APPLE__` 与空的 `xlocale` 假头文件在 glibc 上编出 macOS 分支（gcc、
+    clang 各一遍）：13 个 locale 全部判对；去掉名字一层只留试解时，glibc 的 GBK、GB18030、EUC-JP、BIG5、KOI8-R、
+    ISO-8859-1（`wchar_t` 都是真正的 Unicode 码位，比 Apple 更难）也都判否；调用前后线程的 locale 不变。用例：
+    `ClocaleWrapper.IsUtf8TellsTheEncoding` 加 macOS 一段（`en_US`、`zh_CN`、`sr_RS.UTF-8@latin` 为真，`cs_CZ.ISO8859-2`
+    为假）；`NumericChar8.AMacNameWithoutAnEncodingSuffixIsUtf8`（`numeric_conf<char8_t>("en_US")` 能构造，与
+    `en_US.UTF-8` 读出的一致）。v2.0.0 起就有，CHANGELOG 记一条。
 
 ### 补上的用例
 
@@ -421,11 +469,6 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
   `_wsetlocale(LC_ALL, 名字)` 部分成功：都只在 `/MT` 的静态 UCRT 上验证（注入靠顶替 libucrt.lib 的分配函数）；`/MD` 的
   ucrtbase.dll 无法这样顶替，真机可用 Application Verifier 的低资源模拟。前两条已修（条目 42、45），修前修后都只在 Wine 上
   跑过；长值那一条不涉及分配，真机 `/MT`、`/MD` 各跑一次即可。
-- macOS `is_utf8()` 按名字里的编码后缀判断（`"de_DE"` 之类恒为 false），是否与 LC_CTYPE 的实际数据不符，要真机比对
-  `locale -a` 的每个名字；若成立，顺带查 macOS 上其它按 CODESET 判断编码的地方。
-- macOS 钉住用的 `dlopen` 不带 `RTLD_LOCAL`，按 dyld 源码会把宿主以 `RTLD_LOCAL` 载入的插件去隐藏（共享库模式
-  `src/iov2_objects.cpp` 的 `pin_module_of` 同型），待真机；arm64e 上函数指针带 PAC 签名、钉住静默失效，只有 IR 证据，
-  需要能跑第三方 arm64e 的 macOS。
 - `sing_temp` 单例落在插件里、插件卸载后悬空的 macOS 一半：dyld 弱定义绑定到别的映像时记动态引用（`Loader.cpp:3075–3079`），
   读码预期与 glibc 一样不可触发，未上真机。
 - Windows：Wine 下同一个 CRT 名字的 BCP-47 名随线程先前是否设过 `""` 而为 `en-US` 或 `en`（`_expandlocale` 的每线程缓存）；
