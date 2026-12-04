@@ -1,0 +1,132 @@
+name: round 3 doubts probe
+
+# The doubts of the third common/ review round that need a real machine, against main's headers:
+#  macOS    4  is_utf8() follows the codeset in the LC_CTYPE name, not the data (every `locale -a`)
+#           7  pin_image_of's dlopen without RTLD_LOCAL takes a plugin loaded RTLD_LOCAL out of
+#              hiding (main's header, and a copy with RTLD_LOCAL added)
+#           8  arm64e: the function pointer pin_image_of compares carries a PAC signature
+#  Windows  5  out of memory, _wsetlocale(LC_ALL, name) half succeeds (the static UCRT's allocation
+#              functions replaced so that the k-th fails; cl.exe, /MT)
+#           6  composite names IOv2 refuses and the CRT accepts (/MT and /MD)
+# Lives on probe/* branches only; never merged.
+on:
+  push:
+    branches: [ 'probe/**' ]
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: probe/r3/mac
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Versions
+      run: |
+        sw_vers
+        uname -m
+        clang++ --version | head -1
+        locale -a | wc -l
+        nvram boot-args 2>&1 || true
+
+    - name: "Doubt 4: is_utf8() against what the LC_CTYPE data decodes"
+      if: ${{ !cancelled() }}
+      run: |
+        clang++ -std=c++23 -O1 -I ../../../include codeset_vs_data.cpp -o cvd
+        ./cvd > cvd.txt || true
+        tail -1 cvd.txt
+        echo "--- mismatches"
+        grep '^MISMATCH' cvd.txt || echo "(none)"
+        echo "--- names without a codeset"
+        grep -vE '^(MISMATCH|ok) +[^ ]*\.' cvd.txt | grep -E '^(MISMATCH|ok)' || true
+        echo "--- the LC_CTYPE links of a few names"
+        for n in de_DE de_DE.UTF-8 de_DE.ISO8859-1 en_US zh_CN ja_JP; do
+          printf '%s -> %s\n' "$n" "$(readlink /usr/share/locale/$n/LC_CTYPE || echo '(not a link)')"
+        done
+
+    - name: "Doubt 7: dlopen without RTLD_LOCAL"
+      if: ${{ !cancelled() }}
+      working-directory: probe/r3/mac/unhide
+      run: |
+        mkdir -p mut/IOv2/common/platform/posix
+        sed 's/::dlopen(name, RTLD_LAZY)/::dlopen(name, RTLD_LAZY | RTLD_LOCAL)/' \
+          ../../../../include/IOv2/common/platform/posix/fork_backend.h > mut/IOv2/common/platform/posix/fork_backend.h
+        diff ../../../../include/IOv2/common/platform/posix/fork_backend.h mut/IOv2/common/platform/posix/fork_backend.h || true
+        bash run.sh "$GITHUB_WORKSPACE/include"
+
+    - name: "Doubt 8: the address pin_image_of compares on arm64e"
+      if: ${{ !cancelled() }}
+      working-directory: probe/r3/mac/pac
+      run: |
+        echo "--- IR of the argument passed (arm64e, then arm64)"
+        clang++ -std=c++23 -O1 -target arm64e-apple-macos14 -S -emit-llvm pac.cpp -o - | grep -E 'define|call|ptrauth|ptrtoint' || true
+        clang++ -std=c++23 -O1 -target arm64-apple-macos14 -S -emit-llvm pac.cpp -o - | grep -E 'call|ptrauth|ptrtoint' || true
+        for a in arm64 arm64e; do
+          echo "--- pac_run, $a"
+          clang++ -std=c++23 -O1 -arch $a pac_run.cpp -o pac_run_$a && { ./pac_run_$a; echo "[exit $?]"; }
+          file pac_run_$a
+        done
+
+  windows:
+    name: windows (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-latest, windows-2022 ]
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: probe/r3/win
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Set up the MSVC environment
+      uses: TheMrMilchmann/setup-msvc-dev@v4
+      with:
+        arch: x64
+
+    - name: Versions
+      run: |
+        cl 2>&1 | Select-Object -First 1
+        [System.Environment]::OSVersion.VersionString
+        (Get-Culture).Name
+        "appverif.exe present: $(Test-Path "$env:windir\System32\appverif.exe")"
+
+    - name: "Doubt 5: _wsetlocale out of memory (/MT, the k-th allocation fails)"
+      if: ${{ !cancelled() }}
+      run: |
+        foreach ($p in 'i3', 'i4') {
+          Push-Location $p
+          cl /nologo /std:c++latest /EHsc /MT /O1 /I ..\..\..\..\include "$p.cpp" "/Fe:$p.exe" /link /nologo | Out-Host
+          Pop-Location
+        }
+        foreach ($c in 'create', 'create_plain', 'user', 'copy') {
+          Write-Output "=== i4 $c"
+          & .\i4\i4.exe $c
+          Write-Output "[exit $LASTEXITCODE]"
+        }
+        Write-Output "=== i3 restore_nested"
+        & .\i3\i3.exe restore_nested
+        Write-Output "[exit $LASTEXITCODE]"
+
+    - name: "Doubt 6: composite names (/MT and /MD)"
+      if: ${{ !cancelled() }}
+      working-directory: probe/r3/win/p1
+      run: |
+        foreach ($rt in 'MT', 'MD') {
+          cl /nologo /std:c++latest /EHsc "/$rt" /O1 /I ..\..\..\..\include p1.cpp "/Fe:p1-$rt.exe" /link /nologo | Out-Host
+          Write-Output "##### p1 parse /$rt"
+          # An invalid parameter ends the process; go on from the case after the last one printed.
+          $start = 0
+          for ($round = 0; $round -lt 40; ++$round) {
+            $out = & ".\p1-$rt.exe" parse $start
+            $code = $LASTEXITCODE
+            $out | Write-Output
+            if ($code -eq 0) { break }
+            $last = ($out | Select-String '^\[(\d+)\]' | Select-Object -Last 1).Matches.Groups[1].Value
+            Write-Output "[exit $code during case $last]"
+            $start = [int]$last + 1
+          }
+        }
