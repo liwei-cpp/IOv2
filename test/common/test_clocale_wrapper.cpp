@@ -508,7 +508,8 @@ TEST(ClocaleWrapperWindows, ALongCompositeNameBuilds)
 
 // setlocale takes a composite name as soon as one category is known, and leaves the missing
 // and unknown ones as the thread had them. The wrapper takes only a name that gives each
-// category once, each one the CRT knows, as glibc does.
+// category once, each one the CRT knows, as glibc does; a single ';' may end it, as the CRT
+// allows.
 TEST(ClocaleWrapperWindows, ACompositeNameGivesEveryCategoryOnce)
 {
 #if IOV2_TEST_WINDOWS
@@ -520,7 +521,11 @@ TEST(ClocaleWrapperWindows, ACompositeNameGivesEveryCategoryOnce)
         EXPECT_EQ(decimal_point(), ',');
     });
     t.join();
+    EXPECT_EQ(clocale_wrapper("LC_COLLATE=C;LC_CTYPE=C;LC_MONETARY=C;"
+                              "LC_NUMERIC=German_Germany.1252;LC_TIME=C;").ctype_name(), "C");
 
+    EXPECT_THROW((void)clocale_wrapper("LC_COLLATE=C;LC_CTYPE=C;LC_MONETARY=C;"
+                                       "LC_NUMERIC=C;LC_TIME=C;;"), io_error);
     EXPECT_THROW((void)clocale_wrapper("LC_CTYPE=C"), io_error);
     EXPECT_THROW((void)clocale_wrapper("LC_COLLATE=C;LC_CTYPE=Bogus;LC_MONETARY=C;"
                                        "LC_NUMERIC=C;LC_TIME=C"), io_error);
@@ -530,6 +535,38 @@ TEST(ClocaleWrapperWindows, ACompositeNameGivesEveryCategoryOnce)
                                        "LC_NUMERIC=C;LC_TIME=C;LC_BOGUS=C"), io_error);
 #else
     GTEST_SKIP() << "the CRT's composite locale names";
+#endif
+}
+
+// setlocale reports a simple name as set once one category takes it: LC_CTYPE refuses code
+// pages such as 10001 and 50220 that the other four take, and is left as the thread had it.
+// The wrapper takes a simple name only when every category does.
+TEST(ClocaleWrapperWindows, ASimpleNameSetForSomeCategoriesOnlyIsRefused)
+{
+#if IOV2_TEST_WINDOWS
+    EXPECT_THROW((void)clocale_wrapper(".10001"), io_error);
+    EXPECT_THROW((void)clocale_wrapper("English_United States.10001"), io_error);
+    EXPECT_EQ(clocale_wrapper("English_United States.1252").ctype_name(), "English_United States.1252");
+#else
+    GTEST_SKIP() << "the CRT's locale names";
+#endif
+}
+
+// The CRT tells a composite name by "LC_" at the start, case-sensitively: any other name is a
+// simple one, '=' or not, and a ',' starts a modifier it ignores. The wrapper tells them the
+// same way, so such a name never reaches the CRT's parser of composite names, which ends the
+// process on a long value.
+TEST(ClocaleWrapperWindows, ANameNotStartingWithLcIsASimpleOne)
+{
+#if IOV2_TEST_WINDOWS
+    EXPECT_EQ(clocale_wrapper("English_United States.1252,a=b").ctype_name(), "English_United States.1252");
+    EXPECT_EQ(clocale_wrapper("English_United States.1252,a=" + std::string(200, 'x')).ctype_name(),
+              "English_United States.1252");
+    EXPECT_THROW((void)clocale_wrapper("lc_collate=C;lc_ctype=C;lc_monetary=C;lc_numeric=C;"
+                                       "lc_time=English_United States.1252," + std::string(200, 'x')),
+                 io_error);
+#else
+    GTEST_SKIP() << "the CRT's locale names";
 #endif
 }
 
