@@ -22,6 +22,7 @@
 #include <vector>
 
 #if IOV2_TEST_MACOS
+#include <langinfo.h>
 #include <stdlib.h>
 #include <xlocale.h>
 #endif
@@ -349,16 +350,28 @@ TEST_F(ClocaleWrapperMacosEnv, TheEmptyNameIsResolvedAsNewlocaleResolvesIt)
 #endif
 }
 
-// UTF-8 is a locale with an LC_CTYPE category and nothing else. "" picks it up under
-// LC_CTYPE=UTF-8, and the name reported then is one the constructor's
-// newlocale(LC_ALL_MASK) rejects.
-TEST_F(ClocaleWrapperMacosEnv, ACtypeOnlyLocaleNameBuildsNoWrapper)
+// UTF-8 is a locale with an LC_CTYPE category and nothing else, which newlocale(LC_ALL_MASK)
+// rejects. "" picks it up under LC_CTYPE=UTF-8, and the name reported then builds a wrapper
+// again: LC_CTYPE from it, the other categories "C" whatever the thread's locale is (Apple's
+// newlocale would take them from there for a partial mask with no base).
+TEST_F(ClocaleWrapperMacosEnv, ACtypeOnlyLocaleNameBuildsAWrapperWithTheRestC)
 {
 #if IOV2_TEST_MACOS
     ::setenv("LC_CTYPE", "UTF-8", 1);
     const clocale_wrapper loc("");
-    EXPECT_EQ(loc.ctype_name(), "UTF-8");
-    EXPECT_THROW((void)clocale_wrapper(loc.ctype_name()), io_error);
+    ASSERT_EQ(loc.ctype_name(), "UTF-8");
+
+    const clocale_wrapper french("fr_FR.UTF-8");
+    ASSERT_STREQ(::nl_langinfo_l(RADIXCHAR, french.handle()), ",");
+    const clocale_user user(french);
+
+    const clocale_wrapper again(loc.ctype_name());
+    EXPECT_EQ(again.ctype_name(), "UTF-8");
+    EXPECT_STREQ(::querylocale(LC_CTYPE_MASK, again.handle()), "UTF-8");
+    EXPECT_TRUE(again.is_utf8());
+    EXPECT_STREQ(::nl_langinfo_l(RADIXCHAR, again.handle()), ".");
+
+    EXPECT_THROW((void)clocale_wrapper("IOv2.locale.does.not.exist"), io_error);
 #else
     GTEST_SKIP() << "Apple libc's LC_CTYPE-only UTF-8 locale";
 #endif

@@ -911,6 +911,39 @@ TEST(IoObjectsWchar, SwitchCodeReturnsToTheStartupEncodingThroughInitialLocaleNa
 #endif
 }
 
+// macOS's "UTF-8" is a locale with an LC_CTYPE category alone, what code() reports after
+// switch_code("") under LC_CTYPE=UTF-8. Handed back to switch_code() after a switch away, it
+// gets the same encoding again.
+TEST(IoObjectsWchar, ACtypeOnlyLocaleNameRoundTripsThroughSwitchCode)
+{
+#if IOV2_TEST_MACOS
+    const auto check = [](auto& stream)
+    {
+        const std::string startup = stream.code();
+        stream.switch_code("UTF-8");
+        const std::string code = stream.code();
+        EXPECT_EQ(code, "UTF-8");
+        stream.switch_code("C");
+        stream.switch_code(code);
+        EXPECT_TRUE(stream.good());
+        EXPECT_EQ(stream.code(), "UTF-8");
+        stream.clear();
+        stream.switch_code(startup);
+    };
+
+    {
+        SCOPED_TRACE("wcout");
+        check(IOv2::wcout);
+    }
+    {
+        SCOPED_TRACE("wcin");
+        check(IOv2::wcin);
+    }
+#else
+    GTEST_SKIP() << "macOS's LC_CTYPE-only UTF-8 locale";
+#endif
+}
+
 // Two threads switch the same stream from "C" to two other encodings at once: whichever
 // goes second returns the first one's target. The query and the switch used to take the
 // lock apart, so both could read "C" and both return it -- about one round in four.

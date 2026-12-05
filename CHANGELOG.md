@@ -173,6 +173,11 @@
   末尾只对上一部分。现在 `ichannel_iterator::putbackc` 放回字符时撤销"已观察到输入结束"的报告，与流的
   `putback()`、C 的 `ungetc` 一样。放回的字符被格式里的字面量读走而格式就此结束时，也不再置 eofbit：
   `"EST5"` 配格式 `"%Z5"` 此前置 eofbit，现在不置，与 `putback()` 之后用 `get()` 取走最后一个字符相同。
+- macOS 上，`clocale_wrapper` 接受只含 `LC_CTYPE` 类别的 locale 名，如 `"UTF-8"`：只设 `LC_CTYPE`，
+  其余类别为 `"C"`，与 `LC_CTYPE=UTF-8` 时以 `""` 构造所得相同。此前以 `newlocale(LC_ALL_MASK, …)`
+  构造，拒绝这样的名字，于是 `LC_CTYPE=UTF-8` 而 `LANG` 未设时（macOS 的终端与 ssh 会话常见）初始
+  `LC_CTYPE` 退回 `"C"`，宽字符标准流以 ASCII 起步，输出非 ASCII 字符即置 `cvtfailbit`；`code()`
+  报出的 `"UTF-8"` 也不能交回 `switch_code()`，与其文档不符。glibc 上没有这样的 locale，不受影响。
 
 ### [2.0.0] - 2026-11-29
 
@@ -844,6 +849,14 @@ have no release line of their own.
   `ungetc` do. Nor is eofbit set any longer when a literal in the format reads the character put
   back and the format ends there: `"EST5"` with the format `"%Z5"` set eofbit and now does not,
   as when `get()` takes the last character after a `putback()`.
+- On macOS, `clocale_wrapper` takes the name of a locale with an `LC_CTYPE` category alone,
+  such as `"UTF-8"`: it sets `LC_CTYPE` only and leaves the other categories `"C"`, the same
+  locale `""` builds under `LC_CTYPE=UTF-8`. It used to construct with
+  `newlocale(LC_ALL_MASK, …)`, which rejects such a name, so with `LC_CTYPE=UTF-8` and `LANG`
+  unset (common in macOS terminals and ssh sessions) the initial `LC_CTYPE` fell back to `"C"`,
+  the wide standard streams started in ASCII, and writing a non-ASCII character set
+  `cvtfailbit`; nor could the `"UTF-8"` that `code()` reported be handed back to
+  `switch_code()`, as its docs say it can. glibc has no such locale and is not affected.
 
 ### [2.0.0] - 2026-11-29
 

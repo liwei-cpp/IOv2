@@ -197,6 +197,8 @@ namespace
         }
         else if (mode == "invalid")
             iov2_test::sys::set_env("LC_ALL", "IOv2.locale.does.not.exist");
+        else if (mode == "ctype-only")
+            iov2_test::sys::set_env("LC_CTYPE", "UTF-8");   // macOS: LC_CTYPE is all it has
 
         return run_test_child("LocaleChar.InitialLocaleNamesFollowTheEnvironment", mode);
     }
@@ -600,6 +602,12 @@ TEST(LocaleChar, InitialLocaleNamesFollowTheEnvironment)
             EXPECT_EQ(IOv2::initial_locale_name(LC_CTYPE), "C");
 #endif
         }
+        else if (mode == "ctype-only")
+        {
+            // Taken although newlocale(LC_ALL_MASK) rejects it, not dropped for "C".
+            EXPECT_EQ(IOv2::initial_locale_name(LC_CTYPE), "UTF-8");
+            expect_native(LC_COLLATE);
+        }
         else
             expect_all("C"); // an invalid LC_ALL falls back to "C", not to the default
 
@@ -619,4 +627,7 @@ TEST(LocaleChar, InitialLocaleNamesFollowTheEnvironment)
 
     for (const char* mode : {"all", "category", "lang", "empty", "invalid"})
         EXPECT_EQ(run_locale_environment_child(mode), 0) << "child mode: " << mode;
+#if IOV2_TEST_MACOS
+    EXPECT_EQ(run_locale_environment_child("ctype-only"), 0) << "child mode: ctype-only";
+#endif
 }
