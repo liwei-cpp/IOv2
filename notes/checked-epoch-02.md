@@ -299,8 +299,8 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
 六名审查员分文件并行，方法同第二轮；Windows 的结论用 clang-cl + xwin 的真实静态 UCRT 与 MSVC STL 在 Wine 下运行，
 macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与本机编出的 macOS 分支。确认问题 6 条、存疑 8 条，报告在仓库
 根目录 `issues.md`，已处理的移入本节后即从报告中删去。问题 1、6 修在 PR #605（条目 42、43），同一 PR 补了两条测试缺口的
-用例；问题 2、3 见条目 44、45，问题 4、5 见条目 53、54；存疑 8、7、4 见条目 55–57，存疑 1 见条目 58，其余存疑处理后
-再补入本节。确认无误的部分见条目 46–52。
+用例；问题 2、3 见条目 44、45，问题 4、5 见条目 53、54；存疑 8、7、4 见条目 55–57，存疑 1 见条目 58，存疑 2、3 见条目
+59、60，其余存疑处理后再补入本节。确认无误的部分见条目 46–52。
 
 ### 已修复
 
@@ -432,6 +432,28 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     作对照）；`NumericChar.ASeparatorCutShortAtTheEndLeavesTheInputNotAtItsEnd`；
     `TimeioChar.AColonPutBackAtTheEndLeavesTheInputNotAtItsEnd`；`IoBaseManipTime.WhatGetTimePutBackIsLeftForTheNextExtraction`
     （流级端到端，只在 `std::tm` 带得了时区或偏移的平台上做）。v1.0.0 起就有，CHANGELOG 记一条。
+59. **逐个放回的途中内存耗尽，剩余输入出现缺口：只写文档，不修**（存疑 2，连同「顺带看到」里同型循环的一条）：
+    channel 版 `max_match` 逐个 `putbackc` 放回多读的字符，通道的读缓冲区越过 SSO 容量扩容时可能抛 `bad_alloc`；此时最后读的几个已
+    放回，更早读的随函数里的局部记录销毁，剩余输入既不在抛出点，也不连续（libstdc++ 上逐点注入复现，ASan/UBSan/LSan 干净）。
+    同型的还有 `steppable_back` 版 `max_match` 经 `stamp_input_iterator<ichannel_iterator>` 的 `--`、`facet_helper::step_back`
+    与 `stamp_input_iterator::rollback()`（后两处只读码）；只压回一个字符的地方（timeio `%z` 的 `':'`、流级 `putback()`）
+    失败即一个没放回，不受影响。读的途中抛出时已读字符不退回，与第一期条目 117 的既定语义一致，按此结；放回阶段的缺口则不
+    符合 117 的"停在抛出点、无丢失"。要修，得让通道在放回前一次性预留容量（`m_read_buf` 私有，iochannel 要加公开接口，
+    `ichannel_iterator` 与 stamp 再转发），四处循环先预留、失败则一个都不放回，退化为 117；改成一次压回整段（`basic_string`
+    的成员函数抛出时无副作用）同样要加公开接口。缺口只在内存耗尽时出现，流已置 otherfailbit，用户 `clear()` 后接着读才看得
+    到；stamp 的 `--` 与 `rollback()` 都是压回成功才出记录，字符只丢在调用方随异常销毁的局部记录里。为此加公开接口不划算，
+    定为只写文档：两个 `max_match`、`step_back` 与 `rollback()` 的注释写明放回途中抛出时剩余输入不连续，`max_match` 一并
+    写下 117 的读途中语义。
+60. **`steppable_back` 与第三特化的注释只说"能后退一步"，算法却可能连退多步：补文档**（存疑 3，连同「顺带看到」里
+    timeio `@tparam TIter` 过时的一条）：`stamp_input_iterator` 第三特化的 `rollback()` 连退的步数等于净前进数，
+    `steppable_back` 版 `max_match` 退 `depth - found_depth` 步，timeio `%EY` 换候选格式前整体回滚；概念只查语法，只保证
+    退一步的单趟迭代器（以 `ungetc` 实现 `--` 的那种）也满足。以 `back_limit=1` 的共享位置迭代器实测，日文"令和元年"与
+    改造过的纪元两例在三种标准库上都出错：`--` 抛出时调用方得到异常而不是解析失败，悄悄失败时下一个候选从错误的位置读起。
+    在"`--` 可连续后退"的前提下代码正确，库内唯一非双向的 `steppable_back` 类型 `stamp<ichannel_iterator>` 的记录没有上限，
+    只影响用户自定义的迭代器；这一能力编译期、运行期都查不出来，只能写进契约，代码不改。`steppable_back` 的说明改为"是否
+    提供 `--`"，加 @note 写明语义要求与违反的后果；第三特化与文件开头的类注释去掉"一步"，第三特化写明回滚的要求；timeio
+    三处 `@tparam TIter` 由"双向迭代器或 `ichannel_iterator`"改为与约束一致的 `steppable_back`（`--` 须能连退多步）或
+    `ichannel_iterator`。
 
 ### 补上的用例
 
@@ -495,12 +517,6 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 - `stamp_input_iterator` 第三特化的约束偏序在 cl.exe 前端上是否同样不二义。
 - 条目 44 在 macOS 上只核对了代码：Apple libpthread 按 POSIX 逆序执行 prepare、顺序执行 parent 与子进程回调，钉住改为三个
   回调各钉一次；两条用例只在 Linux glibc 上跑（macOS 上构造函数的优先级没有保证），未上真机。
-
-**待作者裁定后再做**
-
-- 放回阶段（`putbackc` 让通道的放回存储越过 SSO 容量而扩容）抛 `bad_alloc` 时剩余流出现缺口：若要修，需 io 层提供预留放回
-  容量的手段；同型的逐个放回循环还有 `facet_helper::step_back` 与 `stamp_input_iterator::rollback()`（只读码）。放回阶段只在
-  libstdc++ 上跑过，MSVC STL 与 libc++ 的 SSO 容量不同，未另跑。
 
 **其它**
 
