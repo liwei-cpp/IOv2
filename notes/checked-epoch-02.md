@@ -300,7 +300,8 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
 macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与本机编出的 macOS 分支。确认问题 6 条、存疑 8 条，报告在仓库
 根目录 `issues.md`，已处理的移入本节后即从报告中删去。问题 1、6 修在 PR #605（条目 42、43），同一 PR 补了两条测试缺口的
 用例；问题 2、3 见条目 44、45，问题 4、5 见条目 53、54；存疑 8、7、4 见条目 55–57，存疑 1 见条目 58，存疑 2、3 见条目
-59、60，存疑 5、6 见条目 61、62。「顺带看到」里 macOS `"UTF-8"` 的两条见条目 63，NOMINMAX 一条见条目 64。确认无误的部分见条目 46–52。
+59、60，存疑 5、6 见条目 61、62。「顺带看到」里 macOS `"UTF-8"` 的两条见条目 63，NOMINMAX 一条见条目 64，`timeio.h`
+一条见条目 65。确认无误的部分见条目 46–52。
 
 ### 已修复
 
@@ -513,6 +514,27 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     `headers_alone`）：生成一个先 `#include <windows.h>`、再包含 `include/IOv2` 下全部非 `platform/` 头文件的翻译单元，
     用 cl.exe `-Zs` 编译，新头文件自动纳入；Git Bash 会把 `/` 开头的参数改写成路径，所以选项用 `-` 写。`<windows.h>`
     的其它宏（`small`、`ERROR`、`interface` 等）目前没有撞上，这一步也一并看着。v2.0.0 起就有，CHANGELOG 记一条。
+65. **`%EY` 遇到调用方传入的 stamp 一律失败；每种迭代器都为包装多实例化一份解析代码**（「顺带看到」里 `timeio.h` 一条）：
+    `do_get` 解析 `%EY` 要逐个试纪元格式，失败的得退回原处，于是把 `rp` 包进 `stamp_input_iterator` 再递归；`TIter`
+    本身是 stamp 时判失败，靠 `if constexpr` 截断 `do_get<stamp<stamp<…>>>` 的无限实例化。经递归在运行期走不到这一支
+    （纪元格式能回到 `%EY` 即成环，构造时 `validate_format_recursion` 就拒绝），只有调用方自己传 stamp 才走到，审查记作行为
+    选择。直接复用传入的 stamp 不行：它的 `rollback()` 退回它被创建的位置，`%EY` 之前读过的会一并退掉；要复用得给三个特化
+    加检查点接口，为一个内部类不划算。改法：双向迭代器在副本上试，失败就丢掉副本，递归仍是同一个 `do_get<TIter>`；单趟
+    迭代器（`ichannel_iterator`、只满足 `steppable_back` 的）照旧包 stamp；单趟 stamp 传入时仍判失败（再包一层会无限实例化，
+    副本共用一个位置，`rollback()` 会退过 `%EY` 的起点），补注释写明。判定用 `std::bidirectional_iterator`，与
+    `facet_helper::step_back` 及 stamp 自己的特化划分一致；不能用 `std::forward_iterator`：`ichannel_iterator` 不声明迭代器
+    标签，按 C++20 的规则 ITER_CONCEPT 取 random_access，它又有 `++`、`==` 与默认构造，gcc 15 与 clang 都判它满足
+    `std::forward_iterator`，而它的副本共用一个通道。库里没有按 `std::forward_iterator` 分派的地方，IOv2 自身不受影响，
+    外部的泛型代码（要求 `forward_range` 的 ranges 算法等）却会把它当多趟迭代器用；于是同一分支给 `ichannel_iterator`
+    补上 `iterator_concept = std::input_iterator_tag`（stamp 的 ichannel 特化早已这样做），C++17 的 `iterator_category`
+    本来就是 `input_iterator_tag`，不变；`IchannelIterator.ItSatisfiesInputIteratorForItsCharacterType` 三种实例各加
+    `!std::forward_iterator` 断言，改动前的头文件上三条都失败。选纪元的一段改为几条路共用，原先写了两遍的读普通年份也
+    合为一处。只含 `const char*` 与 `std::string` 迭代器两个 `get` 调用的测试单元里，`do_get` 的实例由 4 个减为 2 个；`-O2`
+    目标代码 gcc 15 由 76260 减为 48495 字节（−36%），clang 由 62080 减为 37291（−40%）；编译时间 gcc 约 6.2→4.8 秒，
+    clang 约 4.1→3.5 秒（各三次）。用例：`AnEraYearIsReadThroughABidirectionalStampPassedIn`（前缀 `ab` 之后的 `%EY`，
+    第一个纪元格式读过 `TE` 才失败；解析完 stamp 仍能回滚到创建处）、`AnEraYearFailsThroughASinglePassStampPassedIn`
+    （钉住单趟 stamp 抛 `stream_error`）；改动前的头文件上前者失败。两条原有用例的注释不再说所有迭代器都经包装。
+    CHANGELOG 在「变更」记两条（`%EY` 与 `iterator_concept`）。
 
 ### 补上的用例
 
