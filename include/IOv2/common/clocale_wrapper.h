@@ -50,6 +50,9 @@ struct clocale_wrapper
      *
      * @param name locale 名；`""` 按 POSIX 规则查环境。
      * @throws io_error `name` 含内嵌 NUL，或 `newlocale` 拒绝该名字。
+     * @note macOS 有只含 `LC_CTYPE` 类别的 locale，如 `"UTF-8"`，`newlocale(LC_ALL_MASK, …)` 拒绝
+     *       它。这样的名字本类也接受：只设 `LC_CTYPE`，其余类别为 `"C"`，与 `LC_CTYPE=UTF-8` 时以 `""`
+     *       构造所得相同。于是 `ctype_name()` 报出的这种名字也能交回本类。
      * @note Windows 后端另查复合名字（以 `LC_` 打头的名字，如 `"LC_COLLATE=…;LC_CTYPE=…"`，判法与 CRT
      *       相同，末尾可以有一个 `;`）：须五个类别各给一次、每个都是 CRT 认得的名字。CRT 自己只要有一个
      *       类别认得就接受，缺的和不认得的类别沿用调用线程原来的 locale；glibc 则拒绝这两种名字。反过来，
@@ -75,6 +78,11 @@ struct clocale_wrapper
      *
      * @param name The locale name; `""` looks at the environment per POSIX.
      * @throws io_error `name` contains an embedded NUL, or `newlocale` rejects it.
+     * @note macOS has locales with an `LC_CTYPE` category alone, such as `"UTF-8"`, which
+     *       `newlocale(LC_ALL_MASK, …)` rejects. This class takes such a name as well: it sets
+     *       `LC_CTYPE` only and leaves the other categories `"C"`, the same locale `""` builds
+     *       under `LC_CTYPE=UTF-8`. So such a name, as `ctype_name()` reports it, can be handed
+     *       back too.
      * @note The Windows backend checks a composite name (one starting with `LC_`, as the CRT tells
      *       them, such as `"LC_COLLATE=...;LC_CTYPE=..."`, a single `;` allowed at the end) as
      *       well: it has to give each of the five categories once, each a name the CRT knows.
@@ -190,9 +198,8 @@ struct clocale_wrapper
      *       时被改写，并发时还会读到写了一半的名字）；Windows 上是 `setlocale(LC_CTYPE, nullptr)`
      *       报出的名字。POSIX 没有等价接口，musl 等其他 libc 不受支持。
      * @note macOS 与 glibc 有两处不同：别名不规范化，`"POSIX"` 仍报 `"POSIX"`；`LC_CTYPE` 可以
-     *       来自只有这一个类别的 locale，如 `LC_CTYPE=UTF-8` 时以 `""` 构造得到的 `"UTF-8"`——
-     *       它能交给 `newlocale(LC_CTYPE_MASK, …)`，但本类构造用的 `newlocale(LC_ALL_MASK, …)`
-     *       拒绝它。
+     *       来自只有这一个类别的 locale，如 `LC_CTYPE=UTF-8` 时以 `""` 构造得到的 `"UTF-8"`，其余
+     *       类别为 `"C"`。这样的名字同样能交回本类（见构造函数的注记）。
      * @note Windows 上名字是 CRT 的写法，如 `"English_United States.1252"`；CRT 不认 `"POSIX"`，
      *       以它构造会抛异常。少数 locale CRT 报回的名字它自己读不回（较新的 Windows 上 `"quc"`
      *       报作 `"K'iche'_Guatemala.1252"`），这时报的是构造时给的名字；以 `""` 构造时报
@@ -232,8 +239,8 @@ struct clocale_wrapper
      * @note macOS differs from glibc in two ways: aliases are not normalized, so `"POSIX"`
      *       comes back as `"POSIX"`; and `LC_CTYPE` may come from a locale that has that
      *       category alone, such as the `"UTF-8"` a wrapper built from `""` gets under
-     *       `LC_CTYPE=UTF-8` -- `newlocale(LC_CTYPE_MASK, …)` takes it, but the
-     *       `newlocale(LC_ALL_MASK, …)` this class constructs with rejects it.
+     *       `LC_CTYPE=UTF-8`, the other categories being `"C"`. Such a name can be handed back
+     *       to this class just the same (see the constructor's note).
      * @note On Windows the name is spelled the CRT's way, e.g. `"English_United States.1252"`;
      *       the CRT does not know `"POSIX"`, so constructing from it throws. For the few locales
      *       the CRT reports by a name it cannot read back (on newer Windows, `"quc"` as
