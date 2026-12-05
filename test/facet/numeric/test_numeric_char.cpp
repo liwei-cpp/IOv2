@@ -349,6 +349,31 @@ TEST(NumericChar, APartlyMatchedSeparatorIsPutBack)
     expect_parses(obj, ios, std::string("100\xE2\x82\xAC"), 100.0, "\xE2\x82\xAC");
 }
 
+// A separator cut short by the end of the input is put back too, and with it the report of
+// the end that a stream would turn into eofbit: the two bytes are still there to read. A
+// number that does end the input keeps the report.
+TEST(NumericChar, ASeparatorCutShortAtTheEndLeavesTheInputNotAtItsEnd)
+{
+    const numeric<char> obj = facet_of(tuned()->groups({3}).separator("\xE2\x80\xAF").point(",").ptr());
+    ios_base<char>      ios;
+    // The report is taken before the rest is read, since reading it runs into the end.
+    auto parse = [&](const std::string& input, const std::string& rest, bool saw_eof_exp)
+    {
+        SCOPED_TRACE(::testing::PrintToString(input));
+        iochannel chan(mem_device{input});
+        bool      saw_eof = false;
+        auto      beg = ichannel_iterator(chan, &saw_eof);
+        long      value = 0;
+        auto      it = obj.get(beg, std::default_sentinel, ios, value);
+        EXPECT_EQ(value, 100L);
+        EXPECT_EQ(saw_eof, saw_eof_exp);
+        EXPECT_EQ(std::string(it, decltype(it)()), rest);
+    };
+
+    parse("100\xE2\x80", "\xE2\x80", false);
+    parse("100", "", true);
+}
+
 // The two may share a first character, as U+066C and U+066B do in UTF-8 (D9 AC,
 // D9 AB): the character after it settles which one it is. An integer stops in
 // front of the decimal point and leaves all of it in the input.

@@ -162,6 +162,12 @@
 - Windows 上，内存不足时构造 `clocale_wrapper`、`clocale_user` 或解析初始 locale 抛 `std::bad_alloc`，
   不再访问冲突。CRT 查询线程 locale 的名字也要分配内存，失败时返回空指针，此前有两处直接把它当作
   名字使用。
+- 从流中提取时，解析读过了头碰到输入末尾、又把多读的字符放回去，流不再置 eofbit。此前流里还有字符，
+  接下来的提取却被拒掉：`"EST5" >> get_time(&tm, "%Z")` 试过 `EST5EDT` 后取 `EST`、放回 `'5'`，
+  接着 `>> n` 失败。同样的还有 `%z` 读 `"+08:"`（放回 `':'`），以及多字符的千位分隔符或小数点在输入
+  末尾只对上一部分。现在 `ichannel_iterator::putbackc` 放回字符时撤销"已观察到输入结束"的报告，与流的
+  `putback()`、C 的 `ungetc` 一样。放回的字符被格式里的字面量读走而格式就此结束时，也不再置 eofbit：
+  `"EST5"` 配格式 `"%Z5"` 此前置 eofbit，现在不置，与 `putback()` 之后用 `get()` 取走最后一个字符相同。
 
 ### [2.0.0] - 2026-11-29
 
@@ -814,6 +820,16 @@ have no release line of their own.
   locales, throws `std::bad_alloc` when memory runs out, where it used to cause an access
   violation. Asking the CRT for the name of the thread's locale allocates too and returns a null
   pointer on failure, which two places used as a name.
+- An extraction from a stream no longer sets eofbit when the parse read past what it took, ran
+  into the end of the input, and put the extra characters back. The stream still held
+  characters, yet the next extraction was refused: `"EST5" >> get_time(&tm, "%Z")` tried
+  `EST5EDT`, took `EST` and put the `'5'` back, and a following `>> n` failed. So did `%z`
+  reading `"+08:"` (putting the `':'` back), and a multi-character thousands separator or
+  decimal point only partly matched at the end of the input. `ichannel_iterator::putbackc` now
+  withdraws the report that the end of the input was observed, as a stream's `putback()` and C's
+  `ungetc` do. Nor is eofbit set any longer when a literal in the format reads the character put
+  back and the format ends there: `"EST5"` with the format `"%Z5"` set eofbit and now does not,
+  as when `get()` takes the last character after a `putback()`.
 
 ### [2.0.0] - 2026-11-29
 
