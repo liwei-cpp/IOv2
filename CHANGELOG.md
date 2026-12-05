@@ -178,6 +178,10 @@
   构造，拒绝这样的名字，于是 `LC_CTYPE=UTF-8` 而 `LANG` 未设时（macOS 的终端与 ssh 会话常见）初始
   `LC_CTYPE` 退回 `"C"`，宽字符标准流以 ASCII 起步，输出非 ASCII 字符即置 `cvtfailbit`；`code()`
   报出的 `"UTF-8"` 也不能交回 `switch_code()`，与其文档不符。glibc 上没有这样的 locale，不受影响。
+- Windows 上，使用者先包含 `<windows.h>`、没有定义 `NOMINMAX` 时，再包含 IOv2 的头文件不再编译失败。
+  `<windows.h>` 把 `min`、`max` 定义成函数式宏，头文件里 `std::min(…)`、`std::numeric_limits<T>::max()`
+  这样的写法会被它展开；现在都写成 `(std::min)(…)`、`(std::numeric_limits<T>::max)()`。CI 加了一项
+  检查：在 `<windows.h>` 之后编译全部公开头文件。
 
 ### [2.0.0] - 2026-11-29
 
@@ -857,6 +861,11 @@ have no release line of their own.
   the wide standard streams started in ASCII, and writing a non-ASCII character set
   `cvtfailbit`; nor could the `"UTF-8"` that `code()` reported be handed back to
   `switch_code()`, as its docs say it can. glibc has no such locale and is not affected.
+- On Windows, the headers compile when a user's code includes `<windows.h>` before them
+  without defining `NOMINMAX`. `<windows.h>` makes `min` and `max` function-like macros, which
+  expanded spellings such as `std::min(…)` and `std::numeric_limits<T>::max()` in the headers;
+  they are now written `(std::min)(…)` and `(std::numeric_limits<T>::max)()`. CI now compiles
+  every public header after `<windows.h>`.
 
 ### [2.0.0] - 2026-11-29
 

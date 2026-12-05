@@ -670,7 +670,7 @@ jobs:
   # installed forms, as install-paths does on Linux: the headers-only package
   # through a find_package consumer, and the shared library under the whole suite.
   # A few entries carry one more check, each explained at its matrix field:
-  # shared_configs, headers_alone, locales, user_locale and tsan_preset.
+  # shared_configs, headers_alone, windows_h, locales, user_locale and tsan_preset.
   # No container: the GHCR image is Linux-only, and the point here is the
   # platform's own compiler, standard library and C runtime.
   portability:
@@ -692,6 +692,9 @@ jobs:
             # which Server 2025 reports by a narrow name the CRT cannot read back:
             # what "" resolves to there still has to build, and be named so it does.
             user_locale: quc-Latn-GT
+            # The public headers after a <windows.h> included without NOMINMAX,
+            # as a user's code may have it.
+            windows_h: true
             jobs: 4
             keep_going: -k 0      # Ninja
           # clang-cl on the MSVC STL and UCRT -- the pairing the local
@@ -870,6 +873,26 @@ jobs:
                   -Wno-pragma-once-outside-header -Iinclude -isystem "$1" "$2" 2>&1) ||
               { printf "[!] %s does not compile on its own:\n%s\n" "$2" "$out"; exit 1; }' \
             _ "$(brew --prefix)/include/botan-3" {}
+
+    - name: Compile the public headers after <windows.h>
+      if: ${{ !cancelled() && matrix.windows_h }}
+      shell: bash
+      run: |
+        # Without NOMINMAX, <windows.h> makes min and max function-like macros,
+        # which would expand every min( and max( in the headers; they write
+        # (std::min)(a, b) and (std::numeric_limits<T>::max)() instead. All the
+        # public headers in one translation unit, after <windows.h> as it comes.
+        # zlib and Botan are what configure installed. The flags are spelled
+        # with -, as Git Bash rewrites an argument starting with / into a path.
+        deps=build/${{ matrix.preset }}/vcpkg_installed/x64-windows/include
+        test -d "$deps" || { echo "[!] no $deps: configure did not get that far"; exit 1; }
+        {
+          echo '#include <windows.h>'
+          find include/IOv2 -name '*.h' -not -path '*/platform/*' | sort |
+            sed 's|^include/\(.*\)$|#include <\1>|'
+        } > build/windows_h_first.cpp
+        cl -nologo -std:c++latest -permissive- -Zc:__cplusplus -utf-8 -EHsc -Zs -TP \
+          -Iinclude -I"$deps" -I"$deps/botan-3" build/windows_h_first.cpp
 
     - name: Run the concurrency tests under ThreadSanitizer
       if: ${{ !cancelled() && matrix.tsan_preset }}

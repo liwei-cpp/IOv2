@@ -205,11 +205,11 @@ struct parse_context_type<TChar, std::tm>
         }
 
         norm_year = std::clamp<std::int64_t>(norm_year,
-                                            static_cast<int>(year::min()),
-                                            static_cast<int>(year::max()));
+                                            static_cast<int>((year::min)()),
+                                            static_cast<int>((year::max)()));
 
-        constexpr sys_days cal_min{year::min() / January / 1};
-        constexpr sys_days cal_max{year::max() / December / 31};
+        constexpr sys_days cal_min{(year::min)() / January / 1};
+        constexpr sys_days cal_max{(year::max)() / December / 31};
         constexpr std::int64_t secs_per_day = std::int64_t{24} * 60 * 60;
 
         // The time group is folded into one second-of-day count and normalized with the same

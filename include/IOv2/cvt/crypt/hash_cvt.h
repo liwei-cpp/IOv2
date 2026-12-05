@@ -455,7 +455,7 @@ private:
             throw cvt_error("hash_cvt::put_main fail: hash not initialized (moved-from object?)");
 
         // Overflow check: ensure to_size * sizeof(internal_type) won't wrap
-        constexpr std::size_t max_safe = std::numeric_limits<std::size_t>::max() / sizeof(internal_type);
+        constexpr std::size_t max_safe = (std::numeric_limits<std::size_t>::max)() / sizeof(internal_type);
         if (to_size > max_safe)
             throw cvt_error("hash_cvt::put_main fail: size overflow");
 

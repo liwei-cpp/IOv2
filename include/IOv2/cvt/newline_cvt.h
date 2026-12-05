@@ -287,7 +287,7 @@ private:
             while (total < to_max)
             {
                 // A held \r needs at least one character behind it to be decided.
-                std::size_t want = std::min(to_max - total, s_buf_len);
+                std::size_t want = (std::min)(to_max - total, s_buf_len);
                 if (held_cr) want = std::max<std::size_t>(want, 2);
 
                 auto [ptr, len] = reader.get_buf(want);
@@ -355,7 +355,7 @@ private:
         while (done != to_size)
         {
             // Each character takes at most two slots below.
-            const std::size_t count = std::min(s_buf_len, to_size - done);
+            const std::size_t count = (std::min)(s_buf_len, to_size - done);
             internal_type* ptr = writer.put_buf(count * 2);
             std::size_t used = 0;
             for (std::size_t i = 0; i < count; ++i)

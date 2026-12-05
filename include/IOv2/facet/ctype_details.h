@@ -237,7 +237,7 @@ public:
     {
         // Build lookup tables with the C library's locale-taking functions (see ctype_backend.h)
         const auto loc = m_inter_locale.handle();
-        for (unsigned u = 0; u <= std::numeric_limits<unsigned char>::max(); ++u)
+        for (unsigned u = 0; u <= (std::numeric_limits<unsigned char>::max)(); ++u)
         {
             const auto c = static_cast<int>(u);
             m_toupper_table[u] = detail::ctype_toupper(c, loc);
@@ -373,17 +373,17 @@ private:
     /** @lang{ZH} 预建的大写映射表，索引为 `unsigned char` 值，元素为对应的大写 `int` 值。 @endif
      *  @lang{EN} Precomputed uppercase mapping table; indexed by `unsigned char` value,
      *  elements are the corresponding uppercase `int` values. @endif */
-    std::array<int,  std::numeric_limits<unsigned char>::max() + 1> m_toupper_table {};
+    std::array<int,  (std::numeric_limits<unsigned char>::max)() + 1> m_toupper_table {};
 
     /** @lang{ZH} 预建的小写映射表，索引为 `unsigned char` 值，元素为对应的小写 `int` 值。 @endif
      *  @lang{EN} Precomputed lowercase mapping table; indexed by `unsigned char` value,
      *  elements are the corresponding lowercase `int` values. @endif */
-    std::array<int,  std::numeric_limits<unsigned char>::max() + 1> m_tolower_table {};
+    std::array<int,  (std::numeric_limits<unsigned char>::max)() + 1> m_tolower_table {};
 
     /** @lang{ZH} 预建的分类掩码表，索引为 `unsigned char` 值，元素为对应的 `mask` 位域。 @endif
      *  @lang{EN} Precomputed classification mask table; indexed by `unsigned char` value,
      *  elements are the corresponding `mask` bitmasks. @endif */
-    std::array<mask, std::numeric_limits<unsigned char>::max() + 1> m_table {};
+    std::array<mask, (std::numeric_limits<unsigned char>::max)() + 1> m_table {};
 };
 
 /**
@@ -691,7 +691,7 @@ private:
     /** @lang{ZH} 预建的宽化查找表，索引为 `unsigned char` 值，元素为 `btowc` 返回的 `wint_t` 值。 @endif
      *  @lang{EN} Precomputed widen lookup table; indexed by `unsigned char` value,
      *  elements are the `wint_t` values returned by `btowc`. @endif */
-    std::array<wint_t, 1 + std::numeric_limits<unsigned char>::max()> m_widen {};
+    std::array<wint_t, 1 + (std::numeric_limits<unsigned char>::max)()> m_widen {};
 
     /** @lang{ZH} `upper` 分类对应的 `wctype_t` 句柄。 @endif
      *  @lang{EN} `wctype_t` handle for the `upper` classification category. @endif */

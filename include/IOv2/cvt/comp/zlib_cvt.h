@@ -837,7 +837,7 @@ private:
     get_main(internal_type* to, std::size_t to_max) noexcept
         requires (cvt_cpt::support_get<KernelType>)
     {
-        const std::size_t handed = std::min(m_ahead_end - m_ahead_beg, to_max);
+        const std::size_t handed = (std::min)(m_ahead_end - m_ahead_beg, to_max);
         std::copy_n(m_ahead.data() + m_ahead_beg, handed, to);
         m_ahead_beg += handed;
         if (m_ahead_beg != m_ahead_end || handed == to_max)
@@ -903,7 +903,7 @@ private:
         // avail_out to count what was delivered.
         io_buf_guard buf_guard{*m_strm};
 
-        constexpr std::size_t max_type_limit = std::numeric_limits<decltype(m_strm->avail_out)>::max();
+        constexpr std::size_t max_type_limit = (std::numeric_limits<decltype(m_strm->avail_out)>::max)();
         constexpr std::size_t max_chunk = max_type_limit - (max_type_limit % sizeof(internal_type));
 
         const auto aim_output = (max_chunk / sizeof(internal_type) > to_max)
@@ -1002,7 +1002,7 @@ private:
     void put_main(const internal_type* _to, std::size_t to_size)
         requires (cvt_cpt::support_put<KernelType>)
     {
-        constexpr std::size_t max_type_limit = std::numeric_limits<decltype(m_strm->avail_out)>::max();
+        constexpr std::size_t max_type_limit = (std::numeric_limits<decltype(m_strm->avail_out)>::max)();
         constexpr std::size_t max_chunk = max_type_limit - (max_type_limit % sizeof(internal_type));
 
         auto to = reinterpret_cast<const unsigned char*>(_to); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)

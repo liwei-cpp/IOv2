@@ -1749,8 +1749,8 @@ private:
         const unsigned_type magnitude_limit =
             negative && std::is_signed_v<TValue>
                 // not -static_cast<...>: MSVC warns (C4146) on unary minus of unsigned
-                ? unsigned_type(0) - static_cast<unsigned_type>(std::numeric_limits<TValue>::min())
-                : static_cast<unsigned_type>(std::numeric_limits<TValue>::max());
+                ? unsigned_type(0) - static_cast<unsigned_type>((std::numeric_limits<TValue>::min)())
+                : static_cast<unsigned_type>((std::numeric_limits<TValue>::max)());
         const auto radix_value = static_cast<unsigned_type>(radix);
         const unsigned_type cutoff = magnitude_limit / radix_value;
         const unsigned_type last_digit_limit = magnitude_limit % radix_value;
@@ -1783,7 +1783,7 @@ private:
             {
                 if (digits_in_group == 0
                     || std::cmp_greater(digits_in_group,
-                                        std::numeric_limits<uint8_t>::max()))
+                                        (std::numeric_limits<uint8_t>::max)()))
                 {
                     // The separator that broke the grouping stays in the input.
                     FacetHelper::step_back(beg, sep, sep.size());
@@ -1840,7 +1840,7 @@ private:
         if (!group_widths.empty())
         {
             if (std::cmp_greater(digits_in_group,
-                                 std::numeric_limits<uint8_t>::max()))
+                                 (std::numeric_limits<uint8_t>::max)()))
                 invalid_grouping = true;
             else
             {
@@ -1868,8 +1868,8 @@ private:
         if (out_of_range)
         {
             v = negative && std::is_signed_v<TValue>
-                    ? std::numeric_limits<TValue>::min()
-                    : std::numeric_limits<TValue>::max();
+                    ? (std::numeric_limits<TValue>::min)()
+                    : (std::numeric_limits<TValue>::max)();
             success = false;
         }
         else if (!has_digit || invalid_grouping)
@@ -1952,7 +1952,7 @@ private:
         int group_len = 0;
         const auto close_group = [&]() -> bool
         {
-            if (std::cmp_greater(group_len, std::numeric_limits<uint8_t>::max()))
+            if (std::cmp_greater(group_len, (std::numeric_limits<uint8_t>::max)()))
                 return false;
             groups_seen.push_back(static_cast<uint8_t>(group_len));
             return true;
@@ -2178,7 +2178,7 @@ private:
             return false;
         }
 
-        const TValue limit = std::numeric_limits<TValue>::max();
+        const TValue limit = (std::numeric_limits<TValue>::max)();
         const auto bound = static_cast<TCarrier>(limit);
         if (std::isinf(parsed) || parsed > bound || parsed < -bound)
         {

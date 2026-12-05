@@ -505,7 +505,7 @@ template <typename TInt>
                  wchar_t_is_utf32)
 struct codecvt_kernel<char, TInt>
 {
-    static_assert(MB_LEN_MAX <= std::numeric_limits<unsigned>::max(),
+    static_assert(MB_LEN_MAX <= (std::numeric_limits<unsigned>::max)(),
                   "MB_LEN_MAX exceeds unsigned range");
 
     /**
@@ -1821,7 +1821,7 @@ private:
             while (total_size < to_max)
             {
                 std::size_t dest_size = std::min<std::size_t>(to_max - total_size, s_max_buf_size);
-                dest_size = std::max(dest_size, prev_rollback + 1);
+                dest_size = (std::max)(dest_size, prev_rollback + 1);
 
                 if (dest_size > s_max_buf_size) [[unlikely]]
                     throw cvt_error("code_cvt::get fail: input sequence too long");
@@ -1859,7 +1859,7 @@ private:
                             reader.rollback(ptr + cur_size - ext_cur);
                         return {total_size, nullptr};
                     }
-                    const auto* resume = std::min(ext_cur + 1, ptr + cur_size);
+                    const auto* resume = (std::min)(ext_cur + 1, ptr + cur_size);
                     if (resume != ptr + cur_size)
                         reader.rollback(ptr + cur_size - resume);
                     throw cvt_error("code_cvt::get fail: invalid external sequence");
@@ -2032,7 +2032,7 @@ private:
             throw cvt_error("code_cvt::seek fail: cannot seek with dependent converter");
 
         const unsigned epc = m_cvt_kernel.epc();
-        if (pos > std::numeric_limits<std::size_t>::max() / epc)
+        if (pos > (std::numeric_limits<std::size_t>::max)() / epc)
             throw cvt_error("code_cvt::seek fail: position overflow");
 
         // Commit lower layer first. If it throws, this object is unchanged
@@ -2077,7 +2077,7 @@ private:
             throw cvt_error("code_cvt::rseek fail: cannot seek with dependent converter");
 
         const unsigned epc = m_cvt_kernel.epc();
-        if (pos > std::numeric_limits<std::size_t>::max() / epc)
+        if (pos > (std::numeric_limits<std::size_t>::max)() / epc)
             throw cvt_error("code_cvt::rseek fail: position overflow");
 
         const std::size_t saved_dev_pos = BT::kernel_tell();

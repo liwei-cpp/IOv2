@@ -413,7 +413,7 @@ namespace IOv2
                     // Not sys_seconds::min(): libstdc++ starts every zone's first period at
                     // year::min(), and an earlier instant on a period with rules throws
                     // (CST6CDT and co. since tzdata 2026d). Nothing is lost by starting here.
-                    const sys_seconds start{sys_days{year::min() / January / 1}};
+                    const sys_seconds start{sys_days{(year::min)() / January / 1}};
 
                     for (const auto& zone : tzdb.zones)
                     {

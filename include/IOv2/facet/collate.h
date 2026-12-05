@@ -259,7 +259,7 @@ public:
     template <std::input_iterator TIter, std::output_iterator<CharT> TOut>
     std::pair<TOut, std::size_t> transform(TIter low, TIter high, TOut dest) const
     {
-        return transform(low, high, dest, std::numeric_limits<std::size_t>::max());
+        return transform(low, high, dest, (std::numeric_limits<std::size_t>::max)());
     }
 
     /**
@@ -326,7 +326,7 @@ public:
             key.resize(len + 1);
             m_obj->transform(seg, key.data(), key.size());
 
-            std::size_t cnt = std::min(len, n - written);
+            std::size_t cnt = (std::min)(len, n - written);
             dest = std::copy_n(key.data(), cnt, dest);
             written += cnt;
 

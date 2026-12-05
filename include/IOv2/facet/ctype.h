@@ -490,7 +490,7 @@ class ctype<CharT> : public detail::ctype_ops
     /** @lang{ZH} 查找表的元素数量，等于 `unsigned char` 可表示的不同值的个数（所有支持平台上均为 256）。 @endif
      *  @lang{EN} Number of entries in each lookup table, equal to the number of distinct
      *  values representable by `unsigned char` (256 on all supported platforms). @endif */
-    constexpr static unsigned s_len = std::numeric_limits<unsigned char>::max() + 1;
+    constexpr static unsigned s_len = (std::numeric_limits<unsigned char>::max)() + 1;
 
 public:
     /** @lang{ZH} locale 批量 facet 构造机制所用的构造规则，指定构造本 facet 所需的 `ctype_conf<CharT>`。 @endif
@@ -728,7 +728,7 @@ class ctype<CharT> : public detail::ctype_ops
     /** @lang{ZH} 快照表覆盖的值范围大小 `[0, s_len)`，在所有支持平台上均为 256。 @endif
      *  @lang{EN} Size of the value range `[0, s_len)` covered by the snapshot tables;
      *  256 on all supported platforms. @endif */
-    constexpr static unsigned s_len = std::numeric_limits<unsigned char>::max() + 1;
+    constexpr static unsigned s_len = (std::numeric_limits<unsigned char>::max)() + 1;
 
     /** @lang{ZH}
      * `CharT` 的无符号对应类型，用于将（可能有符号的）`CharT` 折叠到 `[0, 2^N)` 以进行

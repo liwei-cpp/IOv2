@@ -194,7 +194,7 @@ public:
             throw device_error("mem_device::dget fail: null buffer");
         assert(m_next_pos <= m_str.size());
 
-        std::size_t res = std::min(m_str.size() - m_next_pos, n);
+        std::size_t res = (std::min)(m_str.size() - m_next_pos, n);
         std::memmove(s, m_str.data() + m_next_pos, res * sizeof(char_type));
         m_next_pos += res;
         return res;
@@ -349,7 +349,7 @@ public:
         }
         else
         {
-            const std::size_t res_len = std::min(to_max, remain);
+            const std::size_t res_len = (std::min)(to_max, remain);
             auto res = std::pair<const CharT*, std::size_t>{m_str.c_str() + m_next_pos, res_len};
             m_next_pos += res_len;
             return res;
@@ -420,7 +420,7 @@ public:
             if (needed > m_str.capacity())
             {
                 const std::size_t cap = m_str.capacity();
-                m_str.reserve(std::max(needed, cap + cap / 2));
+                m_str.reserve((std::max)(needed, cap + cap / 2));
             }
             m_str.resize(needed);
         }
@@ -465,7 +465,7 @@ public:
         m_put_buf_checkpoint.reset();
 
         m_next_pos -= len;
-        m_str.resize(std::max(m_next_pos, saved_size));
+        m_str.resize((std::max)(m_next_pos, saved_size));
     }
 
 private:

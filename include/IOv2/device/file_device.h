@@ -533,7 +533,7 @@ public:
         if (!is_open())
             throw device_error("file_device::drseek fail: file is closed");
 
-        if ((offset > m_file_len) || (offset > static_cast<std::size_t>(std::numeric_limits<int64_t>::max())))
+        if ((offset > m_file_len) || (offset > static_cast<std::size_t>((std::numeric_limits<int64_t>::max)())))
             throw device_error("file_device::drseek fail: invalid parameter");
 
         const int64_t l_off = -static_cast<int64_t>(offset);

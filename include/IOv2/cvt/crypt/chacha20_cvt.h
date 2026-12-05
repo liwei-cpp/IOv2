@@ -651,7 +651,7 @@ private:
         if (!m_cipher)
             throw cvt_error("chacha20_cvt::put_main fail: cipher not initialized (moved-from object?)");
 
-        constexpr std::size_t max_type_limit = std::numeric_limits<std::size_t>::max();
+        constexpr std::size_t max_type_limit = (std::numeric_limits<std::size_t>::max)();
         constexpr std::size_t max_chunk = max_type_limit - (max_type_limit % sizeof(internal_type));
 
         const auto* to = reinterpret_cast<const uint8_t*>(_to); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
