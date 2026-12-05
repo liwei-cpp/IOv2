@@ -300,7 +300,7 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
 macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与本机编出的 macOS 分支。确认问题 6 条、存疑 8 条，报告在仓库
 根目录 `issues.md`，已处理的移入本节后即从报告中删去。问题 1、6 修在 PR #605（条目 42、43），同一 PR 补了两条测试缺口的
 用例；问题 2、3 见条目 44、45，问题 4、5 见条目 53、54；存疑 8、7、4 见条目 55–57，存疑 1 见条目 58，存疑 2、3 见条目
-59、60，存疑 5、6 见条目 61、62。确认无误的部分见条目 46–52。
+59、60，存疑 5、6 见条目 61、62。「顺带看到」里 macOS `"UTF-8"` 的两条见条目 63，NOMINMAX 一条见条目 64。确认无误的部分见条目 46–52。
 
 ### 已修复
 
@@ -484,6 +484,35 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     `ACompositeNameGivesEveryCategoryOnce` 加末尾 `;` 接受、`;;` 拒绝；新用例
     `ClocaleWrapperWindows.ANameNotStartingWithLcIsASimpleOne`（`a=b` 的短名与后跟 200 个字符的长名都能构造，小写复合名
     带长值抛 `io_error`、不终止进程）。改动前的头文件上，前者末尾 `;` 那条与后者都失败。
+63. **macOS：只含 `LC_CTYPE` 类别的 locale 名（`"UTF-8"`）建不出 wrapper，初始 `LC_CTYPE` 退回 `"C"`**（「顺带看到」
+    里 `code()` 文档与 `resolve_locale` 两条）：`clocale_create` 只用 `newlocale(LC_ALL_MASK, …)`，Apple 的 `UTF-8` locale 只有 `LC_CTYPE` 一个类别，
+    于是被拒。`LC_CTYPE=UTF-8` 而 `LANG` 未设（macOS 终端与 ssh 会话常见）时，`resolve_locale` 校验失败、按文档退回
+    `"C"`，宽字符标准流以 ASCII 起步，输出非 ASCII 字符即置 `cvtfailbit`；以 `""` 构造（`switch_code("")`）倒能得到
+    `"UTF-8"`，换走后再交回 `switch_code()` 置 `cvtfailbit`，与 `code()` 文档"可再交给 `switch_code()`"不符。同一环境下
+    C 程序 `setlocale(LC_ALL, "")` 与 libc++ 的 `std::locale("")` 都得到 UTF-8 的 `LC_CTYPE`，按"先遵照 C"定为缺陷。只改
+    `resolve_locale` 不够：wcout/wcin、默认 locale 的 ctype、messages 都按这个名字再建 wrapper。改为：macOS 上
+    `LC_ALL_MASK` 拒绝、名字又非空时，以 `LC_CTYPE_MASK` 再试，其余类别为 `"C"`，与 `""` 在该环境下所建相同；`""` 不走
+    回退，环境指向不存在的 locale 时照旧失败（`switch_code` 的文档写明）。Apple 的 `newlocale` 对部分掩码、`base` 为空时
+    以线程**当前**的 locale 为底（只有 `LC_ALL_MASK` 以 C 为底），且复制 `base` 而不接管（Libc-1752.120.2 的 `xlocale.c`，
+    与 main 分支相同；POSIX 与 glibc 都是接管），所以先建 `"C"` 作 `base`、用后自行释放。glibc 没有只含部分类别的
+    locale，不受影响。代价：macOS 上以 `"UTF-8"` 建 collate、numeric 等 facet 时得 C 的数据，比
+    `setlocale(LC_ALL, "UTF-8")`（失败）宽。`code()` 的文档由此成立，不改；`clocale_wrapper` 构造函数补注记，
+    `ctype_name()` 的 macOS 注记改写。用例：`ClocaleWrapperMacosEnv.ACtypeOnlyLocaleNameBuildsAWrapperWithTheRestC`
+    （取代断言抛异常的 `ACtypeOnlyLocaleNameBuildsNoWrapper`；先把线程 locale 切到 `fr_FR.UTF-8` 再建，查小数点仍为
+    `.`——按 Apple 源码，`base` 为空时它会随线程变成 `,`）；`LocaleChar.InitialLocaleNamesFollowTheEnvironment` 加 macOS
+    的 `ctype-only` 子进程；`IoObjectsWchar.ACtypeOnlyLocaleNameRoundTripsThroughSwitchCode`（wcout、wcin）。三者只在
+    macOS 上运行，本机只做了模拟编译。v2.0.0 起就有，CHANGELOG 记一条。
+64. **Windows：先包含 `<windows.h>`（未定义 `NOMINMAX`）再包含 IOv2 的头文件，编译失败**（「顺带看到」里 NOMINMAX 一条）：
+    `<windows.h>` 把 `min`、`max` 定义成函数式宏，头文件里 `std::min(a, b)`、`std::numeric_limits<T>::max()`、
+    `year::min()` 这类写法都被展开。审查记的是 44 处，实为 23 个头文件里的 65 行（POSIX 后端另有 5 行，Windows 上不编译，
+    没改）。库本来就刻意不包含 `<windows.h>`，免得把 `NOMINMAX` 这类宏强加给使用者（`win32_api.h`），与之一致的做法是
+    不怕使用者的宏，所以改代码，不在 README 里要求定义 `NOMINMAX`：名字加括号，挡住函数式宏的展开，语义不变
+    （`std_device_backend.h` 早有先例）。不用 `push_macro`/`#undef`：每个头文件都得加，还会动使用者的宏。注释里的
+    同样写法不改。本机 clang-cl + xwin 把全部公开头文件（含 zlib、Botan 两类转换器）放在 `<windows.h>` 之后编译：改前
+    117 个错误、落在 70 行，改后 0（x64、x86 相同）。CI 的 windows-msvc 加一步（矩阵字段 `windows_h`，仿 macOS 的
+    `headers_alone`）：生成一个先 `#include <windows.h>`、再包含 `include/IOv2` 下全部非 `platform/` 头文件的翻译单元，
+    用 cl.exe `-Zs` 编译，新头文件自动纳入；Git Bash 会把 `/` 开头的参数改写成路径，所以选项用 `-` 写。`<windows.h>`
+    的其它宏（`small`、`ERROR`、`interface` 等）目前没有撞上，这一步也一并看着。v2.0.0 起就有，CHANGELOG 记一条。
 
 ### 补上的用例
 
