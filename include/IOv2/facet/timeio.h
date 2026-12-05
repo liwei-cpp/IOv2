@@ -2840,7 +2840,8 @@ public:
      *
      * 将 `format` 与可选的 `modifier` 组合为 `%[modifier]format` 格式串后
      * 委托给 `get(beg, end, ctx, fmt)`。
-     * @tparam TIter      双向迭代器或 `ichannel_iterator` 类型。
+     * @tparam TIter      能后退的迭代器（见 `steppable_back`，`--` 须能连退多步）或
+     *                    `ichannel_iterator` 类型。
      * @tparam TSent      哨兵类型。
      * @tparam HaveDate   是否解析日期字段。
      * @tparam HaveTime   是否解析时间字段。
@@ -2862,7 +2863,8 @@ public:
      *
      * Combines `format` and the optional `modifier` into a `%[modifier]format`
      * string, then delegates to `get(beg, end, ctx, fmt)`.
-     * @tparam TIter      Bidirectional iterator or `ichannel_iterator` type.
+     * @tparam TIter      An iterator that can step back (see `steppable_back`; its `--` must be
+     *                    able to step back several times), or an `ichannel_iterator` type.
      * @tparam TSent      Sentinel type.
      * @tparam HaveDate   Whether date fields are parsed.
      * @tparam HaveTime   Whether time fields are parsed.
@@ -2908,7 +2910,8 @@ public:
      * 各格式说明符与 POSIX `strptime` / `std::chrono::from_stream` 的语义一致。
      * 复合说明符（`%c`、`%x`、`%X`、`%r`、`%EY`）会将 locale 提供的格式串
      * 展开后递归处理，详见 `do_get` 中关于递归的说明。
-     * @tparam TIter      双向迭代器或 `ichannel_iterator` 类型。
+     * @tparam TIter      能后退的迭代器（见 `steppable_back`，`--` 须能连退多步）或
+     *                    `ichannel_iterator` 类型。
      * @tparam TSent      哨兵类型。
      * @tparam HaveDate   是否解析日期字段。
      * @tparam HaveTime   是否解析时间字段。
@@ -2933,7 +2936,8 @@ public:
      * `std::chrono::from_stream`. Compound specifiers (`%c`, `%x`, `%X`, `%r`,
      * `%EY`) expand locale-provided format strings and re-enter recursively;
      * see the recursion note in `do_get`.
-     * @tparam TIter      Bidirectional iterator or `ichannel_iterator` type.
+     * @tparam TIter      An iterator that can step back (see `steppable_back`; its `--` must be
+     *                    able to step back several times), or an `ichannel_iterator` type.
      * @tparam TSent      Sentinel type.
      * @tparam HaveDate   Whether date fields are parsed.
      * @tparam HaveTime   Whether time fields are parsed.
@@ -3060,7 +3064,8 @@ private:
      *   只能通过这些表进入递归，因此深度上界就是节点数，与输入长度无关。手工构造或被
      *   篡改的 locale 在构造 facet 时即被拒绝，而不是在这里溢出栈。
      *
-     * @tparam TIter      双向迭代器或 `ichannel_iterator` 类型。
+     * @tparam TIter      能后退的迭代器（见 `steppable_back`，`--` 须能连退多步）或
+     *                    `ichannel_iterator` 类型。
      * @tparam TSent      哨兵类型。
      * @param rp     当前输入位置。
      * @param rp_end 输入范围结束哨兵。
@@ -3093,7 +3098,8 @@ private:
      *   locale is rejected when the facet is constructed, not by overflowing the
      *   stack here.
      *
-     * @tparam TIter      Bidirectional iterator or `ichannel_iterator` type.
+     * @tparam TIter      An iterator that can step back (see `steppable_back`; its `--` must be
+     *                    able to step back several times), or an `ichannel_iterator` type.
      * @tparam TSent      Sentinel type.
      * @param rp     Current input position.
      * @param rp_end End sentinel of the input range.
