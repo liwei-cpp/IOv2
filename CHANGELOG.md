@@ -37,9 +37,9 @@
   在最后一个字符上抛 `eof_error`。`timeio` 改为不经后置 `++` 读 `%z` 的数字，此前纪元格式里的
   `%z` 从流中解析会因此出错（真实 locale 的纪元格式不含 `%z`）。包装双向迭代器时不变。
 - Windows 上，`clocale_wrapper` 只接受五个类别各给一次、每个都是 CRT 认得的名字的复合名字
-  （`"LC_COLLATE=…;LC_CTYPE=…;…"`），否则抛 `io_error`，与 glibc 一致。此前 CRT 只要有一个类别认得
-  就接受，缺的和不认得的类别沿用调用线程原来的 locale：`"LC_CTYPE=C"` 的结果随调用线程而变，
-  含不认得类别的名字悄悄得到别的 locale。
+  （`"LC_COLLATE=…;LC_CTYPE=…;…"`），否则抛 `io_error`，与 glibc 一致。与 CRT 一样，以 `LC_` 打头的
+  名字才算复合名字，末尾可以有一个 `;`。此前 CRT 只要有一个类别认得就接受，缺的和不认得的类别沿用
+  调用线程原来的 locale：`"LC_CTYPE=C"` 的结果随调用线程而变，含不认得类别的名字悄悄得到别的 locale。
 
 #### 废弃
 
@@ -162,6 +162,11 @@
 - Windows 上，内存不足时构造 `clocale_wrapper`、`clocale_user` 或解析初始 locale 抛 `std::bad_alloc`，
   不再访问冲突。CRT 查询线程 locale 的名字也要分配内存，失败时返回空指针，此前有两处直接把它当作
   名字使用。
+- Windows 上，`clocale_wrapper` 只接受 CRT 为五个类别都设上的简单名字，否则抛 `io_error`。CRT 只要
+  有一个类别接受就报成功，不接受的类别沿用调用线程原来的 locale：当前的 Windows 上 LC_CTYPE 不接受
+  10001、50220、52936 等 14 个代码页而其余类别接受，`".10001"`、`"English_United States.50220"`
+  此前得到 `LC_CTYPE` 为调用线程原 locale 的混合 locale（`ctype_name()` 报 `"C"`）。CRT 内部分配
+  失败也会这样只设上一部分，构造时同样拒绝；`clocale_user` 的切换只成功一部分时也抛 `io_error`。
 - 从流中提取时，解析读过了头碰到输入末尾、又把多读的字符放回去，流不再置 eofbit。此前流里还有字符，
   接下来的提取却被拒掉：`"EST5" >> get_time(&tm, "%Z")` 试过 `EST5EDT` 后取 `EST`、放回 `'5'`，
   接着 `>> n` 失败。同样的还有 `%z` 读 `"+08:"`（放回 `':'`），以及多字符的千位分隔符或小数点在输入
@@ -640,7 +645,8 @@ have no release line of their own.
   iterator is unchanged.
 - On Windows, `clocale_wrapper` takes a composite name (`"LC_COLLATE=...;LC_CTYPE=...;..."`)
   only if it gives each of the five categories once, each a name the CRT knows, and throws
-  `io_error` otherwise, as on glibc. The CRT took one as soon as a single category was
+  `io_error` otherwise, as on glibc. As for the CRT, a name is a composite one when it starts
+  with `LC_`, and a single `;` may end it. The CRT took one as soon as a single category was
   known, leaving the missing and unknown ones as the calling thread had them: what
   `"LC_CTYPE=C"` gave depended on the calling thread, and a name with an unknown category
   quietly got another locale.
@@ -820,6 +826,14 @@ have no release line of their own.
   locales, throws `std::bad_alloc` when memory runs out, where it used to cause an access
   violation. Asking the CRT for the name of the thread's locale allocates too and returns a null
   pointer on failure, which two places used as a name.
+- On Windows, `clocale_wrapper` takes a simple name only when the CRT sets all five categories
+  from it, and throws `io_error` otherwise. The CRT reports success as soon as one category takes
+  a name, leaving those that do not as the calling thread had them: on current Windows LC_CTYPE
+  refuses 14 code pages that the other categories take, among them 10001, 50220 and 52936, so
+  `".10001"` or `"English_United States.50220"` gave a mixed locale whose `LC_CTYPE` was the
+  calling thread's (`ctype_name()` reporting `"C"`). An allocation failing inside the CRT sets a
+  name partly in the same way; construction rejects that too, and a `clocale_user` whose switch
+  takes only partly throws `io_error` as well.
 - An extraction from a stream no longer sets eofbit when the parse read past what it took, ran
   into the end of the input, and put the extra characters back. The stream still held
   characters, yet the next extraction was refused: `"EST5" >> get_time(&tm, "%Z")` tried

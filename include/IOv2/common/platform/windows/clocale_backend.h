@@ -46,9 +46,10 @@
  * The name kept is the wide one, for the reason given at `clocale_saved`; the narrow
  * `_create_locale` also rejects names longer than 130 characters, which a composite name
  * with two or three categories apart already is. A composite name (`"LC_COLLATE=...;
- * LC_CTYPE=..."`) has to give each of the five categories once, each a name the CRT knows,
- * or it is rejected: `setlocale` itself takes one as soon as a single category is known,
- * and leaves the missing and unknown ones as the thread had them. The `LC_CTYPE` name that
+ * LC_CTYPE=..."`, told by its `LC_` at the start as the CRT tells it, a single `;` allowed at
+ * the end) has to give each of the five categories once, each a name the CRT knows, or it is
+ * rejected: `setlocale` itself takes one as soon as a single category is known, and leaves
+ * the missing and unknown ones as the thread had them. The `LC_CTYPE` name that
  * `ctype_name()` reports is narrow, spelled the way `clocale_readable_ctype_name` picks so that
  * the CRT takes it back, and in ASCII only: the CRT widens a narrow name with the calling
  * thread's code page, so a name with non-ASCII characters (`Norwegian Bokmål_Norway`) names no
@@ -162,10 +163,20 @@ inline clocale_saved clocale_enter_thread_mode()
 }
 
 // Puts back the thread locale and mode clocale_use (or clocale_enter_thread_mode) replaced.
+// Unchecked: when the CRT fails to allocate partway, the categories it did not get to stay
+// as clocale_use set them, and there is nobody to tell.
 inline void clocale_restore(const clocale_saved& old) noexcept
 {
     _wsetlocale(LC_ALL, old.name.c_str());
     _configthreadlocale(old.mode);
+}
+
+// Whether name is a composite one ("LC_COLLATE=...;LC_CTYPE=..."), as asked for or as the CRT
+// reads one back. The CRT tells one by "LC_" at the start, case-sensitively: any other name is
+// a simple one, '=' or not ("English_United States.1252,a=b" has a modifier after the ',').
+inline bool clocale_is_composite(std::wstring_view name) noexcept
+{
+    return name.starts_with(L"LC_");
 }
 
 // Whether name, if it is a composite one ("LC_COLLATE=...;LC_CTYPE=..."), gives each of the
@@ -175,7 +186,7 @@ inline void clocale_restore(const clocale_saved& old) noexcept
 // name passes, leaves the thread in it, every category set.
 inline bool clocale_composite_name_ok(std::wstring_view name)
 {
-    if (name.find(L'=') == std::wstring_view::npos)
+    if (!clocale_is_composite(name))
         return true;
 
     constexpr std::array<std::pair<std::wstring_view, int>, 5> categories{{
@@ -199,6 +210,8 @@ inline bool clocale_composite_name_ok(std::wstring_view name)
         if (end == std::wstring_view::npos)
             break;
         name.remove_prefix(end + 1);
+        if (name.empty())   // one ';' at the end, as the CRT allows
+            break;
     }
     return seen == std::array<bool, categories.size()>{true, true, true, true, true};
 }
@@ -269,9 +282,11 @@ inline std::string clocale_readable_ctype_name(const char* given)
 }
 
 // A locale with all categories from name; null if the CRT rejects it, if name is a composite
-// name leaving a category out or giving one the CRT does not know, or if the calling thread's
-// code page does not allow its bytes. The name is widened once, as the CRT would widen it here,
-// and used wide from then on. Throws only std::bad_alloc.
+// name leaving a category out or giving one the CRT does not know, if the CRT sets a simple
+// name for some categories only (LC_CTYPE refuses code pages such as 10001 or 50220 that the
+// other categories take, and an allocation failing partway leaves the rest as they were), or
+// if the calling thread's code page does not allow its bytes. The name is widened once, as the
+// CRT would widen it here, and used wide from then on. Throws only std::bad_alloc.
 inline clocale_handle clocale_create(const char* name)
 {
     auto res = std::make_unique<windows_clocale>();
@@ -285,9 +300,12 @@ inline clocale_handle clocale_create(const char* name)
         // A composite name is set by the check, a category at a time, and never handed to the
         // CRT's parser of composite names: it ends the process on a value of 131 characters or
         // more, which setlocale takes for a category alone. The name read back is the CRT's own.
-        const bool composite = wide->find(L'=') != std::wstring::npos;
+        const bool composite = clocale_is_composite(*wide);
         if (clocale_composite_name_ok(*wide) && (composite || _wsetlocale(LC_ALL, wide->c_str())))
             all = _wsetlocale(LC_ALL, nullptr);
+        // A simple name set for some categories only reads back composite: rejected.
+        if (all && !composite && clocale_is_composite(all))
+            all = nullptr;
         if (all)
         {
             res->all_name = all;   // copied before the next setlocale reuses the buffer
@@ -360,11 +378,14 @@ inline bool clocale_ctype_is_utf8(clocale_handle loc) noexcept
 }
 
 // Makes loc the calling thread's locale. Throws io_error, with nothing changed, if
-// setlocale refuses the switch.
+// setlocale refuses the switch or makes it for some categories only, as it does when an
+// allocation fails partway.
 inline clocale_saved clocale_use(clocale_handle loc)
 {
     clocale_saved old = clocale_enter_thread_mode();
-    if (!_wsetlocale(LC_ALL, loc->all_name.c_str()))
+    // A simple name set for some categories only reads back composite (see clocale_create).
+    const wchar_t* now = _wsetlocale(LC_ALL, loc->all_name.c_str());
+    if (!now || (!clocale_is_composite(loc->all_name) && clocale_is_composite(now)))
     {
         clocale_restore(old);
         throw io_error("clocale_user: setlocale rejected " + loc->ctype_name);

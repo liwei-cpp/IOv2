@@ -50,9 +50,14 @@ struct clocale_wrapper
      *
      * @param name locale 名；`""` 按 POSIX 规则查环境。
      * @throws io_error `name` 含内嵌 NUL，或 `newlocale` 拒绝该名字。
-     * @note Windows 后端另查复合名字（`"LC_COLLATE=…;LC_CTYPE=…"`）：须五个类别各给一次、每个都是
-     *       CRT 认得的名字。CRT 自己只要有一个类别认得就接受，缺的和不认得的类别沿用调用线程原来的
-     *       locale；glibc 则拒绝这两种名字。
+     * @note Windows 后端另查复合名字（以 `LC_` 打头的名字，如 `"LC_COLLATE=…;LC_CTYPE=…"`，判法与 CRT
+     *       相同，末尾可以有一个 `;`）：须五个类别各给一次、每个都是 CRT 认得的名字。CRT 自己只要有一个
+     *       类别认得就接受，缺的和不认得的类别沿用调用线程原来的 locale；glibc 则拒绝这两种名字。反过来，
+     *       glibc 接受重复的类别（以后一个为准）与末尾的多个 `;`，Windows 后端两者都拒绝。
+     * @note Windows 上简单名字也要五个类别都设上。CRT 只要有一个类别接受就报成功，不接受的类别沿用
+     *       调用线程原来的 locale：LC_CTYPE 不接受 10001、50220 等代码页而其余类别接受，`".10001"`
+     *       因此抛 `io_error`。CRT 内部分配失败也会这样只设上一部分，同样拒绝；但它也可能让名字
+     *       设对而代码页、BCP-47 名这些派生信息缺失或出错，这查不出来，所得 locale 可能不完整。
      * @note Windows 上窄名字按调用线程的代码页解读（`"C"` 下逐字节），与 CRT 相同：同一个含非 ASCII
      *       字符的名字，换一个代码页的线程就是另一个名字。在该代码页下不合法的字节序列（如在 `.utf8`
      *       线程里以 1252 拼写的 `"Norwegian Bokmål_Norway.1252"`）抛 `io_error`；CRT 自己会把它当作
@@ -70,10 +75,20 @@ struct clocale_wrapper
      *
      * @param name The locale name; `""` looks at the environment per POSIX.
      * @throws io_error `name` contains an embedded NUL, or `newlocale` rejects it.
-     * @note The Windows backend checks a composite name (`"LC_COLLATE=...;LC_CTYPE=..."`) as
+     * @note The Windows backend checks a composite name (one starting with `LC_`, as the CRT tells
+     *       them, such as `"LC_COLLATE=...;LC_CTYPE=..."`, a single `;` allowed at the end) as
      *       well: it has to give each of the five categories once, each a name the CRT knows.
      *       The CRT itself takes one as soon as a single category is known, leaving the missing
-     *       and unknown ones as the calling thread had them; glibc rejects both.
+     *       and unknown ones as the calling thread had them; glibc rejects both. The other way
+     *       round, glibc takes a category given twice (the later one counts) and several `;` at
+     *       the end, both of which the Windows backend rejects.
+     * @note On Windows a simple name has to set all five categories too. The CRT reports success
+     *       as soon as one category takes it, leaving those that do not as the calling thread
+     *       had them: LC_CTYPE refuses code pages such as 10001 and 50220 that the other
+     *       categories take, so `".10001"` throws `io_error`. An allocation failing inside the
+     *       CRT can set a name partly in the same way, and that is rejected too; but it can also
+     *       set the name right and leave derived information (code pages, BCP-47 names) missing
+     *       or wrong, which nothing detects, so the locale may be incomplete.
      * @note On Windows a narrow name is read with the calling thread's code page (byte for byte
      *       under `"C"`), as the CRT reads it: the same name with non-ASCII characters is another
      *       name in a thread of another code page. A byte sequence that code page does not allow
@@ -398,7 +413,8 @@ struct clocale_user
      * @lang{ZH}
      * 构造一个语言环境守卫，切换到指定的语言环境。
      * @param wrapper 要切换到的语言环境；本守卫存续期间须保持存活，见类说明
-     * @throws io_error 如果 wrapper 处于 moved-from 状态；Windows 上 `setlocale` 拒绝切换时也抛
+     * @throws io_error 如果 wrapper 处于 moved-from 状态；Windows 上 `setlocale` 拒绝切换、或只切换了
+     *         部分类别（CRT 内部分配失败时）也抛
      * @note 捕获当前线程的语言环境以便稍后恢复。POSIX 上用 `uselocale`；Windows 上让本线程进入
      *       per-thread locale 模式后 `setlocale`，只影响本线程，析构时连同模式一起恢复。
      * @endif
@@ -408,7 +424,8 @@ struct clocale_user
      * @param wrapper The locale to switch to; it has to stay alive while this guard does, see
      *        the class
      * @throws io_error If wrapper is in moved-from state; on Windows also if `setlocale`
-     *         refuses the switch
+     *         refuses the switch or makes it for some categories only (an allocation failing
+     *         inside the CRT)
      * @note Captures the current thread's locale for later restoration. On POSIX this is
      *       `uselocale`; on Windows the thread enters per-thread locale mode and calls
      *       `setlocale`, which affects this thread alone, and the destructor restores the
@@ -436,11 +453,16 @@ struct clocale_user
      * @lang{ZH}
      * 恢复之前的语言环境。
      * @note 必须由构造此对象的同一个线程调用
+     * @note Windows 上 CRT 内部分配失败时恢复可能不完整：没恢复到的类别停在本守卫切换到的 locale，
+     *       析构无从报告。
      * @endif
      *
      * @lang{EN}
      * Restore the previous locale.
      * @note Must be called from the same thread that constructed this object
+     * @note On Windows the restoration may be incomplete when an allocation fails inside the CRT:
+     *       the categories it does not get to stay on the locale this guard switched to, and a
+     *       destructor has nobody to tell.
      * @endif
      */
     ~clocale_user() noexcept
