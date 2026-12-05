@@ -300,7 +300,7 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
 macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与本机编出的 macOS 分支。确认问题 6 条、存疑 8 条，报告在仓库
 根目录 `issues.md`，已处理的移入本节后即从报告中删去。问题 1、6 修在 PR #605（条目 42、43），同一 PR 补了两条测试缺口的
 用例；问题 2、3 见条目 44、45，问题 4、5 见条目 53、54；存疑 8、7、4 见条目 55–57，存疑 1 见条目 58，存疑 2、3 见条目
-59、60，其余存疑处理后再补入本节。确认无误的部分见条目 46–52。
+59、60，存疑 5、6 见条目 61、62。确认无误的部分见条目 46–52。
 
 ### 已修复
 
@@ -454,6 +454,36 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     提供 `--`"，加 @note 写明语义要求与违反的后果；第三特化与文件开头的类注释去掉"一步"，第三特化写明回滚的要求；timeio
     三处 `@tparam TIter` 由"双向迭代器或 `ichannel_iterator`"改为与约束一致的 `steppable_back`（`--` 须能连退多步）或
     `ichannel_iterator`。
+61. **Windows：CRT 只为简单名字设上部分类别，仍当作成功**（存疑 5）：UCRT 的 `setlocale(LC_ALL, 简单名)` 逐个类别设置，
+    只要一个类别成功就报新名字，失败的类别沿用线程原值，读回成复合名。原以为只在内存耗尽时出现：`/MT` 静态 UCRT 上逐点
+    注入，`clocale_create` 290 个注入点里 124 个正常返回但结果不同，`clocale_user` 守卫内 121 次处于混合 locale（两台真
+    Windows 与 Wine 逐行一致）。扫描全部系统 locale 配 ANSI、OEM、`.utf8` 代码页，再加几个名字配全部已装代码页（约 5500
+    个名字）：两台 runner（Server 2025、2022）的 `/MT`、`/MD` 四组一致，LC_CTYPE 不接受 14 个代码页（10001、50220、
+    50221、50222、50225、50227、50229、52936、55000–55004、57006）而其余四类接受，`".10001"`、
+    `"English_United States.50220"` 等 42 个名字不缺内存也只设上一部分（Wine 只装了 68 个代码页，只出 10001）；IOv2 照常
+    构造，`ctype_name()` 报 `"C"`。改为：请求的是简单名而读回复合名，即当作 CRT 拒绝，`clocale_create` 返回空
+    （`clocale_wrapper` 抛 `io_error`），`clocale_use` 恢复后抛 `io_error`；只看返回的名字，不多分配。报空而不抛
+    `bad_alloc`：返回 NULL 本就分不清拒绝与内存耗尽、一律当拒绝，而不缺内存的部分成功只能算拒绝。注入下 `create_plain`
+    的 124 次剩 3 次（名字对而 BCP-47 名缺失），`user` 的 121 次都改为 `io_error`、线程复原。查不出来的写进文档
+    （`clocale_wrapper` 构造、`clocale_user` 析构）：复合名请求的 14 次（名字对、`time_cp` 等派生字段错）、上面那 3 次、
+    `clocale_restore`（noexcept，在析构路径上）。`time_cp` 读不回 LC_TIME 的名字时退回 `ctype_cp` 不变：那是 #579 为 quc
+    加的，返回值分不清读不回与内存耗尽。是否复合名的判断抽成 `clocale_is_composite`。`/MD` 的注入没做（ucrtbase.dll 的
+    分配函数顶替不了，Application Verifier 的低资源模拟是随机的）。用例
+    `ClocaleWrapperWindows.ASimpleNameSetForSomeCategoriesOnlyIsRefused`（改动前的头文件上两条 10001 的断言失败，确认
+    重编过）。v2.0.0 起就有，CHANGELOG 记一条。
+62. **Windows：复合名的判定比 CRT 严**（存疑 6，连同「顺带看到」里 POSIX 侧的宽松没写明的一条）：凡含 `=` 即按复合名
+    检查，而 CRT 以 `LC_` 打头判定；末尾 `;` 之后的空段被当作不认得的类别。于是五类齐全、末尾带一个 `;` 的复合名（CRT 与
+    glibc 都接受）和 `"English_United States.1252,a=b"`（CRT 当简单名，`,` 后是修饰符）都抛 `io_error`（两台真 Windows
+    的 `/MT`、`/MD` 与 Wine 相同）。C 只说名字由实现定义，按"C 没说的跟实现走"放宽：存疑 5 抽出的
+    `clocale_is_composite` 改为以 `LC_` 打头，检查器在末尾正好一个 `;` 时结束。静态 UCRT 的探针确认 CRT 的判定区分大小写：
+    `lc_`、`Lc_`、`lC_` 打头的都当简单名拒绝，`lc_time=` 后跟 200 个字符也不终止进程（大写的同样名字终止，即条目 42），
+    比较类别名也区分大小写。`LC_CTYPE` 这类不带 `=` 的名字（含后跟 200 个字符的）CRT 返回 NULL、不终止；IOv2 由自己的
+    检查器拒绝，不交给 CRT 的复合名解析器。末尾 `;;` CRT 拒绝，IOv2 也拒绝。重复的类别 CRT 与 glibc 都接受、以后一个为准，
+    IOv2 照旧拒绝：那是写明的契约，重复多半是写错。glibc 另外接受末尾的多个 `;`（本机 glibc 2.42 实测）；这两处差别写进
+    `clocale_wrapper` 构造函数的文档，「顺带看到」那一条随之了结。CHANGELOG 里尚未发布的复合名一条补上判定方式。用例：
+    `ACompositeNameGivesEveryCategoryOnce` 加末尾 `;` 接受、`;;` 拒绝；新用例
+    `ClocaleWrapperWindows.ANameNotStartingWithLcIsASimpleOne`（`a=b` 的短名与后跟 200 个字符的长名都能构造，小写复合名
+    带长值抛 `io_error`、不终止进程）。改动前的头文件上，前者末尾 `;` 那条与后者都失败。
 
 ### 补上的用例
 
@@ -488,7 +518,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     逐行一致（216 种环境组合）；多线程读名字、拷贝 TSan 干净；macOS 的 `is_utf8()` 读到共享名字缓冲区也不会错（条目 41
     已据此改正）。glibc 上名字指针不为空（条目 7）有 glibc 2.42 源码佐证。
 50. Windows 的 clocale/env 后端：共享库模式在编译期强制 `/MD`（`/MT` 触发 `#error`），`/MD` 下守卫跨模块生效；复合名
-    判定对 26 个畸形名与裸 CRT 一致（值的长度例外，即条目 42；比 CRT 严的两例是末尾带 `;` 的复合名、含 `=` 的普通名）；
+    判定对 26 个畸形名与裸 CRT 一致（值的长度例外，即条目 42；比 CRT 严的两例是末尾带 `;` 的复合名、含 `=` 的普通名，见条目 62）；
     `io_error` 之后线程的 locale 与模式恢复完整；`clocale_widen_name` 的长度与空名边界逐行核对正确；`env_backend.h` 未改，
     条目 6 仍成立。
 51. `copyable_mutex`、`sing_temp`、fork 后端：`sing_temp` 的五个静态数据成员都是常量初始化，与跨 TU 的初始化顺序无关（两个
@@ -506,8 +536,9 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 
 - Windows 复合名里某类别的值 ≥131 字符时 UCRT 以无效参数终止进程、`_wsetlocale(…, nullptr)` 返回 NULL 时访问冲突、OOM 下
   `_wsetlocale(LC_ALL, 名字)` 部分成功：都只在 `/MT` 的静态 UCRT 上验证（注入靠顶替 libucrt.lib 的分配函数）；`/MD` 的
-  ucrtbase.dll 无法这样顶替，真机可用 Application Verifier 的低资源模拟。前两条已修（条目 42、45），修前修后都只在 Wine 上
-  跑过；长值那一条不涉及分配，真机 `/MT`、`/MD` 各跑一次即可。
+  ucrtbase.dll 无法这样顶替，真机可用 Application Verifier 的低资源模拟。三条都已处理（条目 42、45、61）：前两条修前修后
+  都只在 Wine 上跑过，长值那一条不涉及分配，真机 `/MT`、`/MD` 各跑一次即可；第三条修前在两台真 Windows 的 `/MT` 上与
+  Wine 逐行一致，修后只在 Wine 上跑过。
 - `sing_temp` 单例落在插件里、插件卸载后悬空的 macOS 一半：dyld 弱定义绑定到别的映像时记动态引用（`Loader.cpp:3075–3079`），
   读码预期与 glibc 一样不可触发，未上真机。
 - Windows：Wine 下同一个 CRT 名字的 BCP-47 名随线程先前是否设过 `""` 而为 `en-US` 或 `en`（`_expandlocale` 的每线程缓存）；
