@@ -36,6 +36,10 @@
   共用同一个通道，后置 `++`、`--` 返回的副本读到的是步进之后的字符：`*it++` 取到下一个字符，
   在最后一个字符上抛 `eof_error`。`timeio` 改为不经后置 `++` 读 `%z` 的数字，此前纪元格式里的
   `%z` 从流中解析会因此出错（真实 locale 的纪元格式不含 `%z`）。包装双向迭代器时不变。
+- `timeio::get` 解析 `%EY` 时，双向迭代器不再包进 `stamp_input_iterator`，改为在它的副本上逐个
+  试纪元格式。含日期的解析因此不再为包装后的迭代器再实例化一份解析代码，目标代码与编译时间都随之
+  减少。调用方自己传入的双向 `stamp_input_iterator` 也因此能解析 `%EY`，此前一律失败；单趟的仍然
+  失败。
 - Windows 上，`clocale_wrapper` 只接受五个类别各给一次、每个都是 CRT 认得的名字的复合名字
   （`"LC_COLLATE=…;LC_CTYPE=…;…"`），否则抛 `io_error`，与 glibc 一致。与 CRT 一样，以 `LC_` 打头的
   名字才算复合名字，末尾可以有一个 `;`。此前 CRT 只要有一个类别认得就接受，缺的和不认得的类别沿用
@@ -652,6 +656,12 @@ have no release line of their own.
   without a post-increment; a `%z` in an era format, parsed from a stream, went wrong
   because of it (no real locale's era formats hold `%z`). Wrapping a bidirectional
   iterator is unchanged.
+- When `timeio::get` parses `%EY`, a bidirectional iterator is no longer wrapped in
+  `stamp_input_iterator`: the era formats are tried one by one on copies of it. A parse with
+  a date thus no longer instantiates the parsing code a second time for the wrapped iterator,
+  which cuts both object code and compile time. A bidirectional `stamp_input_iterator` the
+  caller passes in now parses `%EY` too, where it always failed; a single-pass one still
+  fails.
 - On Windows, `clocale_wrapper` takes a composite name (`"LC_COLLATE=...;LC_CTYPE=...;..."`)
   only if it gives each of the five categories once, each a name the CRT knows, and throws
   `io_error` otherwise, as on glibc. As for the CRT, a name is a composite one when it starts
