@@ -299,8 +299,8 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
 六名审查员分文件并行，方法同第二轮；Windows 的结论用 clang-cl + xwin 的真实静态 UCRT 与 MSVC STL 在 Wine 下运行，
 macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与本机编出的 macOS 分支。确认问题 6 条、存疑 8 条，报告在仓库
 根目录 `issues.md`，已处理的移入本节后即从报告中删去。问题 1、6 修在 PR #605（条目 42、43），同一 PR 补了两条测试缺口的
-用例；问题 2、3 见条目 44、45，问题 4、5 见条目 53、54；存疑 8、7、4 见条目 55–57，其余存疑处理后再补入本节。确认
-无误的部分见条目 46–52。
+用例；问题 2、3 见条目 44、45，问题 4、5 见条目 53、54；存疑 8、7、4 见条目 55–57，存疑 1 见条目 58，其余存疑处理后
+再补入本节。确认无误的部分见条目 46–52。
 
 ### 已修复
 
@@ -415,6 +415,23 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     `ClocaleWrapper.IsUtf8TellsTheEncoding` 加 macOS 一段（`en_US`、`zh_CN`、`sr_RS.UTF-8@latin` 为真，`cs_CZ.ISO8859-2`
     为假）；`NumericChar8.AMacNameWithoutAnEncodingSuffixIsUtf8`（`numeric_conf<char8_t>("en_US")` 能构造，与
     `en_US.UTF-8` 读出的一致）。v2.0.0 起就有，CHANGELOG 记一条。
+58. **放回之后仍报"已观察到输入结束"，流里还有字符却置 eofbit**（存疑 1，连同「顺带看到」第 4 条）：`ichannel_iterator`
+    在 `operator*` 取不到字符或判等时 `is_eof()` 为真时置 `saw_eof`，`putbackc` 不复位，提取运算符据此置 eofbit。解析读过
+    头碰到末尾、再把多读的字符放回时，流里还有字符，接下来的提取却被哨兵拒掉：channel 版 `max_match` 查时区树，
+    `"EST5" >> get_time(&tm, "%Z")` 试 `EST5EDT` 后取 `EST`、放回 `'5'`，接着 `>> int` 失败。同型的有 timeio `%z` 读
+    `"+08:"` 放回 `':'`，`facet_helper::step_back` 退回在末尾只对上一部分的多字符千位分隔符或小数点，以及
+    `stamp_input_iterator<ichannel_iterator>` 的 `--`/`rollback()`（`%EY`）。注释写的是"任何观察到输入结束的时刻"置位，
+    第一期条目 421 的判据"本次操作还需要一个字符而没有"也说得通；但本库流级 `putback()`、标准的 `unget` 都先清 eofbit，C 的
+    `ungetc` 也清文件结束指示符，定为缺陷。`putbackc` 压回成功后复位报告位，它于是反映最后一次观察；四处放回都经过它，不必
+    分别改。复位放在压回之后：通道的 `putbackc` 可能在 `switch_to_get()` 或扩容时抛出，那时通道不变，报告位也应不变。带缓存
+    字符的迭代器第一次压回成功、第二次抛 `bad_alloc` 时报告位仍为真：只在用户拿后置 `++` 的旧副本放回且内存耗尽时发生，后果是
+    eofbit 随 otherfailbit 一起置上，`clear()` 一并清掉，不处理。修好的情形之外唯一的行为变化：`"EST5"` 配格式 `"%Z5"`，
+    `'5'` 被字面量读走，此前置 eofbit、现在不置，与 `putback()` 之后 `get()` 取走最后一个字符相同；gcc-debug 全量没有用例
+    依赖现状。用例（撤掉复位即失败，确认重编过）：`IchannelIterator.PuttingACharacterBackWithdrawsTheEndOfInputReport`；
+    `PrefixTree.BackingUpFromTheEndWithdrawsTheEndOfInputReport`（通道与 stamp 两种形态，恰好读到末尾的 `"EST"` 仍报末尾，
+    作对照）；`NumericChar.ASeparatorCutShortAtTheEndLeavesTheInputNotAtItsEnd`；
+    `TimeioChar.AColonPutBackAtTheEndLeavesTheInputNotAtItsEnd`；`IoBaseManipTime.WhatGetTimePutBackIsLeftForTheNextExtraction`
+    （流级端到端，只在 `std::tm` 带得了时区或偏移的平台上做）。v1.0.0 起就有，CHANGELOG 记一条。
 
 ### 补上的用例
 
@@ -481,8 +498,6 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 
 **待作者裁定后再做**
 
-- channel 版 `max_match` 放回后仍置 eofbit：若定为缺陷、在 `ichannel_iterator::putbackc` 里复位，要一并复查 timeio 的 `%z`、
-  `facet_helper::step_back` 与 `stamp_input_iterator<ichannel_iterator>` 的 `--`/`rollback()`。
 - 放回阶段（`putbackc` 让通道的放回存储越过 SSO 容量而扩容）抛 `bad_alloc` 时剩余流出现缺口：若要修，需 io 层提供预留放回
   容量的手段；同型的逐个放回循环还有 `facet_helper::step_back` 与 `stamp_input_iterator::rollback()`（只读码）。放回阶段只在
   libstdc++ 上跑过，MSVC STL 与 libc++ 的 SSO 容量不同，未另跑。
