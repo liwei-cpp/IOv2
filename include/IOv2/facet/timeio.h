@@ -3703,10 +3703,36 @@ private:
                 else
                 {
                     if (modifier == static_cast<CharT>('O')) goto bad_parse_format;
+
+                    // The era format the input matched; with none, a plain year follows.
+                    const std::basic_string<CharT>* matched = nullptr;
                     if (era_items_active(ctx, modifier))
                     {
-                        if constexpr (is_specialization_of<TIter, stamp_input_iterator>)
+                        if constexpr (std::bidirectional_iterator<TIter>)
                         {
+                            // Multi-pass: each era format is tried on a copy, and a failed one
+                            // leaves rp where it was -- no wrapper, no second instantiation of
+                            // this function.
+                            for (const auto& era_fmt : m_era_formats)
+                            {
+                                auto tmp_ctx = ctx;
+                                bool tmp_succ = true;
+                                TIter tmp_rp = do_get(rp, rp_end, tmp_ctx, tmp_succ, era_fmt);
+                                if (tmp_succ)
+                                {
+                                    rp = std::move(tmp_rp);
+                                    ctx = tmp_ctx;
+                                    matched = &era_fmt;
+                                    break;
+                                }
+                            }
+                        }
+                        else if constexpr (is_specialization_of<TIter, stamp_input_iterator>)
+                        {
+                            // Only a single-pass stamp the caller passed in gets here: no era format
+                            // leads back to %EY (validate_format_recursion). Wrapping it again would
+                            // instantiate this function without end, its copies share one position,
+                            // and its rollback() would go back past where %EY began.
                             succ = false;
                             return rp;
                         }
@@ -3715,44 +3741,36 @@ private:
                             // rp_end stays as it is: wrapped, it would become TIter{}, which marks
                             // no end for most iterators.
                             stamp_input_iterator rp_wrapper(rp);
-
-                            auto format_it = m_era_formats.begin();
-                            for (; format_it != m_era_formats.end(); ++format_it)
+                            for (const auto& era_fmt : m_era_formats)
                             {
                                 auto tmp_ctx = ctx;
                                 bool tmp_succ = true;
-                                rp_wrapper = do_get(rp_wrapper, rp_end, tmp_ctx, tmp_succ, *format_it);
-                                if (!tmp_succ)
-                                    rp_wrapper.rollback();
-                                else
+                                rp_wrapper = do_get(rp_wrapper, rp_end, tmp_ctx, tmp_succ, era_fmt);
+                                if (tmp_succ)
                                 {
-                                    rp = rp_wrapper.internal();
                                     ctx = tmp_ctx;
-                                    bool any_match = false;
-                                    for (const auto& cur_era : ctx.m_era_items)
-                                    {
-                                        if (cur_era.format == *format_it) { any_match = true; break; }
-                                    }
-                                    if (any_match)
-                                    {
-                                        for (auto it = ctx.m_era_items.begin(); it != ctx.m_era_items.end();)
-                                        {
-                                            if (it->format == *format_it) ++it;
-                                            else it = ctx.m_era_items.erase(it);
-                                        }
-                                    }
+                                    matched = &era_fmt;
                                     break;
                                 }
+                                rp_wrapper.rollback();
                             }
+                            rp = rp_wrapper.internal();
+                        }
+                    }
 
-                            if (format_it == m_era_formats.end())
+                    if (matched)
+                    {
+                        bool any_match = false;
+                        for (const auto& cur_era : ctx.m_era_items)
+                        {
+                            if (cur_era.format == *matched) { any_match = true; break; }
+                        }
+                        if (any_match)
+                        {
+                            for (auto it = ctx.m_era_items.begin(); it != ctx.m_era_items.end();)
                             {
-                                rp = rp_wrapper.internal();
-                                int val = 0;
-                                rp = scan_int_field(rp, rp_end, val, 0, 9999, 4, succ);
-                                if (!succ) return rp;
-                                ctx.m_year = val;
-                                ctx.m_have_year = 1;
+                                if (it->format == *matched) ++it;
+                                else it = ctx.m_era_items.erase(it);
                             }
                         }
                     }

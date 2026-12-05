@@ -25,6 +25,7 @@
 #include <IOv2/facet/timeio_details.h>
 
 #include <IOv2/common/defs.h>
+#include <IOv2/common/stamp_input_iterator.h>
 #include <IOv2/device/mem_device.h>
 #include <IOv2/io/io_base.h>
 #include <IOv2/io/iochannel.h>
@@ -1412,10 +1413,11 @@ TEST(TimeioChar, AnAbsentMeridiemMatchesNothingRatherThanFailing)
                                                             ios_defs::strfailbit);
 }
 
-// %EY tries the era formats through a wrapper that can roll back, and the sentinel the caller
-// gave must still decide where the input ends. It used to be wrapped too, into a
-// value-initialized iterator: an iterator keeping its own end then read past it, and a
-// counted_iterator broke its same-sequence precondition (MSVC's debug iterators assert).
+// %EY tries the era formats one after another, and the sentinel the caller gave must still
+// decide where the input ends. When every iterator went through a wrapper that can roll back,
+// the sentinel used to be wrapped too, into a value-initialized iterator: an iterator keeping
+// its own end then read past it, and a counted_iterator broke its same-sequence precondition
+// (MSVC's debug iterators assert).
 TEST(TimeioChar, AnEraYearStopsAtTheSentinelItWasGiven)
 {
     using namespace std::chrono;
@@ -1456,7 +1458,7 @@ TEST(TimeioChar, AnEraYearStopsAtTheSentinelItWasGiven)
     }
 }
 
-// %EY rolls back to where it started before trying the next era format. A view iterator that
+// %EY starts the next era format from where the failed one started. A view iterator that
 // returns by value is bidirectional by the C++20 concept yet reports input as its C++17
 // category, and std::advance, going by the latter, used to leave it where the failed format
 // had stopped -- so the next format started in the middle.
@@ -1508,6 +1510,47 @@ TEST(TimeioChar, AnEraYearIsReadThroughASinglePassIteratorThatStepsBack)
     auto r = obj.get(step_back_iter{in.data(), in.data() + in.size()}, std::default_sentinel, ctx, "%EY");
     EXPECT_TRUE(r == std::default_sentinel);
     EXPECT_EQ(ctx_to<year_month_day>(ctx).year(), year{2019});
+}
+
+// A bidirectional stamp_input_iterator the caller passes in has the era formats tried on copies,
+// as any bidirectional iterator does, and keeps its own record. %EY used to fail on every stamp
+// rather than wrap one in another.
+TEST(TimeioChar, AnEraYearIsReadThroughABidirectionalStampPassedIn)
+{
+    using namespace std::chrono;
+
+    auto conf = std::make_shared<rigged_conf>();
+    rigged_conf::era_entry first_year = one_era("%ECX");
+    first_year.from_year = 2019;
+    conf->m_eras = {one_era("%EC%Ey"), first_year};
+    const timeio<char> obj(conf);
+
+    // "%EC%Ey" reads "TE" and fails at "X"; "%ECX" then has to start over from "T".
+    const std::string in = "abTEX";
+    time_parse_context<char> ctx;
+    auto r = obj.get(stamp_input_iterator(in.cbegin()), stamp_input_iterator(in.cend()), ctx, "ab%EY");
+    EXPECT_TRUE(r.internal() == in.cend());
+    EXPECT_EQ(ctx_to<year_month_day>(ctx).year(), year{2019});
+
+    // Back to where the caller made it, "ab" included.
+    r.rollback();
+    EXPECT_TRUE(r.internal() == in.cbegin());
+}
+
+// A single-pass stamp passed in can neither be copied nor rolled back to where %EY began, nor
+// wrapped again (the parser would be instantiated without end), so an era year fails through
+// it rather than being misread.
+TEST(TimeioChar, AnEraYearFailsThroughASinglePassStampPassedIn)
+{
+    auto conf = std::make_shared<rigged_conf>();
+    conf->m_eras = {one_era("%EC%Ey")};
+    const timeio<char> obj(conf);
+
+    const std::string in = "TE5";
+    time_parse_context<char> ctx;
+    EXPECT_THROW((void)obj.get(stamp_input_iterator(step_back_iter{in.data(), in.data() + in.size()}),
+                               std::default_sentinel, ctx, "%EY"),
+                 stream_error);
 }
 
 // Read from a stream, an era format goes through the stamp wrapper over the channel. %z used
