@@ -295,6 +295,9 @@ public:
      * @param e 范围结束迭代器/哨兵
      * @param[out] out 匹配结果，如果没有匹配则为 nullopt/nullptr
      * @return 指向最长匹配之后位置的迭代器
+     * @note 抛异常时输入停在哪里：读的途中（`*b`、`++b`）抛出，已读的字符不退回，输入停在
+     *       抛出点；后退途中 `--b` 抛出（如 `stamp_input_iterator<ichannel_iterator>` 压回时
+     *       内存耗尽），最后读的几个字符已退回，更早读的随 `b` 一起丢弃，剩余输入因此不连续。
      * @endif
      *
      * @lang{EN}
@@ -313,6 +316,11 @@ public:
      * @param e End iterator/sentinel of the range
      * @param[out] out Match result, nullopt/nullptr if no match
      * @return Iterator pointing to the position after the longest match
+     * @note Where the input is left on an exception: if reading (`*b`, `++b`) throws, the
+     *       characters read are not put back and the input stops where it threw; if `--b`
+     *       throws while stepping back (say, `stamp_input_iterator<ichannel_iterator>` running
+     *       out of memory putting a character back), the last characters read are back, the
+     *       earlier ones are dropped with `b`, and the input left is no longer contiguous.
      * @endif
      */
     template <steppable_back TIter, std::sentinel_for<TIter> TSent>
@@ -391,6 +399,9 @@ public:
      * @param e 范围结束迭代器/哨兵
      * @param[out] out 匹配结果，如果没有匹配则为 nullopt/nullptr
      * @return 指向最长匹配之后位置的迭代器
+     * @note 抛异常时输入停在哪里：读的途中抛出（设备或转换器出错，或记下读过的字符时内存耗尽），
+     *       已读的字符不退回，输入停在抛出点；压回途中 `putbackc` 抛出（通道的压回区扩容时内存
+     *       耗尽），最后读的几个字符已压回，更早读的随本函数自己的记录一起丢失，剩余输入因此不连续。
      * @endif
      *
      * @lang{EN}
@@ -405,6 +416,12 @@ public:
      * @param e End iterator/sentinel of the range
      * @param[out] out Match result, nullopt/nullptr if no match
      * @return Iterator pointing to the position after the longest match
+     * @note Where the input is left on an exception: if reading throws (the device or the
+     *       converter fails, or recording a character read runs out of memory), the characters
+     *       read are not put back and the input stops where it threw; if `putbackc` throws
+     *       while putting them back (the channel's putback area running out of memory as it
+     *       grows), the last characters read are back, the earlier ones are lost with this
+     *       function's own record of them, and the input left is no longer contiguous.
      * @endif
      */
     template <specialization_of<ichannel_iterator> TIter, std::sentinel_for<TIter> TSent>
