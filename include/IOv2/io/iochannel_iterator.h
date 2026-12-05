@@ -70,6 +70,9 @@ class ichannel_iterator
 public:
     using value_type = typename TChannel::char_type;        ///< @lang{ZH} 迭代的字符类型。 @endif @lang{EN} The character type iterated over. @endif
     using difference_type = std::ptrdiff_t;                 ///< @lang{ZH} 迭代器差值类型。 @endif @lang{EN} The iterator difference type. @endif
+    /// @lang{ZH} 单趟：所有副本共用一个通道。不声明时 C++20 的概念按随机访问判定，会把它当成 `std::forward_iterator`。 @endif
+    /// @lang{EN} Single-pass: every copy shares the one channel. Without it the C++20 concepts would go by random access and take it for a `std::forward_iterator`. @endif
+    using iterator_concept = std::input_iterator_tag;
 
     /**
      * @lang{ZH}

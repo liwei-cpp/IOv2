@@ -35,21 +35,27 @@
 
 using namespace IOv2;
 
+// Single-pass, as every copy shares the channel. Without an iterator_concept, ITER_CONCEPT fell
+// back to random_access_iterator_tag and the iterator passed for a std::forward_iterator.
 TEST(IchannelIterator, ItSatisfiesInputIteratorForItsCharacterType)
 {
     {
         using It = ichannel_iterator<iochannel<mem_device<char>, char>>;
         static_assert(std::input_iterator<It>);
+        static_assert(!std::forward_iterator<It>);
+        static_assert(std::is_same_v<std::iterator_traits<It>::iterator_category, std::input_iterator_tag>);
         static_assert(std::is_same_v<It::value_type, char>);
     }
     {
         using It = ichannel_iterator<ichannel<mem_device<char>, char>>;
         static_assert(std::input_iterator<It>);
+        static_assert(!std::forward_iterator<It>);
         static_assert(std::is_same_v<It::value_type, char>);
     }
     {
         using It = ichannel_iterator<iochannel<mem_device<char>, char32_t>>;
         static_assert(std::input_iterator<It>);
+        static_assert(!std::forward_iterator<It>);
         static_assert(std::is_same_v<It::value_type, char32_t>);
     }
     SUCCEED() << "the conformance checks in this case are static_asserts";
