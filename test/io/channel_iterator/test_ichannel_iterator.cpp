@@ -106,6 +106,29 @@ TEST(IchannelIterator, DereferencingAnEmptyBoundIteratorReportsEndOfInput)
     EXPECT_EQ(iter, std::default_sentinel);
 }
 
+// A character put back gives the input something to read again, so the report of its end
+// is withdrawn, as C's ungetc clears the end-of-file indicator; running into the end once
+// more raises it again.
+TEST(IchannelIterator, PuttingACharacterBackWithdrawsTheEndOfInputReport)
+{
+    iochannel in(mem_device{"a"});
+    bool      saw_eof = false;
+    auto      iter = ichannel_iterator(in, &saw_eof);
+
+    ++iter;
+    EXPECT_EQ(iter, std::default_sentinel);
+    EXPECT_TRUE(saw_eof);
+
+    iter.putbackc('a');
+    EXPECT_FALSE(saw_eof);
+    EXPECT_NE(iter, std::default_sentinel);
+    EXPECT_EQ(*iter, 'a');
+
+    ++iter;
+    EXPECT_EQ(iter, std::default_sentinel);
+    EXPECT_TRUE(saw_eof);
+}
+
 // Post-increment yields the character it was on and then advances;
 // pre-increment advances and yields the next one. The buffer's own position
 // follows along, which is what lets bumpc pick up where the iterator stopped.

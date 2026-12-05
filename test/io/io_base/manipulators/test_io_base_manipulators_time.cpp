@@ -481,6 +481,43 @@ TEST(IoBaseManipTime, ExtractingATmDirectlyGetsTheSameTreatment)
     }
 }
 
+// What get_time looked past and put back is still there to read, so the stream is not at
+// its end and the next extraction goes ahead: %Z tries EST5EDT on "EST5" and settles for
+// EST, %z looks past the ':' of "+08:" for a digit. Where the platform's tm cannot carry
+// the field, get_time refuses the specifier, and there is nothing to check.
+TEST(IoBaseManipTime, WhatGetTimePutBackIsLeftForTheNextExtraction)
+{
+#if IOV2_HAS_CHRONO_TZDB
+    if constexpr (time_value_fields<std::tm>::has_zone)
+    {
+        istream iss{mem_device{std::string("EST5")}, locale<char>("C")};
+        std::tm parsed{};
+        iss >> get_time(&parsed, "%Z");
+        EXPECT_TRUE(static_cast<bool>(iss));
+        EXPECT_FALSE(iss.eof());
+
+        int n = -1;
+        iss >> n;
+        EXPECT_FALSE(iss.str_fail());
+        EXPECT_EQ(n, 5);
+    }
+#endif
+    if constexpr (time_value_fields<std::tm>::has_offset)
+    {
+        istream iss{mem_device{std::string("+08:")}, locale<char>("C")};
+        std::tm parsed{};
+        iss >> get_time(&parsed, "%z");
+        EXPECT_TRUE(static_cast<bool>(iss));
+        EXPECT_FALSE(iss.eof());
+        EXPECT_EQ(detail::tm_get_gmtoff(parsed).count(), 8 * 3600);
+
+        char c = '\0';
+        iss >> c;
+        EXPECT_FALSE(iss.str_fail());
+        EXPECT_EQ(c, ':');
+    }
+}
+
 TEST(IoBaseManipTime, AnOutOfRangeTimeFieldCarriesIntoTheDate)
 {
     // An out-of-range time field in the target carries into the date, exactly as the date

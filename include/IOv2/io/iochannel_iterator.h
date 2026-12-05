@@ -128,7 +128,8 @@ public:
      *        结束”的报告位。
      *
      * 若提供了 `saw_eof`，迭代器在**任何**观察到输入结束的时刻（`operator*` 取不到字符、
-     * 或判等时 `is_eof()` 为真）把它置为 true。所有副本共享同一个报告位，因此该信息既能
+     * 或判等时 `is_eof()` 为真）把它置为 true；`putbackc()` 压回字符后把它复位为 false，
+     * 所以它反映的是最后一次观察的结果。所有副本共享同一个报告位，因此该信息既能
      * 穿过按值传参（如 `io_traits::sread`），也能在读取过程抛出异常时存活——它位于调用方的
      * 栈帧上，不随迭代器副本销毁。
      *
@@ -143,9 +144,10 @@ public:
      *
      * When `saw_eof` is supplied, the iterator sets it to true at **any** point where it
      * observes end of input (`operator*` cannot fetch a character, or `is_eof()` is true
-     * during comparison). All copies share the same flag, so the information survives both
-     * by-value passing (e.g. `io_traits::sread`) and an exception thrown mid-read -- it lives
-     * in the caller's frame, not in any iterator copy.
+     * during comparison), and `putbackc()` resets it to false after pushing a character
+     * back, so it tells what was last observed. All copies share the same flag, so the
+     * information survives both by-value passing (e.g. `io_traits::sread`) and an exception
+     * thrown mid-read -- it lives in the caller's frame, not in any iterator copy.
      *
      * @param p_channel The channel to bind to.
      * @param saw_eof Optional report flag; `nullptr` means do not report.
@@ -266,7 +268,8 @@ public:
      * @brief 将字符压回底层通道。
      *
      * 若迭代器自身缓存了一个字符（`m_c`），会先把该缓存字符压回，再压回 `ch`，从而
-     * 保持字符顺序。
+     * 保持字符顺序。压回之后通道里又有字符可读，因此若附加了“已观察到输入结束”的报告位，
+     * 就把它复位为 false——与 C 的 `ungetc` 清除文件结束指示符相同。
      * @param ch 要压回的字符。
      * @throw cvt_error 当迭代器未绑定通道（末尾迭代器）时。
      * @endif
@@ -275,7 +278,9 @@ public:
      * @brief Pushes a character back into the underlying channel.
      *
      * If the iterator holds a cached character (`m_c`), that cached character is pushed
-     * back first and then `ch`, preserving character order.
+     * back first and then `ch`, preserving character order. After the push the channel
+     * has a character to read again, so an attached "observed end of input" report flag is
+     * reset to false -- just as C's `ungetc` clears the end-of-file indicator.
      * @param ch The character to push back.
      * @throw cvt_error When the iterator is not bound to a channel (an end iterator).
      * @endif
@@ -291,6 +296,7 @@ public:
             m_c = std::optional<value_type>{};
         }
         m_channel->putbackc(ch);
+        if (m_saw_eof) *m_saw_eof = false;
     }
 
     /**
