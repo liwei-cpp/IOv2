@@ -928,7 +928,7 @@ public:
                 flush();
         }
 
-        if (pos > std::numeric_limits<std::size_t>::max() - m_bos_len)
+        if (pos > (std::numeric_limits<std::size_t>::max)() - m_bos_len)
             throw cvt_error("root_cvt::seek fails: position overflow");
 
         m_device.dseek(pos + m_bos_len);
@@ -1134,7 +1134,7 @@ private:
         }
         catch (const dput_error& e)
         {
-            const std::size_t done = std::min(e.written(), len);
+            const std::size_t done = (std::min)(e.written(), len);
             const std::size_t keep_end = (done > old) ? len : old;
             if (done == 0)
                 m_buf_cur = m_buffer.data() + keep_end;
@@ -1649,7 +1649,7 @@ public:
      */
     void seek(std::size_t pos)
     {
-        if (pos > std::numeric_limits<std::size_t>::max() - m_bos_len)
+        if (pos > (std::numeric_limits<std::size_t>::max)() - m_bos_len)
             throw cvt_error("root_cvt::seek fails: position overflow");
 
         m_device.dseek(pos + m_bos_len);

@@ -196,7 +196,7 @@ public:
         : prefix_tree()
     {
         if (strs.size() > 0 &&
-            strs.size() - 1 > static_cast<std::size_t>(std::numeric_limits<TValue>::max()))
+            strs.size() - 1 > static_cast<std::size_t>((std::numeric_limits<TValue>::max)()))
             throw std::runtime_error("prefix_tree: too many strings for TValue type");
 
         for (std::size_t i = 0; i < strs.size(); ++i)

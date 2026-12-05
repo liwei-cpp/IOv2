@@ -296,7 +296,7 @@ private:
             reader.reset(s_buf_len);
             while (total_count != to_max)
             {
-                const std::size_t dest_size = std::min(s_buf_len, to_max - total_count);
+                const std::size_t dest_size = (std::min)(s_buf_len, to_max - total_count);
                 auto [ptr, cur_size] = reader.get_buf(dest_size);
                 if (cur_size == 0)
                     return {total_count, nullptr};
@@ -353,7 +353,7 @@ private:
         std::size_t total_count = 0;
         while (total_count != to_size)
         {
-            const std::size_t dest_size = std::min(s_buf_len, to_size - total_count);
+            const std::size_t dest_size = (std::min)(s_buf_len, to_size - total_count);
             auto ptr = writer.put_buf(dest_size);
 
             for (std::size_t i = 0; i < dest_size; ++i)

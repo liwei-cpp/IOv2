@@ -231,7 +231,7 @@ inline std::optional<std::wstring> clocale_widen_name(const std::string& name)
             res += static_cast<wchar_t>(static_cast<unsigned char>(c));
         return res;
     }
-    if (name.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+    if (name.size() > static_cast<std::size_t>((std::numeric_limits<int>::max)()))
         return std::nullopt;
     constexpr unsigned long mb_err_invalid_chars = 0x00000008;   // MB_ERR_INVALID_CHARS
     const int in_len = static_cast<int>(name.size());

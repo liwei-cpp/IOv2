@@ -652,7 +652,7 @@ public:
         // NOLINTNEXTLINE(cppcoreguidelines-avoid-do-while)
         do
         {
-            if (cur == std::numeric_limits<std::size_t>::max())
+            if (cur == (std::numeric_limits<std::size_t>::max)())
                 throw stream_error("ios_base::xalloc fails: storage index space exhausted");
         } while (!ios_base<void>::s_top.compare_exchange_weak(
                      cur, cur + 1, std::memory_order_relaxed));

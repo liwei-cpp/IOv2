@@ -257,7 +257,7 @@ struct date_parse_helper<CharT, true>
                         int64_t est_year_64 = static_cast<int64_t>(it->from_year)
                             + (static_cast<int64_t>(m_year_of_era) - static_cast<int64_t>(it->offset)) * it->direction;
                         int est_year = static_cast<int>(std::clamp<int64_t>(est_year_64,
-                            std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+                            (std::numeric_limits<int>::min)(), (std::numeric_limits<int>::max)()));
                         bool cmp1 = era_small_or_equal(it->from_year, it->from_month, it->from_day,
                                                         est_year, m_month, m_mday) &&
                                     era_small_or_equal(est_year, m_month, m_mday,
@@ -283,7 +283,7 @@ struct date_parse_helper<CharT, true>
                         int64_t est_year_64 = static_cast<int64_t>(it->from_year)
                             + (static_cast<int64_t>(m_year_of_era) - static_cast<int64_t>(it->offset)) * it->direction;
                         int est_year = static_cast<int>(std::clamp<int64_t>(est_year_64,
-                            std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+                            (std::numeric_limits<int>::min)(), (std::numeric_limits<int>::max)()));
                         bool cmp1 = era_small_or_equal(it->from_year, it->from_month, it->from_day,
                                                         est_year, m_month, m_mday) &&
                                     era_small_or_equal(est_year, m_month, m_mday,
@@ -309,7 +309,7 @@ struct date_parse_helper<CharT, true>
                         int64_t est_year_64 = static_cast<int64_t>(it->from_year)
                             + (static_cast<int64_t>(m_year_of_era) - static_cast<int64_t>(it->offset)) * it->direction;
                         int est_year = static_cast<int>(std::clamp<int64_t>(est_year_64,
-                            std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+                            (std::numeric_limits<int>::min)(), (std::numeric_limits<int>::max)()));
                         const bool within_forward = it->from_year <= est_year && est_year <= it->to_year;
                         const bool within_backward = it->to_year <= est_year && est_year <= it->from_year;
                         if (!within_forward && !within_backward) continue;
@@ -2804,8 +2804,8 @@ public:
             t.tm_hour < 0 || t.tm_hour > 23 ||
             t.tm_min  < 0 || t.tm_min  > 59 ||
             t.tm_sec  < 0 || t.tm_sec  > 59 ||
-            t.tm_year > static_cast<int>(year::max()) - 1900 ||
-            t.tm_year + 1900 < static_cast<int>(year::min()))
+            t.tm_year > static_cast<int>((year::max)()) - 1900 ||
+            t.tm_year + 1900 < static_cast<int>((year::min)()))
             throw stream_error("timeio put error: std::tm field out of range");
 
         const int y = t.tm_year + 1900;
@@ -4715,7 +4715,7 @@ private:
                             int64_t v = static_cast<int64_t>(era->offset)
                                 + (static_cast<int64_t>(static_cast<int>(ymd->year())) - era->from_year) * era->direction;
                             int iv = static_cast<int>(std::clamp<int64_t>(v,
-                                -static_cast<int64_t>(std::numeric_limits<int>::max()), std::numeric_limits<int>::max()));
+                                -static_cast<int64_t>((std::numeric_limits<int>::max)()), (std::numeric_limits<int>::max)()));
                             if (iv < 0) { *out++ = static_cast<CharT>('-'); iv = -iv; }
                             out = put_dec<0>(out, iv);
                         }

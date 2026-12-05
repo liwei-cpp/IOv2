@@ -171,7 +171,7 @@ public:
             m_end = m_device.dget(m_buffer.data(), s_buffer_length);
             m_cur = 0;
         }
-        const std::size_t res = std::min(m_end - m_cur, to_max);
+        const std::size_t res = (std::min)(m_end - m_cur, to_max);
         std::copy_n(m_buffer.data() + m_cur, res, to);
         m_cur += res;
         return res;
@@ -213,7 +213,7 @@ public:
             m_cur = 0;
             m_end = remain;
             const std::size_t room = s_buffer_length - remain;
-            const std::size_t want = synced() ? std::min(to_max - remain, room) : room;
+            const std::size_t want = synced() ? (std::min)(to_max - remain, room) : room;
             m_end += m_device.dget(buf + m_end, want);
         }
 
@@ -232,7 +232,7 @@ public:
         }
         else
         {
-            const std::size_t len = std::min(m_end - m_cur, to_max);
+            const std::size_t len = (std::min)(m_end - m_cur, to_max);
             std::pair<const char*, std::size_t> res{buf + m_cur, len};
             m_cur += len;
             return res;
@@ -325,7 +325,7 @@ private:
         char* const buf = m_buffer.data();
         if (n + remain > m_buffer.size())
         {
-            std::vector<char> larger(std::max(n + remain, m_buffer.size() * 2));
+            std::vector<char> larger((std::max)(n + remain, m_buffer.size() * 2));
             std::copy(buf + m_cur, buf + m_end, larger.data() + larger.size() - remain);
             m_buffer.swap(larger);
         }

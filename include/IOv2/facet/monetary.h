@@ -1305,7 +1305,7 @@ private:
                         // longer than the largest representable group size,
                         // can never satisfy any grouping spec: reject outright
                         // rather than truncating the count.
-                        if (run == 0 || std::cmp_greater(run, std::numeric_limits<uint8_t>::max()))
+                        if (run == 0 || std::cmp_greater(run, (std::numeric_limits<uint8_t>::max)()))
                         {
                             // The separator that broke the grouping stays in the input.
                             FacetHelper::step_back(beg, sep, sep.size());
@@ -1408,7 +1408,7 @@ private:
                 // largest representable group size cannot satisfy any spec: fail
                 // rather than truncating.
                 const int last_group = saw_point ? int_run : run;
-                if (std::cmp_greater(last_group, std::numeric_limits<uint8_t>::max()))
+                if (std::cmp_greater(last_group, (std::numeric_limits<uint8_t>::max)()))
                     succ = false;
                 else
                 {
@@ -1469,12 +1469,12 @@ private:
 
         std::size_t i = 0;
         value = 0;
-        constexpr TVal max_value = std::numeric_limits<TVal>::max();
+        constexpr TVal max_value = (std::numeric_limits<TVal>::max)();
 
         if constexpr (std::is_signed_v<TVal>)
         {
             bool negative = false;
-            constexpr TVal min_value = std::numeric_limits<TVal>::min();
+            constexpr TVal min_value = (std::numeric_limits<TVal>::min)();
 
             if (s[i] == '+' || s[i] == '-') {
                 negative = (s[i] == '-');

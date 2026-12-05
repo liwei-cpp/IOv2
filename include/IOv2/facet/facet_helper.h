@@ -238,7 +238,7 @@ namespace IOv2::FacetHelper
         const CharT* src = last;
         for (std::size_t k = 0; k < groups; ++k)
         {
-            const std::size_t size = grouping[std::min(k, last_rule)];
+            const std::size_t size = grouping[(std::min)(k, last_rule)];
             src -= size;
             dst -= size;
             std::copy_n(src, size, dst);
@@ -276,7 +276,7 @@ namespace IOv2::FacetHelper
     {
         if (sep.empty() || point.empty())
             return false;
-        const std::size_t n = std::min(sep.size(), point.size());
+        const std::size_t n = (std::min)(sep.size(), point.size());
         return sep.substr(0, n) != point.substr(0, n);
     }
 
@@ -471,7 +471,7 @@ namespace IOv2::FacetHelper
         //                   short-circuits on 0.
         //   - not found:    nothing to do.
         constexpr auto posix_sentinel =
-            static_cast<uint8_t>(std::numeric_limits<char>::max());
+            static_cast<uint8_t>((std::numeric_limits<char>::max)());
         auto stop = std::ranges::find(grouping, posix_sentinel);
         if (stop == grouping.begin())
             grouping.clear();
