@@ -40,6 +40,11 @@
   试纪元格式。含日期的解析因此不再为包装后的迭代器再实例化一份解析代码，目标代码与编译时间都随之
   减少。调用方自己传入的双向 `stamp_input_iterator` 也因此能解析 `%EY`，此前一律失败；单趟的仍然
   失败。
+- `ichannel_iterator` 声明 `iterator_concept` 为 `std::input_iterator_tag`，不再满足
+  `std::forward_iterator`。它没有声明迭代器标签，C++20 的概念于是按随机访问判定，它又有前置、后置
+  `++` 与 `==`，便被当成多趟的前向迭代器，而它的所有副本共用一个通道。把它当前向迭代器用的代码（如
+  要求 `forward_range` 的 ranges 算法）此前能编译、结果却不对，现在编译不过。C++17 的
+  `iterator_category` 仍是 `input_iterator_tag`，不变。
 - Windows 上，`clocale_wrapper` 只接受五个类别各给一次、每个都是 CRT 认得的名字的复合名字
   （`"LC_COLLATE=…;LC_CTYPE=…;…"`），否则抛 `io_error`，与 glibc 一致。与 CRT 一样，以 `LC_` 打头的
   名字才算复合名字，末尾可以有一个 `;`。此前 CRT 只要有一个类别认得就接受，缺的和不认得的类别沿用
@@ -662,6 +667,13 @@ have no release line of their own.
   which cuts both object code and compile time. A bidirectional `stamp_input_iterator` the
   caller passes in now parses `%EY` too, where it always failed; a single-pass one still
   fails.
+- `ichannel_iterator` declares `std::input_iterator_tag` as its `iterator_concept`, and no
+  longer models `std::forward_iterator`. With no iterator tag declared, the C++20 concepts
+  went by random access, and with prefix and postfix `++` and `==` it passed for a
+  multi-pass forward iterator, though every copy shares the one channel. Code using it as a
+  forward iterator (a ranges algorithm asking for a `forward_range`, say) compiled and gave
+  wrong results; it no longer compiles. The C++17 `iterator_category` is still
+  `input_iterator_tag`.
 - On Windows, `clocale_wrapper` takes a composite name (`"LC_COLLATE=...;LC_CTYPE=...;..."`)
   only if it gives each of the five categories once, each a name the CRT knows, and throws
   `io_error` otherwise, as on glibc. As for the CRT, a name is a composite one when it starts
