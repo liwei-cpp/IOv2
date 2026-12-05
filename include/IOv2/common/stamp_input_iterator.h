@@ -479,13 +479,17 @@ struct stamp_input_iterator<TIter>
      * @lang{ZH}
      * 回滚到初始位置。
      *
-     * 将所有记录的字符放回通道。
+     * 将所有记录的字符放回通道。某个字符压回时抛出（如通道的压回区扩容时内存耗尽），已压回的
+     * 留在通道里，其余（较早读的）仍在记录中；此时丢弃本迭代器，剩余输入就不再连续。
      * @endif
      *
      * @lang{EN}
      * Rollback to the initial position.
      *
-     * Puts back all recorded characters to the channel.
+     * Puts back all recorded characters to the channel. If putting one back throws (say, the
+     * channel's putback area running out of memory as it grows), the ones already back stay in
+     * the channel and the rest, read earlier, stay in the record; dropping this iterator then
+     * leaves the input no longer contiguous.
      * @endif
      */
     void rollback()
