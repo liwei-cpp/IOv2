@@ -263,6 +263,63 @@ TEST(PrefixTree, StampIteratorFullMatchDoesNotBacktrack)
     EXPECT_EQ(*it, 'z');
 }
 
+// A longer key can run the walk into the end of the input. The characters it went past are
+// put back, so the input is not at its end, and the end-of-input report a stream turns into
+// eofbit is withdrawn; a match that really ends the input keeps it. Both ways of backing up.
+TEST(PrefixTree, BackingUpFromTheEndWithdrawsTheEndOfInputReport)
+{
+    prefix_tree<char, int> tree;
+    tree.add("EST", 1);
+    tree.add("EST5EDT", 2);
+
+    {
+        mem_device        dev("EST5");
+        ichannel          chan(dev);
+        bool              saw_eof = false;
+        ichannel_iterator beg(chan, &saw_eof);
+        decltype(beg)     end;
+
+        decltype(tree)::match_out_type out{};
+        auto it = tree.max_match(beg, end, out);
+
+        ASSERT_TRUE(out.has_value());
+        EXPECT_EQ(*out, 1);
+        EXPECT_FALSE(saw_eof);
+        EXPECT_EQ(*it, '5');
+    }
+    {
+        mem_device           dev("EST5");
+        ichannel             chan(dev);
+        bool                 saw_eof = false;
+        ichannel_iterator    raw(chan, &saw_eof);
+        stamp_input_iterator beg(raw);
+        decltype(beg)        end;
+
+        decltype(tree)::match_out_type out{};
+        auto it = tree.max_match(beg, end, out);
+
+        ASSERT_TRUE(out.has_value());
+        EXPECT_EQ(*out, 1);
+        EXPECT_FALSE(saw_eof);
+        EXPECT_EQ(*it, '5');
+    }
+    {
+        mem_device        dev("EST");
+        ichannel          chan(dev);
+        bool              saw_eof = false;
+        ichannel_iterator beg(chan, &saw_eof);
+        decltype(beg)     end;
+
+        decltype(tree)::match_out_type out{};
+        auto it = tree.max_match(beg, end, out);
+
+        ASSERT_TRUE(out.has_value());
+        EXPECT_EQ(*out, 1);
+        EXPECT_TRUE(saw_eof);
+        EXPECT_EQ(it, end);
+    }
+}
+
 TEST(PrefixTree, ValueTypeOverflow)
 {
     // The vector constructor numbers its keys, so 129 of them overflow int8_t.

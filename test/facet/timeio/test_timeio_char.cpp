@@ -4985,6 +4985,33 @@ TEST(TimeioChar, AZoneOrOffsetIsParsedIntoTheContext)
 #endif
 }
 
+// %z reading "+08:" looks past the ':' for a digit, finds the end and puts the ':' back,
+// so the input is not at its end and the report a stream turns into eofbit is withdrawn.
+// An offset that does end the input keeps the report.
+TEST(TimeioChar, AColonPutBackAtTheEndLeavesTheInputNotAtItsEnd)
+{
+    using namespace std::chrono;
+
+    timeio obj(std::make_shared<timeio_conf<char>>("C"));
+
+    // The report is taken before the rest is read, since reading it runs into the end.
+    auto parse = [&obj](const std::string& input, const std::string& rest, bool saw_eof_exp)
+    {
+        SCOPED_TRACE(::testing::PrintToString(input));
+        iochannel chan(mem_device{input});
+        bool      saw_eof = false;
+        auto      beg = ichannel_iterator(chan, &saw_eof);
+        time_parse_context<char, true, true, tz_level::zone> ctx;
+        auto it = obj.get(beg, std::default_sentinel, ctx, std::string_view("%z"));
+        EXPECT_EQ(ctx.m_offset, minutes{480});
+        EXPECT_EQ(saw_eof, saw_eof_exp);
+        EXPECT_EQ(std::string(it, decltype(it)()), rest);
+    };
+
+    parse("+08:", ":", false);
+    parse("+0800", "", true);
+}
+
 // convert_to(sys_time&) resolves the instant in a fixed order, and convert_to(local_time&)
 // resolves nothing at all.
 TEST(TimeioChar, AParsedZoneAndOffsetResolveToAnInstant)
