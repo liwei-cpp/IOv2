@@ -352,7 +352,7 @@ namespace IOv2
 
     /**
      * @lang{ZH}
-     * 判定一个输入迭代器能否后退一步。
+     * 判定一个输入迭代器是否提供后退操作 `--`。
      *
      * 标准的迭代器分类里没有"单趟但可后退"这一档：`std::bidirectional_iterator` 蕴含
      * `forward_iterator`，因而要求 multi-pass 保证与真正的引用语义。这两条对
@@ -366,6 +366,10 @@ namespace IOv2
      *
      * @note 双向迭代器被完全包含，无需另行析取：`std::bidirectional_iterator` 的定义中
      *       已含 `{ --i } -> std::same_as<I&>`，且它蕴含 `input_iterator`。
+     * @note 本概念只检查语法。语义上还要求 `--` 能连续调用，一路退回到本次操作读过的任意位置：
+     *       库里的算法（`prefix_tree::max_match`、timeio 的 `%EY`）可能连退多步。只保证退一步的
+     *       迭代器（如以 `ungetc` 实现 `--` 的）也满足本概念，交给这些算法时，`--` 抛出则调用方
+     *       得到这个异常而不是解析失败，`--` 悄悄失败则接着从错误的位置读。
      * @warning 满足本概念**不代表**可以交给 `std::advance` / `std::ranges::advance` 后退。
      *          前者按 C++17 的 `iterator_category` 分派、后者要求 `bidirectional_iterator`
      *          概念，负数实参在两边都是前置条件违反（libstdc++ 开启断言时直接 `abort`）。
@@ -375,7 +379,7 @@ namespace IOv2
      * @endif
      *
      * @lang{EN}
-     * Whether an input iterator can step one position backwards.
+     * Whether an input iterator provides `--` to step back.
      *
      * The standard iterator taxonomy has no category for "single-pass yet able to step
      * back": `std::bidirectional_iterator` implies `forward_iterator`, and so demands the
@@ -393,6 +397,13 @@ namespace IOv2
      * @note Bidirectional iterators are subsumed and need no separate disjunct:
      *       `std::bidirectional_iterator` already requires `{ --i } -> std::same_as<I&>`
      *       and implies `input_iterator`.
+     * @note This concept checks syntax only. Semantically `--` must also be callable again and
+     *       again, back to any position read during the current operation: the library's
+     *       algorithms (`prefix_tree::max_match`, timeio's `%EY`) may step back several times.
+     *       An iterator that guarantees a single step back (one whose `--` is an `ungetc`, say)
+     *       satisfies this concept too; handed to those algorithms, a throwing `--` reaches the
+     *       caller as that exception instead of a failed parse, and a `--` failing silently
+     *       lets the reading go on from the wrong position.
      * @warning Satisfying this concept does **not** mean the iterator may be moved backwards
      *          with `std::advance` / `std::ranges::advance`. The former dispatches on the
      *          C++17 `iterator_category`, the latter requires the `bidirectional_iterator`

@@ -28,7 +28,7 @@ namespace IOv2
 /**
  * @lang{ZH}
  * 可以回滚到起始位置的输入迭代器包装。主模板只有声明：下面三个特化分别对应双向迭代器、单趟但能
- * 后退一步的迭代器（`steppable_back`）与 `ichannel_iterator`，即 `timeio::get` 接受的迭代器；
+ * 后退的迭代器（`steppable_back`）与 `ichannel_iterator`，即 `timeio::get` 接受的迭代器；
  * 其它迭代器类型不能实例化。
  *
  * 此类供库内部使用（`timeio` 解析纪元年份时据此回退），接口可能随版本改变。
@@ -281,11 +281,14 @@ private:
 
 /**
  * @lang{ZH}
- * 单趟、但能后退一步的迭代器（满足 `steppable_back`、不是双向迭代器）的 stamp_input_iterator 特化。
+ * 单趟、但能后退的迭代器（满足 `steppable_back`、不是双向迭代器）的 stamp_input_iterator 特化。
  *
  * 记下前进的步数，回滚时逐步调用底层迭代器的 `--`。与 `ichannel_iterator` 特化一样，后置 `++`
  * 不返回值，没有后置 `--`，也不声明 `iterator_category`：单趟迭代器的副本不保证还读得到原来的
  * 字符，本特化只满足 C++20 的 `std::input_iterator`。
+ *
+ * 回滚连退的步数等于净前进的步数，所以底层迭代器的 `--` 须能连续调用，一路退回到包装之后读过的
+ * 任意位置（即 `steppable_back` 的语义要求）；只保证退一步的迭代器不满足。
  *
  * @tparam TIter 底层迭代器类型
  * @endif
@@ -298,6 +301,11 @@ private:
  * step. As in the `ichannel_iterator` specialization, post-increment returns nothing, there is
  * no post-decrement and no `iterator_category`: a copy of a single-pass iterator need not read
  * what it read before, so this specialization models only the C++20 `std::input_iterator`.
+ *
+ * A rollback steps back as many times as the net steps forward, so the underlying `--` must be
+ * callable again and again, back to any position read since the wrapping (the semantic
+ * requirement of `steppable_back`); an iterator that guarantees a single step back does not
+ * qualify.
  *
  * @tparam TIter The underlying iterator type
  * @endif
