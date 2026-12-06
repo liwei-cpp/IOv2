@@ -4,7 +4,7 @@
 - **Upstream project / component**: Microsoft STL, `<xhash>` (the unordered containers), iterator debugging
 - **Bug ID**: Issue #6597 (related: [#1035](https://github.com/microsoft/STL/issues/1035))
 - **Reported**: 2026-12-04 17:49 UTC by liwei-cpp
-- **Last modified upstream**: 2026-12-04 17:49 UTC (checked 2026-12-04)
+- **Last modified upstream**: 2026-12-04 17:49 UTC (checked 2026-12-05)
 - **Current status**: `Open` — just filed; no labels, assignee or comments yet.
 
 [中文](#中文) | [English](#english)
@@ -19,7 +19,7 @@
 
 ### 当前状态
 
-`Open`，刚提交，尚无标签、指派人或评论（2026-12-04 核对）。后续以上游链接为准：<https://github.com/microsoft/STL/issues/6597>。
+`Open`，刚提交，尚无标签、指派人或评论（2026-12-05 核对）。后续以上游链接为准：<https://github.com/microsoft/STL/issues/6597>。
 
 ### Bug 描述
 
@@ -44,7 +44,7 @@
 
 **未规避；只影响调试构建。**
 
-- 受影响的是 `prefix_tree` 节点的 `children` 与 `lru_cache` 的哈希表：在 `_ITERATOR_DEBUG_LEVEL` 不为 0 的构建里，构造或移动它们时代理分配失败，进程终止而非抛出 `bad_alloc`。release 构建不分配代理，不受影响。
+- 受影响的是库里所有的无序容器：`locale` 的 facet 表、`ori_facet_buf` 的 facet 缓存、`messages` 的词典与 domain 目录表、`prefix_tree` 节点的 `children`、`lru_cache` 的哈希表等。在 `_ITERATOR_DEBUG_LEVEL` 不为 0 的构建里，构造或移动它们时代理分配失败，进程终止而非抛出 `bad_alloc`。release 构建不分配代理，不受影响。这件事只记在这里，各处代码的注释不再逐一写明。
 - 只要用 `unordered_map` 就绕不开，库里不做规避。
 - 用例 `LruCacheAllocFailure.AFailedMoveConstructionLeavesTheSourceIntact` 在迭代器调试下跳过，原因即此。上游修复后，可在带修复的版本上去掉跳过。
 
@@ -58,7 +58,7 @@
 
 ### Current status
 
-`Open`, just filed; no labels, assignee or comments yet (checked 2026-12-04). The upstream link is authoritative from here on: <https://github.com/microsoft/STL/issues/6597>.
+`Open`, just filed; no labels, assignee or comments yet (checked 2026-12-05). The upstream link is authoritative from here on: <https://github.com/microsoft/STL/issues/6597>.
 
 ### Bug description
 
@@ -83,6 +83,6 @@ For the unordered containers the `noexcept` is only on the internal `_Hash_vec`:
 
 **Not worked around; only debug builds are affected.**
 
-- Affected are the `children` of a `prefix_tree` node and the map of an `lru_cache`: in a build whose `_ITERATOR_DEBUG_LEVEL` is not 0, constructing or moving them ends the process when the proxy allocation fails, instead of throwing `bad_alloc`. Release builds allocate no proxy and are not affected.
+- Affected is every unordered container in the library: the facet tables of `locale`, the facet caches of `ori_facet_buf`, the dictionaries and domain directory table of `messages`, the `children` of a `prefix_tree` node, the map of an `lru_cache`, and so on. In a build whose `_ITERATOR_DEBUG_LEVEL` is not 0, constructing or moving them ends the process when the proxy allocation fails, instead of throwing `bad_alloc`. Release builds allocate no proxy and are not affected. This is recorded here only; the comments at each use do not repeat it.
 - Anything using `unordered_map` runs into it, so the library does not work around it.
 - The case `LruCacheAllocFailure.AFailedMoveConstructionLeavesTheSourceIntact` is skipped under iterator debugging for this reason. Once upstream is fixed, the skip can go for the versions with the fix.
