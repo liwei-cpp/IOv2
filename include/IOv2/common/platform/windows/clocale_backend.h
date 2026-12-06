@@ -104,6 +104,9 @@ struct windows_clocale
     _locale_t    loc = nullptr;
     std::wstring all_name;     // _wsetlocale(LC_ALL) after switching to it: rebuilds the locale
     std::string  ctype_name;   // LC_CTYPE's name as the CRT takes it back: what ctype_name() reports
+    // For a "Language_Country" name the CRT may report a neutral name ("en", not "en-US"), as the
+    // thread's history has it. NLS gives a neutral the data of its default specific locale, the
+    // one the CRT matched by country, so the results do not change.
     std::wstring ctype_bcp47;  // LC_CTYPE's BCP-47 name ("en-US") for the NLS APIs; empty for "C"
     std::wstring collate_bcp47;   // LC_COLLATE's, likewise
     std::wstring time_bcp47;      // LC_TIME's, likewise
