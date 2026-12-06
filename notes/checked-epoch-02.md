@@ -298,10 +298,10 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
 
 六名审查员分文件并行，方法同第二轮；Windows 的结论用 clang-cl + xwin 的真实静态 UCRT 与 MSVC STL 在 Wine 下运行，
 macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与本机编出的 macOS 分支。确认问题 6 条、存疑 8 条，报告在仓库
-根目录 `issues.md`，已处理的移入本节后即从报告中删去。问题 1、6 修在 PR #605（条目 42、43），同一 PR 补了两条测试缺口的
+根目录 `issues.md`，已处理的移入本节后即从报告中删去，全部处理完后报告随之删除。问题 1、6 修在 PR #605（条目 42、43），同一 PR 补了两条测试缺口的
 用例；问题 2、3 见条目 44、45，问题 4、5 见条目 53、54；存疑 8、7、4 见条目 55–57，存疑 1 见条目 58，存疑 2、3 见条目
 59、60，存疑 5、6 见条目 61、62。「顺带看到」里 macOS `"UTF-8"` 的两条见条目 63，NOMINMAX 一条见条目 64，`timeio.h`
-一条见条目 65。确认无误的部分见条目 46–52。
+一条见条目 65，MSVC STL 一条见条目 66，Windows 中性名一条见条目 67。确认无误的部分见条目 46–52。
 
 ### 已修复
 
@@ -535,6 +535,35 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     第一个纪元格式读过 `TE` 才失败；解析完 stamp 仍能回滚到创建处）、`AnEraYearFailsThroughASinglePassStampPassedIn`
     （钉住单趟 stamp 抛 `stream_error`）；改动前的头文件上前者失败。两条原有用例的注释不再说所有迭代器都经包装。
     CHANGELOG 在「变更」记两条（`%EY` 与 `iterator_concept`）。
+66. **MSVC STL 调试构建下，构造无序容器时代理分配失败即 `terminate()`**（「顺带看到」里 MSVC STL 一条；不是 IOv2 的问题）：
+    已报 microsoft/STL#6597，记录在 `notes/upstream-bugs/msvc-stl-debug-unordered-proxy-terminate.md`。原先待定的是
+    `lru_cache` 移动构造上方的注释（"MSVC STL 在默认构造里分配，失败时 val 不变"）要不要补一句"迭代器调试下这次分配失败
+    会终止进程"。不补：用无序容器的不止 `lru_cache`，还有 `locale` 的 facet 表、`ori_facet_buf` 的 facet 缓存、`messages`
+    的词典与 domain 目录表、`prefix_tree` 的节点，只在一处写既不全，也难维护。上游记录「IOv2 的处理」一节原先只列
+    `prefix_tree` 与 `lru_cache`，改为库里所有的无序容器，并写明此事只记在那里。代码不改。
+67. **Windows 把"语言_国家"名字解析成中性 locale，BCP-47 名随线程历史而变：无害，只补注释**（「顺带看到」里 Windows 中性
+    名一条）：从未设过 locale 的线程 `_wsetlocale(LC_ALL, L"English_United States.1252")` 后，`___lc_locale_name_func()`
+    报中性的 `en`，`German_Germany.1252`、`Japanese_Japan.932` 同样得 `de`、`ja`；线程先设过 `""`、且用户缺省展开成同一个
+    名字时，命中 UCRT `_expandlocale` 的每线程缓存才报 `en-US`。原因是 UCRT 按 `EnumSystemLocalesEx` 的顺序取第一个英文
+    语言名与英文国家名都对得上的 locale，中性的 `en` 排在 `en-US` 前，且报的国家也是 United States。Windows 后端把这三个
+    名字存为 `ctype_bcp47`、`collate_bcp47`、`time_bcp47`，交给 `LCMapStringEx`、`CompareStringEx` 与 `GetLocaleInfoEx`，
+    所以同一个 CRT 名字建出的 locale，名字会在 `en` 与 `en-US` 之间变。真机探针（windows-latest 与 windows-2022，`/MT`
+    与 `/MD` 得到的名字逐个相同）：枚举所有特定 locale，拼成"英文语言名_英文国家名.ANSI 代码页"（分别为 606、575 个），
+    在新线程里设置，有 262、250 个落到中性名；每个中性名与它所来自的特定 locale 比较 IOv2 实际做的调用：BMP 每个代码单元
+    带 `LCMAP_LINGUISTIC_CASING` 的大小写映射、83137 个字符串（BMP 单字符、ASCII 二三字母组合与若干合成序列）的排序键与
+    相邻两串的 `CompareStringEx`、timeio 读的 42 项 `GetLocaleInfoEx`，结果全部相同，中性名的调用也一次都没失败，
+    `ResolveLocaleName` 换出的就是原来的特定 locale（下述 `Ewe-Togo` 除外）。道理是 UCRT 只在中性 locale 报的国家与所求
+    相同时才选中它，即其默认地区就是所求的国家，而 NLS 给中性 locale 的正是其默认特定 locale 的数据。IOv2 存下的名字在
+    所有 ASCII 名字上都与 CRT 报的相同（579、550 个）；`English_United States.1252` 在新线程得 `en`、先设过 `""` 的线程得
+    `en-US`，CRT 与 IOv2 一致。结论：不改代码，Windows 后端在这三个成员前补注释。`ctype_name()` 报 CRT 的旧式名字，
+    `clocale_readable_ctype_name` 在同一线程里重设后比较，都不受影响。审查记录 OK-5 里"真机是否同样"一项：同样。不报上游：
+    没有违反任何文档。探针顺带看到 UCRT 自己的三处怪处，IOv2 照 CRT 行事、不改：英文语言名只有三个字母的
+    （`Ewe_Ghana`、`Asu_Tanzania`、`Edo_Nigeria`、`Luo_Kenya`、`Rwa_Tanzania`）被拒，`Ewe_Togo.utf8` 却被接受、BCP-47 名报
+    `Ewe-Togo`，NLS 把它当作自定义 locale，给的是英文星期名与 `MM/dd/yyyy` 之类的不变 locale 数据，CRT 自己的
+    `strftime` 用的也是这份；国家名带 `.`、`,`、`&` 的（`St. Lucia`、`U.S. Virgin Islands` 等）被拒，只能用 BCP-47 名；
+    `Invariant Language_Invariant Country.1252` 三个名字都报空串，IOv2 按 `"C"` 做大小写与排序、timeio 读不变 locale，
+    没人这样用，不处理。条目里另记的 Wine 局限（Wine 11 的 `__std_tzdb_get_sys_info` 是未实现的桩，`/MD` 编的 iov2.dll
+    在 Wine 下要 `-DIOV2_HAS_CHRONO_TZDB=0`）与 IOv2 无关，已有 Wine Bug 59226，不另报。
 
 ### 补上的用例
 
@@ -592,9 +621,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
   Wine 逐行一致，修后只在 Wine 上跑过。
 - `sing_temp` 单例落在插件里、插件卸载后悬空的 macOS 一半：dyld 弱定义绑定到别的映像时记动态引用（`Loader.cpp:3075–3079`），
   读码预期与 glibc 一样不可触发，未上真机。
-- Windows：Wine 下同一个 CRT 名字的 BCP-47 名随线程先前是否设过 `""` 而为 `en-US` 或 `en`（`_expandlocale` 的每线程缓存）；
-  真机若也如此，交给 NLS 的 `ctype_bcp47` 等会随构造时的线程历史而变。UTF-8 线程（清单 `activeCodePage`）下"每种线程
-  locale × 每个名字"的矩阵也没在真机跑。
+- Windows：UTF-8 线程（清单 `activeCodePage`）下"每种线程 locale × 每个名字"的矩阵没在真机跑。
 - `clocale_widen_name` 在 `INT_MAX`、`INT_MAX + 1` 字节的名字上只做了逐行核对，需内存充裕的机器实跑。
 - `stamp_input_iterator` 第三特化的约束偏序在 cl.exe 前端上是否同样不二义。
 - 条目 44 在 macOS 上只核对了代码：Apple libpthread 按 POSIX 逆序执行 prepare、顺序执行 parent 与子进程回调，钉住改为三个
@@ -608,12 +635,11 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
   `_LIBCPP_HAS_EXPERIMENTAL_TZDB` 是否仍在。
 - pthread 对象放在堆上的平台（FreeBSD libthr）上，`construct_at` 不先析构会泄漏旧对象，`recursive_mutex` 重建可因 ENOMEM
   抛出（第二轮 M4 的 UB 由此可达）；不在支持平台之列，若将来支持 BSD 再看。
-- MSVC STL 在 `_ITERATOR_DEBUG_LEVEL != 0` 时于 noexcept 构造里分配容器代理（`unordered_map` 的 `_Hash_vec`、`vector()`），
-  分配失败即 terminate；`prefix_tree`、`lru_cache` 只要还用 `unordered_map` 就绕不开。是否向 microsoft/STL 报告，未查重。
 - 第二轮「未覆盖」里 io/cvt 层的两项（其它设备与转换器的末尾误报、数值等提取遇 `eof_error` 时的稳健性）不在本轮范围，
-  仍有效；其余各项本轮都有去向，见 `issues.md`「未覆盖线索的处理」。
+  仍有效；其余各项本轮都有去向，已在第二轮「未覆盖」里删去或改写。
 - 方法提示：Windows `/MT` 下要让 UCRT 内部的分配失败，可在探针里定义 `_malloc_base`/`_calloc_base`/`_realloc_base`，顶替
   libucrt.lib 中各自独立的同名成员；逐 k 扫描放在一个进程里（每个 k 一个新线程、`__try/__except` 接访问冲突），比逐进程快
   几倍。MSVC 调试构建（`/MTd`）在分配失败注入下会因 STL 自己的代理分配而终止，release 与调试要分开跑。Wine 11 的
   `msvcp140_atomic_wait.dll` 里 `__std_tzdb_*` 是未实现的桩，`/MD` 编的共享库要 `-DIOV2_HAS_CHRONO_TZDB=0` 才能在 Wine 下
-  初始化；Wine 报中性 BCP-47 名，比较 `*_bcp47` 的探针在 Wine 下不稳定。
+  初始化；"语言_国家"名字的 BCP-47 名真机与 Wine 都可能是中性名、随线程先前设过的 locale 而变（条目 67），比较 `*_bcp47`
+  的探针要在新线程里做。
