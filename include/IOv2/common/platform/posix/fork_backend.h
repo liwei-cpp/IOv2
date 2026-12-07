@@ -4,13 +4,13 @@
 /**
  * @file fork_backend.h
  * @lang{ZH}
- * 登记 `fork()` 回调的 POSIX 后端：`pthread_atfork`，进程号取自 `getpid()`。macOS 上
- * header-only 模式下，先把回调所在的映像钉住。
+ * 登记 `fork()` 回调的 POSIX 后端：`pthread_atfork`，进程号取自 `getpid()`，fork 标记页在
+ * Linux 上用 `MADV_WIPEONFORK`。macOS 上 header-only 模式下，先把回调所在的映像钉住。
  * @endif
  * @lang{EN}
  * POSIX backend for registering `fork()` handlers: `pthread_atfork`, with the process id
- * from `getpid()`. On macOS in header-only mode the images holding the handlers are pinned
- * first.
+ * from `getpid()` and, on Linux, a fork mark page from `MADV_WIPEONFORK`. On macOS in
+ * header-only mode the images holding the handlers are pinned first.
  * @endif
  */
 
@@ -18,8 +18,18 @@
 
 #include <IOv2/common/iov2_export.h>
 
+#include <cstddef>
+
 #include <pthread.h>
 #include <unistd.h>
+
+#if defined(__linux__)
+#include <sys/mman.h>
+
+#if !defined(MADV_WIPEONFORK)
+#define MADV_WIPEONFORK 18 // Linux 4.14; older C libraries' headers lack the name
+#endif
+#endif
 
 #if defined(__APPLE__) && !defined(IOV2_SHARED)
 #include <cstdint>
@@ -125,5 +135,37 @@ inline int register_fork_handlers(void (*prepare)(), void (*parent)(), void (*ch
 inline long current_process_id() noexcept
 {
     return static_cast<long>(::getpid());
+}
+
+// A page the kernel fills with zeros in the child of every fork (Linux 4.14 and later), or
+// null where there is none. Some emulators (qemu's user mode) accept any madvise() and do
+// nothing, so an advice no kernel knows has to be refused first, as BoringSSL checks it.
+inline void* make_fork_mark() noexcept
+{
+#if defined(__linux__)
+    const long page_size = ::sysconf(_SC_PAGESIZE);
+    if (page_size <= 0)
+        return nullptr;
+    const auto size = static_cast<std::size_t>(page_size);
+    void* page = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (page == MAP_FAILED)
+        return nullptr;
+    if (::madvise(page, size, -1) == 0 || ::madvise(page, size, MADV_WIPEONFORK) != 0)
+    {
+        ::munmap(page, size);
+        return nullptr;
+    }
+    return page;
+#else
+    return nullptr;
+#endif
+}
+
+// Gives back a page make_fork_mark() returned.
+inline void drop_fork_mark([[maybe_unused]] void* page) noexcept
+{
+#if defined(__linux__)
+    ::munmap(page, static_cast<std::size_t>(::sysconf(_SC_PAGESIZE)));
+#endif
 }
 }

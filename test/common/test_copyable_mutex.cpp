@@ -25,6 +25,10 @@
 #include <unistd.h>
 #endif
 
+#if IOV2_TEST_LINUX_GLIBC
+#include <sched.h>
+#endif
+
 using namespace IOv2;
 
 // ---------------------------------------------------------------------------
@@ -480,6 +484,60 @@ TEST(CopyableMutex, AnEarlyChildHandlerInAGrandchildGetsPastARebuildUnderWayAtFo
         bool got = false;
         while_another_thread_holds(refresh, [](auto& r) { r.lock(); }, [](auto& r) { r.unlock(); }, [&] {
             got = child_gets_through([] { return g_early_saw_a_fork_pending && g_early_locked; });
+        });
+        return got;
+    }, 10000));
+#else
+    GTEST_SKIP() << "needs fork(), glibc's constructor priorities and header-only mode";
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// 10. fork 进另一个 PID 命名空间时，子进程号可能与父进程相同：1 号进程 unshare(CLONE_NEWPID)
+//     后 fork，子进程是新命名空间里的 1 号。早先 IOv2 以"进程号与 prepare 回调记下的不同"认出
+//     还没跑 IOv2 子进程回调的子进程，在这里认不出，第 9 节的早登记回调就卡在别的线程持有的锁上。
+//     现在 Linux 上以 MADV_WIPEONFORK 的标记页来认。测试先进新的用户与 PID 命名空间，在其 1 号
+//     进程里起持锁的线程、再进一层 PID 命名空间后 fork（unshare(CLONE_NEWPID) 之后内核不许再起
+//     线程）；造不出这样的环境（不许非特权用户命名空间）就跳过。
+// ---------------------------------------------------------------------------
+#if IOV2_TEST_LINUX_GLIBC && !defined(IOV2_SHARED)
+namespace
+{
+    // In a child, enters a user and a PID namespace and forks process 1 of it, which runs
+    // `in_pid1`. True when `in_pid1` returned true within `timeout_ms`.
+    template <typename F>
+    bool in_a_process_1(F in_pid1, int timeout_ms)
+    {
+        return child_gets_through([&] {
+            if (::unshare(CLONE_NEWUSER | CLONE_NEWPID) != 0)
+                return false;
+            return child_gets_through([&] { return ::getpid() == 1 && in_pid1(); }, timeout_ms - 1000);
+        }, timeout_ms);
+    }
+
+    // In process 1 of a PID namespace: enters another, so that the next child is process 1 of
+    // that one, and forks it as child_gets_through does.
+    template <typename F>
+    bool fork_a_child_with_the_same_id(F in_child, int timeout_ms)
+    {
+        return ::unshare(CLONE_NEWPID) == 0
+            && child_gets_through([&] { return ::getpid() == 1 && in_child(); }, timeout_ms);
+    }
+}
+#endif
+
+TEST(CopyableMutex, AnEarlyChildHandlerTakesALockAnotherThreadHeldWhenTheChildHasItsParentsId)
+{
+#if IOV2_TEST_LINUX_GLIBC && !defined(IOV2_SHARED)
+    if (!in_a_process_1([] { return fork_a_child_with_the_same_id([] { return true; }, 3000); }, 5000))
+        GTEST_SKIP() << "cannot enter user and PID namespaces here";
+
+    copyable_mutex<std::mutex> m;
+    EXPECT_TRUE(in_a_process_1([&] {
+        const early_lock_scope scope(m);
+        bool got = false;
+        while_another_thread_holds(m, [](auto& x) { x.lock(); }, [](auto& x) { x.unlock(); }, [&] {
+            got = fork_a_child_with_the_same_id([] { return g_early_saw_a_fork_pending && g_early_locked; }, 3000);
         });
         return got;
     }, 10000));
