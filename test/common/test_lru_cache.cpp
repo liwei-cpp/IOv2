@@ -628,3 +628,55 @@ TEST_F(LruCacheFaultInjection, ALargeCacheStaysConsistentWhenARehashThrows)
     }
 }
 
+// A full cache evicts, and the MSVC STL's erase by key calls == under a noexcept that only looks
+// at the hash: an == throwing there used to end the process instead of reaching the rollback.
+// The eviction now finds the item first and erases it by iterator. Whichever comparison throws,
+// the new key is not left in and the capacity holds.
+template <typename Key, typename Arm>
+static void put_into_a_full_cache_failing_each_comparison(Arm arm_key)
+{
+    for (const bool use_put : {true, false})
+    {
+        bool went_through = false;
+        for (int n = 1; !went_through && n <= 100; ++n)
+        {
+            SCOPED_TRACE(std::string(use_put ? "put" : "try_put") + ", comparison #" + std::to_string(n));
+            lru_cache<Key, int, 2> cache;
+            cache.put({1}, 10);
+            cache.put({2}, 20);
+
+            arm_key(n);
+            try
+            {
+                if (use_put)
+                    cache.put({3}, 30);
+                else
+                    (void)cache.try_put({3}, 30);
+                went_through = true;
+            }
+            catch (const std::runtime_error&) {}
+            arm_key(-1);
+
+            const auto present = [&](int k) { return cache.get({k}).has_value() ? 1 : 0; };
+            EXPECT_EQ(present(3), went_through ? 1 : 0);
+            EXPECT_LE(present(1) + present(2) + present(3), 2);
+
+            // Still a working cache of two.
+            cache.put({4}, 40);
+            cache.put({5}, 50);
+            EXPECT_EQ(present(1) + present(2) + present(3) + present(4) + present(5), 2);
+            EXPECT_EQ(cache.get({5}).value_or(-1), 50);
+        }
+        EXPECT_TRUE(went_through);
+    }
+}
+
+TEST_F(LruCacheFaultInjection, AnEqualityThrowingWhileFullIsRolledBack)
+{
+    put_into_a_full_cache_failing_each_comparison<EqThrowingKey>([](int n) { arm_eq(n); });
+}
+
+TEST_F(LruCacheFaultInjection, AConversionThrowingWhileFullIsRolledBack)
+{
+    put_into_a_full_cache_failing_each_comparison<ConvThrowingKey>([](int n) { arm_conv(n); });
+}

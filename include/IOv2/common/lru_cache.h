@@ -235,10 +235,7 @@ public:
         try
         {
             if (m_cache_list.size() > Capacity)
-            {
-                m_cache_map.erase(m_cache_list.back().first);
-                m_cache_list.pop_back();
-            }
+                evict_lru();
             m_cache_map.insert({m_cache_list.front().first, m_cache_list.begin()});
         }
         catch (...)
@@ -292,10 +289,7 @@ public:
         try
         {
             if (m_cache_list.size() > Capacity)
-            {
-                m_cache_map.erase(m_cache_list.back().first);
-                m_cache_list.pop_back();
-            }
+                evict_lru();
             m_cache_map.insert({m_cache_list.front().first, m_cache_list.begin()});
         }
         catch (...)
@@ -328,6 +322,17 @@ private:
             if (m_cache_map.empty())
                 m_cache_map.reserve(Capacity);
         }
+    }
+
+    // Drops the least recently used item, which is always in the map. It is found first and erased
+    // by iterator: the MSVC STL's erase by key on a map of unique keys is noexcept whenever the
+    // hash is, though it calls == as well, so an == throwing there would end the process. find()
+    // lets the exception through to the rollback, with nothing changed; erase by iterator calls
+    // no ==, and the MSVC STL hashes there before it changes anything.
+    void evict_lru()
+    {
+        m_cache_map.erase(m_cache_map.find(m_cache_list.back().first));
+        m_cache_list.pop_back();
     }
 
     // Takes the new item back off the list. Should the insert have rehashed the map and the MSVC
