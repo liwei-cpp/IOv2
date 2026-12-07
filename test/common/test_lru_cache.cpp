@@ -68,6 +68,31 @@ namespace
             return val == other.val;
         }
     };
+
+    // Fault injection: == is noexcept, but yields a class whose conversion to bool throws on the
+    // throw_at-th call. Hashing puts every key in one bucket, as for EqThrowingKey.
+    struct ConvThrowingKey
+    {
+        int val;
+        static inline int conv_count = 0;
+        static inline int throw_at = -1;
+
+        struct result
+        {
+            bool v;
+            operator bool() const
+            {
+                if (throw_at != -1 && ++conv_count >= throw_at)
+                    throw std::runtime_error("Simulated conversion failure");
+                return v;
+            }
+            bool operator!() const { return !static_cast<bool>(*this); }
+        };
+
+        // A rewritten != needs an == that yields bool, so != is spelled out.
+        result operator==(const ConvThrowingKey& other) const noexcept { return {val == other.val}; }
+        result operator!=(const ConvThrowingKey& other) const noexcept { return {val != other.val}; }
+    };
 }
 
 template <>
@@ -93,6 +118,14 @@ struct std::hash<EqThrowingKey>
 {
     std::size_t operator()(const EqThrowingKey&) const noexcept { return 0; }
 };
+
+template <>
+struct std::hash<ConvThrowingKey>
+{
+    std::size_t operator()(const ConvThrowingKey&) const noexcept { return 0; }
+};
+
+static_assert(IOv2::unordered_key<ConvThrowingKey>);
 
 TEST(LruCache, Basic)
 {
@@ -316,8 +349,8 @@ TEST(LruCache, MoveAssignmentOverAFilledCacheLeavesBothUsable)
 class LruCacheFaultInjection : public ::testing::Test
 {
 protected:
-    void SetUp() override { arm(-1); arm_hash(-1); arm_eq(-1); }
-    void TearDown() override { arm(-1); arm_hash(-1); arm_eq(-1); }
+    void SetUp() override { arm(-1); arm_hash(-1); arm_eq(-1); arm_conv(-1); }
+    void TearDown() override { arm(-1); arm_hash(-1); arm_eq(-1); arm_conv(-1); }
 
     static void arm(int throw_at)
     {
@@ -337,6 +370,12 @@ protected:
         EqThrowingKey::throw_at = throw_at;
     }
 
+    static void arm_conv(int throw_at)
+    {
+        ConvThrowingKey::conv_count = 0;
+        ConvThrowingKey::throw_at = throw_at;
+    }
+
     // A cache of 16 holds keys 1-8, and putting key 9 fails at its n-th hash (or ==) for
     // n = 1, 2, ... until the put goes through. A failed put must leave 1-8 in and 9 out, and the
     // cache must then fill up to 16 without losing a key. With moved_from, the cache is one a
@@ -347,8 +386,10 @@ protected:
         const auto arm_key = [](int throw_at) {
             if constexpr (std::is_same_v<Key, HashThrowingKey>)
                 arm_hash(throw_at);
-            else
+            else if constexpr (std::is_same_v<Key, EqThrowingKey>)
                 arm_eq(throw_at);
+            else
+                arm_conv(throw_at);
         };
 
         bool went_through = false;
@@ -498,3 +539,92 @@ TEST_F(LruCacheFaultInjection, AnEqualityThrowingInARehashLosesNoKey)
         for (const bool moved_from : {false, true})
             put_ninth_key_failing_each_call<EqThrowingKey>(use_put, moved_from);
 }
+
+// == is noexcept, but its result's conversion to bool may throw, and the MSVC STL's rehash
+// compares through std::equal_to, which converts inside. The reservation used to look at == alone
+// and leave this key out.
+TEST_F(LruCacheFaultInjection, AConversionThrowingInARehashLosesNoKey)
+{
+    for (const bool use_put : {true, false})
+        for (const bool moved_from : {false, true})
+            put_ninth_key_failing_each_call<ConvThrowingKey>(use_put, moved_from);
+}
+
+// A cache whose hash may throw used to reserve its whole capacity on its first put. Too large a
+// capacity failed that reservation on every put, and the cache stayed empty; at SIZE_MAX the
+// standard libraries' reserve converts 2^64 to size_t, which is undefined. Past a limit, the
+// cache now grows as it fills, as it did before the reservation.
+template <std::size_t Capacity>
+static void expect_a_large_cache_to_work()
+{
+    lru_cache<HashThrowingKey, int, Capacity> cache;
+    for (int k = 1; k <= 100; ++k)
+        cache.put({k}, k * 10);
+    for (int k = 1; k <= 100; ++k)
+        EXPECT_EQ(cache.get({k}).value_or(-1), k * 10) << "key " << k;
+}
+
+TEST(LruCache, AVeryLargeCapacityWithAThrowingHashWorks)
+{
+    expect_a_large_cache_to_work<std::size_t{1} << 40>();
+    expect_a_large_cache_to_work<static_cast<std::size_t>(-1)>();
+}
+
+// A cache past the limit has no reservation, and on the MSVC STL a throw in a rehash clears its
+// map. The rollback then clears the list as well: the cache loses its keys, but none is left as
+// a node the map has lost, to be put again as a duplicate or evicted in place of a live entry.
+// Elsewhere the rehash calls no hash, and the keys stay.
+TEST_F(LruCacheFaultInjection, ALargeCacheStaysConsistentWhenARehashThrows)
+{
+    constexpr std::size_t capacity = (std::size_t{1} << 16) + 1;
+    constexpr int cap = static_cast<int>(capacity);
+
+    for (const bool use_put : {true, false})
+    {
+        bool went_through = false;
+        for (int n = 1; !went_through && n <= 1000; ++n)
+        {
+            SCOPED_TRACE(std::string(use_put ? "put" : "try_put") + ", hash #" + std::to_string(n));
+            lru_cache<HashThrowingKey, int, capacity> cache;
+            for (int k = 1; k <= 8; ++k)
+                cache.put({k}, k * 10);
+
+            arm_hash(n);
+            try
+            {
+                if (use_put)
+                    cache.put({9}, 90);
+                else
+                    (void)cache.try_put({9}, 90);
+                went_through = true;
+            }
+            catch (const std::runtime_error&) {}
+            arm_hash(-1);
+
+            const auto present = [&](int k) { return cache.get({k}).has_value(); };
+            int held = 0;
+            for (int k = 1; k <= 8; ++k)
+                held += present(k) ? 1 : 0;
+            EXPECT_TRUE(held == 0 || held == 8) << held << " of keys 1-8 held";
+            EXPECT_EQ(present(9), went_through);
+            if (went_through)
+                continue;
+
+            // Fill the cache with keys 1 to cap. An orphaned node would be evicted on the way,
+            // and take the live entry of its key with it.
+            for (int k = 1; k <= cap; ++k)
+                cache.put({k}, k);
+            int missing = 0;
+            for (int k = 1; k <= cap; ++k)
+                missing += cache.get({k}) == k ? 0 : 1;
+            EXPECT_EQ(missing, 0);
+
+            // Still a cache of cap: one more key evicts the least recently used, key 1.
+            cache.put({cap + 1}, 0);
+            EXPECT_FALSE(present(1));
+            EXPECT_TRUE(present(2));
+        }
+        EXPECT_TRUE(went_through);
+    }
+}
+

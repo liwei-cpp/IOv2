@@ -195,7 +195,9 @@ public:
      * @param value 值
      * @return 如果插入了新项返回 true，如果键已存在返回 false
      * @note 插入新项时若抛出异常（拷贝键或值、哈希、比较、分配内存），新项不会留在缓存里，缓存仍
-     *       一致且不超过容量；缓存已满时，最久未使用的项可能已被驱逐。
+     *       一致且不超过容量；缓存已满时，最久未使用的项可能已被驱逐。例外：在 MSVC STL 上，
+     *       Capacity 大于 65536 且键的哈希或比较可能抛出时，哈希表扩容中途抛出会清空整个缓存
+     *       （缓存仍一致、可用）。
      * @endif
      *
      * @lang{EN}
@@ -210,7 +212,9 @@ public:
      * @note If inserting a new item throws (copying the key or value, hashing, comparing,
      *       allocating), the item is not left in the cache, which stays consistent and within
      *       its capacity; when the cache was full, the least recently used item may have been
-     *       evicted.
+     *       evicted. The exception: on the MSVC STL, with a Capacity above 65536 and a key whose
+     *       hash or comparison may throw, a throw while the map grows empties the whole cache
+     *       (which stays consistent and usable).
      * @endif
      */
     [[nodiscard]] bool try_put(key_param_type key, val_param_type value)
@@ -239,7 +243,7 @@ public:
         }
         catch (...)
         {
-            m_cache_list.pop_front();
+            roll_back_insert();
             throw;
         }
 
@@ -296,25 +300,46 @@ public:
         }
         catch (...)
         {
-            m_cache_list.pop_front();
+            roll_back_insert();
             throw;
         }
     }
 
 private:
+    // Up to this capacity, a cache whose hash or == may throw reserves its buckets up front, a
+    // table of some hundreds of KiB at most. Past it, reserving would take memory in proportion to
+    // the capacity before anything is cached, or fail on every put; at SIZE_MAX, the standard
+    // libraries' reserve converts 2^64 to size_t, which is undefined.
+    static constexpr std::size_t reserve_limit = std::size_t{1} << 16;
+
     // Called before an insert changes anything. The MSVC STL's rehash hashes and compares every
     // key again, and clears the whole map should either throw; an empty map rehashes without
     // them. Reserved while empty, the map never rehashes again: an insert follows its eviction,
     // so the map holds at most Capacity items, and its buckets only grow, or move with the items.
-    // A clear() or a copy added later must keep that.
+    // A clear() or a copy added later must keep that. The comparison is taken as the map takes it,
+    // through std::equal_to, whose conversion of the result to bool may throw on its own.
+    // A cache past reserve_limit grows its map as it fills; roll_back_insert() covers it.
     void reserve_if_hash_may_throw()
     {
-        if constexpr (!std::is_nothrow_invocable_v<const typename map_type::hasher&, const TK&> ||
-                      !noexcept(std::declval<const TK&>() == std::declval<const TK&>()))
+        if constexpr (Capacity <= reserve_limit &&
+                      (!std::is_nothrow_invocable_v<const typename map_type::hasher&, const TK&> ||
+                       !noexcept(static_cast<bool>(std::declval<const TK&>() == std::declval<const TK&>()))))
         {
             if (m_cache_map.empty())
                 m_cache_map.reserve(Capacity);
         }
+    }
+
+    // Takes the new item back off the list. Should the insert have rehashed the map and the MSVC
+    // STL cleared it, the list is cleared too: the cache loses what it held, but no node is left
+    // without its map entry, to be put again as a duplicate or evicted in place of a live entry.
+    // An eviction or insert that throws otherwise leaves the map matching the list once the new
+    // item is off it.
+    void roll_back_insert() noexcept
+    {
+        m_cache_list.pop_front();
+        if (m_cache_map.size() != m_cache_list.size())
+            m_cache_list.clear();
     }
 
     list_type m_cache_list;
