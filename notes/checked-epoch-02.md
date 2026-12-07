@@ -649,7 +649,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 ## 第四轮（2026-12-05 至 12-06，基于 `6114b0df`）：`common/`
 
 六名审查员分文件并行，方法同第三轮。确认问题 11 条、存疑 9 条，报告在仓库根目录 `issues.md`，已处理的移入本节后即从报告中
-删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 与存疑 E S-1 见条目 70。
+删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 与存疑 E S-1 见条目 70，三者修在 PR #616；问题 3 见条目 71，修在 PR #617。
 
 ### 已修复
 
@@ -692,3 +692,25 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     通过；g++、clang 改前改后都通过。上游：microsoft/STL 的 issue、PR 里没有现成报告（`_Noexcept_heterogeneous_erasure`、
     erase 加 noexcept/key_eq/terminate 等关键词，2026-12-07），已报 microsoft/STL#6601（真机 cl 19.52、19.44 上复现，见
     `upstream-bugs/msvc-stl-unique-erase-noexcept-key-eq.md`），报告的存疑 E S-1 随之了结。
+71. **fork 进另一个 PID 命名空间时子进程号可能与父进程相同，条目 44 的补做被跳过**（问题 3）：条目 44 让比 IOv2 早登记的子进程
+    回调加锁时先替 IOv2 的子进程回调做事，以"进程号与 prepare 回调记下的 `forker` 不同"认出这样的子进程。`getpid()` 报的是调用者
+    所在 PID 命名空间里的号；父进程 `unshare(CLONE_NEWPID)`（或 `setns`）后 fork 的子进程落在新命名空间、从 1 号起分配，父进程的
+    号不变，两者可以相等：1 号进程（容器的 init）`unshare` 后 fork 的第一个子进程必然如此，父进程在自己的命名空间里是 2 号、新
+    命名空间里第二个进程也是 2 号时同样。这时子进程把自己当作 fork 中的父进程，条目 44 修好的两种情形重现：fork 时别的线程持有
+    的锁让早登记的回调永久阻塞；早登记的回调持有的锁被 IOv2 的子进程回调判为过期，子进程里别的线程原地重建并拿到它，互斥失效。
+    改为：Linux 上第一次 fork 的 prepare 回调映射一页私有匿名内存并加 `MADV_WIPEONFORK`（Linux 4.14 起，内核在子进程里把它清零），
+    每次 prepare 回调写 1，IOv2 的子进程回调（或替它做事的 `catch_up`）写回 1；`forking` 不为零且标记为 0 即是还没补做的子进程。
+    先以 `madvise(-1)` 确认 `madvise` 会拒绝不认识的参数，再信 `MADV_WIPEONFORK` 的成功（qemu 的用户态模拟接受任何 `madvise` 且什么
+    都不做），做法同 BoringSSL。建不成（内核太老、非 Linux、映射失败，记下 `no_mark` 后不再尝试）就照旧比进程号；两个线程同时第一
+    次 fork 时以 CAS 留下一页、交还另一页。这样可能出的错只有"子进程把自己当作父进程"，即退回改前的行为，不会让父进程把自己当作
+    子进程、在父进程里加代数（那会让正被持有的锁失效，比原问题更糟）——这也是没采用 LibreSSL 式"1 号进程一律当作 fork 过"的原因。
+    报告的另一方案（prepare 记 `/proc/self/ns/pid` 的 inode、进程号相等时再比）依赖 `/proc`，而这个问题恰出在容器与沙箱里，那里
+    `/proc` 可能没有挂载或看不见子进程，未采用；OpenSSL 对同一情形只在 RAND(7) 里写明（2026-11），未改代码。加锁的快路径不变；
+    父进程里 fork 进行期间的慢路径由一次 `getpid()` 换成一次内存读。类注释的承诺补上唯一的例外（Linux 4.14 以前、fork 进另一个
+    PID 命名空间且子进程号恰与父进程相同）；CHANGELOG 不另记，改写条目 44 那条（c45185e7 未发布）。用例
+    `CopyableMutex.AnEarlyChildHandlerTakesALockAnotherThreadHeldWhenTheChildHasItsParentsId`：先进新的用户与 PID 命名空间，在
+    其 1 号进程里起持锁的线程、再进一层 PID 命名空间后 fork，子进程也是 1 号，查第 9 节的早登记回调拿得到锁（`unshare(CLONE_NEWPID)`
+    之后内核不许再起线程，所以线程要先起）；造不出这样的环境就跳过（Ubuntu 24.04 的 AppArmor 默认不许非特权用户命名空间，CI 上
+    多半跳过）。本机 g++、clang：改前的头文件与"标记页建不成"的突变都在子进程卡死、3 秒后被杀；改后通过。Windows（clang-cl + xwin）
+    照常编译，fork 用例跳过。审查记录的 D 探针 `p2_pidns` 的 S2（`try_lock` 判过期）未单独做成用例：S1 卡死与 S2 失效出自同一个
+    判据。

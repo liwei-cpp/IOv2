@@ -40,7 +40,7 @@ MSVC STL 给 `erase(const key_type&)` 与 C++23 的异构 `erase(K&&)` 加了"�
 
 ### IOv2 的处理
 
-**已规避，用户不受影响**（提交 7d94a7c5）。
+**已规避，用户不受影响**（PR #616）。
 
 - 受影响的是 `lru_cache`：驱逐用 `erase(key)`，键的 hash 为 noexcept、`==` 可能抛出时，驱逐里 `==` 抛出即进程终止，回滚执行不到，违反 `try_put`/`put` 的 @note。库内两个实例的 `==` 都是 noexcept，触发不了。
 - 规避：驱逐先 `find` 再按迭代器 `erase`（`evict_lru()`）。`find` 不是 noexcept，`==` 在里面抛出即进入回滚；按迭代器的 `erase` 不调 `==`，MSVC 在改动之前先算 hash。
@@ -78,7 +78,7 @@ The suggested fix: require `_Nothrow_compare` for unique keys too, that is, drop
 
 ### What IOv2 does
 
-**Worked around; users are not affected** (commit 7d94a7c5).
+**Worked around; users are not affected** (PR #616).
 
 - `lru_cache` was affected: it evicted with `erase(key)`, so with a key whose hash is `noexcept` and whose `==` may throw, an `==` throwing during an eviction ended the process before the rollback could run, against the @note of `try_put` and `put`. The library's own two instances have a `noexcept` `==`, and cannot reach it.
 - The workaround: the eviction finds the item first and erases it by iterator (`evict_lru()`). `find` is not `noexcept`, so an `==` throwing there reaches the rollback; erase by iterator calls no `==`, and the MSVC STL hashes there before it changes anything.
