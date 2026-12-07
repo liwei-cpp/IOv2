@@ -494,6 +494,41 @@ TEST(ClocaleWrapperWindows, ANarrowNameTheThreadsCodePageForbidsIsRefused)
 #endif
 }
 
+// LC_CTYPE takes EBCDIC code pages (037, 500), and the narrow setlocale converts names with the
+// code page of the thread's LC_CTYPE: asked or tried narrow while the thread was in the locale
+// being named, the name came out in EBCDIC bytes ("English_United States.37" as C5 95 87 ...),
+// and an ASCII candidate was read as EBCDIC, so ctype_name() reported bytes that no thread hands
+// back. Names are asked and tried wide, so it reports the CRT's name in ASCII.
+TEST(ClocaleWrapperWindows, AnEbcdicCodePageIsNamedInAscii)
+{
+#if IOV2_TEST_WINDOWS
+    for (const char* given : {"English_United States.037", "German_Germany.500",
+                              "LC_COLLATE=C;LC_CTYPE=English_United States.037;"
+                              "LC_MONETARY=C;LC_NUMERIC=C;LC_TIME=C"}) {
+        SCOPED_TRACE(given);
+        for (const char* thread_name : {"C", "English_United States.1252"}) {
+            SCOPED_TRACE(thread_name);
+            std::thread([&] {
+                _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+                ASSERT_NE(std::setlocale(LC_ALL, thread_name), nullptr);
+                try {
+                    const clocale_wrapper loc(given);
+                    const std::string name = loc.ctype_name();
+                    EXPECT_TRUE(std::ranges::all_of(name, [](char c) {
+                        return static_cast<unsigned char>(c) < 0x80;
+                    })) << name;
+                    EXPECT_TRUE(name.ends_with(".37") || name.ends_with(".500")) << name;
+                    const clocale_wrapper again(name);
+                    EXPECT_EQ(again.ctype_name(), name);
+                } catch (const io_error& e) { ADD_FAILURE() << e.what(); }
+            }).join();
+        }
+    }
+#else
+    GTEST_SKIP() << "the CRT's code pages";
+#endif
+}
+
 // A composite name the CRT reports runs past 130 characters easily, as here with three
 // categories in one locale and one in another; the narrow _create_locale rejects that, so
 // the wrapper builds, copies and switches by the wide name.

@@ -149,6 +149,8 @@
   线程的代码页解读窄名字，此前报出的名字只在同一代码页的线程里认得：进程的 ANSI 代码页为 UTF-8 时
   （系统设置"Beta: 使用 Unicode UTF-8 提供全球语言支持"，或程序清单的 `activeCodePage`），初始
   locale 建不起来；以 1252 拼写的名字交给 `.utf8` 线程里的构造，CRT 视为无效参数而直接终止进程。
+  `LC_CTYPE` 为 EBCDIC 代码页（037、500 等）的 locale 也报纯 ASCII 的名字（如
+  `"English_United States.37"`），此前报出的是按 EBCDIC 编码的字节，交回即抛 `io_error`。
 - Windows 上，传给 `clocale_wrapper` 的窄名字含调用线程的代码页不允许的字节序列时，构造抛
   `io_error`，不再由 CRT 当作无效参数而终止进程。名字一进来就照 CRT 的读法（调用线程的代码页，
   `"C"` 下逐字节）转成宽字符，此后只用宽名字，复合名字的逐个类别检查也一样。
@@ -176,12 +178,19 @@
   fork 时多映射一页内存；共享库模式下 fork 记录的布局随之改变（「变更」里已要求重新编译）。
 - Windows 上，内存不足时构造 `clocale_wrapper`、`clocale_user` 或解析初始 locale 抛 `std::bad_alloc`，
   不再访问冲突。CRT 查询线程 locale 的名字也要分配内存，失败时返回空指针，此前有两处直接把它当作
-  名字使用。
+  名字使用，另有一处把它当作名字不认得，解析初始 locale 时该类别悄悄成了 `"C"`；解析初始 locale 时
+  CRT 只设上用户缺省的部分类别，此前可能把调用线程原来的 locale 当作用户缺省。读环境变量也一样：
+  `wmain` 程序第一次以窄字符读环境时 CRT 才建窄字符的环境表，建表失败此前让已设置的变量读成未设置，
+  初始 locale 悄悄取错，现在抛 `std::bad_alloc`。
 - Windows 上，`clocale_wrapper` 只接受 CRT 为五个类别都设上的简单名字，否则抛 `io_error`。CRT 只要
   有一个类别接受就报成功，不接受的类别沿用调用线程原来的 locale：当前的 Windows 上 LC_CTYPE 不接受
   10001、50220、52936 等 14 个代码页而其余类别接受，`".10001"`、`"English_United States.50220"`
   此前得到 `LC_CTYPE` 为调用线程原 locale 的混合 locale（`ctype_name()` 报 `"C"`）。CRT 内部分配
-  失败也会这样只设上一部分，构造时同样拒绝；`clocale_user` 的切换只成功一部分时也抛 `io_error`。
+  失败也会这样只设上一部分，构造时同样拒绝；`clocale_user` 的切换只成功一部分时也抛 `io_error`，
+  以复合名字构造的 wrapper 也一样（此前只查简单名字）。CRT 按名字新建 locale 对象时也会这样，缺了类别
+  照样返回，名字却全对，ctype 等 facet 便按 `"C"` 建表；现在构造与复制都直接取线程切换后、核对过的
+  locale。调用线程原在 per-thread 模式时，构造、复制、解析初始 locale 与切换失败之后的恢复若只完成
+  一部分，抛 `std::bad_alloc`，此前照常返回而线程停在混合 locale 上。
 - 从流中提取时，解析读过了头碰到输入末尾、又把多读的字符放回去，流不再置 eofbit。此前流里还有字符，
   接下来的提取却被拒掉：`"EST5" >> get_time(&tm, "%Z")` 试过 `EST5EDT` 后取 `EST`、放回 `'5'`，
   接着 `>> n` 失败。同样的还有 `%z` 读 `"+08:"`（放回 `':'`），以及多字符的千位分隔符或小数点在输入
@@ -829,6 +838,9 @@ have no release line of their own.
   UTF-8 for worldwide language support", or a manifest's `activeCodePage`) the initial
   locales could not be built, and the name spelled in code page 1252, handed to a constructor
   on a `.utf8` thread, was taken by the CRT for an invalid parameter that ended the process.
+  A locale whose `LC_CTYPE` has an EBCDIC code page (037, 500 and so on) is named in ASCII as
+  well (`"English_United States.37"`, say), where the name used to come out as EBCDIC bytes
+  that threw `io_error` when handed back.
 - On Windows, a narrow name handed to `clocale_wrapper` with a byte sequence the calling
   thread's code page does not allow makes the constructor throw `io_error`, where the CRT used
   to take it for an invalid parameter and end the process. The name is widened on the way in
@@ -872,7 +884,13 @@ have no release line of their own.
 - On Windows, building a `clocale_wrapper` or a `clocale_user`, or resolving the initial
   locales, throws `std::bad_alloc` when memory runs out, where it used to cause an access
   violation. Asking the CRT for the name of the thread's locale allocates too and returns a null
-  pointer on failure, which two places used as a name.
+  pointer on failure, which two places used as a name, and one took for a name the CRT did not
+  know, so that category of the initial locales quietly became `"C"`; and resolving the initial
+  locales when the CRT set the user's default for some categories only could take the calling
+  thread's locale for the default. Reading the environment likewise: a `wmain` program has the
+  CRT build its narrow environment table on the first narrow read, and a failure there used to
+  read a variable that was set as unset, quietly picking the wrong initial locale; it throws
+  `std::bad_alloc` now.
 - On Windows, `clocale_wrapper` takes a simple name only when the CRT sets all five categories
   from it, and throws `io_error` otherwise. The CRT reports success as soon as one category takes
   a name, leaving those that do not as the calling thread had them: on current Windows LC_CTYPE
@@ -880,7 +898,14 @@ have no release line of their own.
   `".10001"` or `"English_United States.50220"` gave a mixed locale whose `LC_CTYPE` was the
   calling thread's (`ctype_name()` reporting `"C"`). An allocation failing inside the CRT sets a
   name partly in the same way; construction rejects that too, and a `clocale_user` whose switch
-  takes only partly throws `io_error` as well.
+  takes only partly throws `io_error` as well, now also for a wrapper built from a composite name
+  (only simple names were checked). The CRT creating a locale object from a name does the same,
+  returning it with a category missing and every name right, so that the ctype and other facets
+  built their tables as in `"C"`; construction and copying now take the thread's locale once
+  switched and checked. For a calling thread that was in per-thread mode already, putting it back
+  after constructing, copying, resolving the initial locales or a failed switch throws
+  `std::bad_alloc` when done in part only, where the call used to return and leave the thread
+  on a mixed locale.
 - An extraction from a stream no longer sets eofbit when the parse read past what it took, ran
   into the end of the input, and put the extra characters back. The stream still held
   characters, yet the next extraction was refused: `"EST5" >> get_time(&tm, "%Z")` tried

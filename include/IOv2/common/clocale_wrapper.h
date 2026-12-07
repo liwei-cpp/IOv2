@@ -60,7 +60,11 @@ struct clocale_wrapper
      * @note Windows 上简单名字也要五个类别都设上。CRT 只要有一个类别接受就报成功，不接受的类别沿用
      *       调用线程原来的 locale：LC_CTYPE 不接受 10001、50220 等代码页而其余类别接受，`".10001"`
      *       因此抛 `io_error`。CRT 内部分配失败也会这样只设上一部分，同样拒绝；但它也可能让名字
-     *       设对而代码页、BCP-47 名这些派生信息缺失或出错，这查不出来，所得 locale 可能不完整。
+     *       设对而代码页、BCP-47 名这些派生信息乃至某个类别的数据缺失或出错，这查不出来，所得 locale
+     *       可能不完整。
+     * @note Windows 上构造要临时切换调用线程的 locale（per-thread 模式，见 `clocale_user`），用完
+     *       恢复。CRT 内部分配失败时抛 `std::bad_alloc`；调用线程原本就在 per-thread 模式而恢复只做了
+     *       一部分时也抛，这时该线程可能被留在部分切换的 locale 上。
      * @note Windows 上窄名字按调用线程的代码页解读（`"C"` 下逐字节），与 CRT 相同：同一个含非 ASCII
      *       字符的名字，换一个代码页的线程就是另一个名字。在该代码页下不合法的字节序列（如在 `.utf8`
      *       线程里以 1252 拼写的 `"Norwegian Bokmål_Norway.1252"`）抛 `io_error`；CRT 自己会把它当作
@@ -95,8 +99,14 @@ struct clocale_wrapper
      *       had them: LC_CTYPE refuses code pages such as 10001 and 50220 that the other
      *       categories take, so `".10001"` throws `io_error`. An allocation failing inside the
      *       CRT can set a name partly in the same way, and that is rejected too; but it can also
-     *       set the name right and leave derived information (code pages, BCP-47 names) missing
-     *       or wrong, which nothing detects, so the locale may be incomplete.
+     *       set the name right and leave derived information (code pages, BCP-47 names), or even
+     *       a category's data, missing or wrong, which nothing detects, so the locale may be
+     *       incomplete.
+     * @note On Windows construction switches the calling thread's locale for a moment (in
+     *       per-thread mode, see `clocale_user`) and puts it back. An allocation failing inside
+     *       the CRT throws `std::bad_alloc`, as does putting back a thread that was in
+     *       per-thread mode already when that is done in part only, which may leave the thread
+     *       on a partly switched locale.
      * @note On Windows a narrow name is read with the calling thread's code page (byte for byte
      *       under `"C"`), as the CRT reads it: the same name with non-ASCII characters is another
      *       name in a thread of another code page. A byte sequence that code page does not allow
@@ -133,6 +143,23 @@ struct clocale_wrapper
             detail::clocale_release(c_locale);
     }
 
+    /**
+     * @lang{ZH}
+     * 复制出一个独立的 locale，名字随之复制。
+     * @throws io_error 复制 locale 失败。
+     * @note Windows 上复制与构造一样临时切换调用线程的 locale，切换只做了一部分（CRT 内部分配失败）
+     *       时抛 `io_error`，不会得到缺类别的副本；恢复的情形与构造函数的注记相同。
+     * @endif
+     *
+     * @lang{EN}
+     * Copies into an independent locale, the name copied along.
+     * @throws io_error Copying the locale fails.
+     * @note On Windows a copy switches the calling thread's locale for a moment as construction
+     *       does; a switch made in part only (an allocation failing inside the CRT) throws
+     *       `io_error` rather than giving a copy with a category missing, and putting the thread
+     *       back is as in the constructor's note.
+     * @endif
+     */
     clocale_wrapper(const clocale_wrapper& val)
         : m_ctype_name(val.m_ctype_name)
         , c_locale(val.c_locale ? detail::clocale_duplicate(val.c_locale) : nullptr)
@@ -422,6 +449,8 @@ struct clocale_user
      * @param wrapper 要切换到的语言环境；本守卫存续期间须保持存活，见类说明
      * @throws io_error 如果 wrapper 处于 moved-from 状态；Windows 上 `setlocale` 拒绝切换、或只切换了
      *         部分类别（CRT 内部分配失败时）也抛
+     * @throws std::bad_alloc Windows 上切换失败后，原在 per-thread 模式的线程又只恢复了一部分，
+     *         线程可能停在部分切换的 locale 上
      * @note 捕获当前线程的语言环境以便稍后恢复。POSIX 上用 `uselocale`；Windows 上让本线程进入
      *       per-thread locale 模式后 `setlocale`，只影响本线程，析构时连同模式一起恢复。
      * @endif
@@ -433,6 +462,9 @@ struct clocale_user
      * @throws io_error If wrapper is in moved-from state; on Windows also if `setlocale`
      *         refuses the switch or makes it for some categories only (an allocation failing
      *         inside the CRT)
+     * @throws std::bad_alloc On Windows, when after a failed switch a thread that was in
+     *         per-thread mode is put back in part only, which may leave it on a partly switched
+     *         locale
      * @note Captures the current thread's locale for later restoration. On POSIX this is
      *       `uselocale`; on Windows the thread enters per-thread locale mode and calls
      *       `setlocale`, which affects this thread alone, and the destructor restores the
