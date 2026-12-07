@@ -5,7 +5,8 @@
  * @file env_backend.h
  * @lang{ZH}
  * 读环境变量的平台后端选择入口。各后端在 `IOv2::detail` 中提供同名的 `get_env`：
- * 返回变量值的副本，变量未设置或为空时返回空串。
+ * 返回变量值的副本，变量未设置或为空时返回空串；复制或读取时内存不足抛 `std::bad_alloc`
+ * （Windows 上包括 CRT 第一次窄字符读环境时建不起窄字符表）。
  *
  * 两种情况不加区分：库里读环境变量的地方本来都把它们同样处理，而 Windows 的 CRT 环境里
  * 没有"设为空"的变量（`_putenv_s` 设空串即删除），区分了也只在部分平台成立。
@@ -17,7 +18,8 @@
  * @lang{EN}
  * Platform-selection entry point for reading environment variables. Each backend provides,
  * in `IOv2::detail`, the same name, `get_env`: a copy of the variable's value, or the empty
- * string if it is unset or empty.
+ * string if it is unset or empty; `std::bad_alloc` when memory runs out copying or reading it
+ * (on Windows, also when the CRT cannot build its narrow table on the first narrow read).
  *
  * The two cases are not told apart: every place in the library that reads the environment
  * treats them alike, and the Windows CRT's environment holds no variable set to the empty
