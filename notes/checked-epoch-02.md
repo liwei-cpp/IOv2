@@ -649,7 +649,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 ## 第四轮（2026-12-05 至 12-06，基于 `6114b0df`）：`common/`
 
 六名审查员分文件并行，方法同第三轮。确认问题 11 条、存疑 9 条，报告在仓库根目录 `issues.md`，已处理的移入本节后即从报告中
-删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 与存疑 E S-1 见条目 70，三者修在 PR #616；问题 3 见条目 71，修在 PR #617。
+删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 与存疑 E S-1 见条目 70，三者修在 PR #616；问题 3 见条目 71，修在 PR #617；问题 5–10 与存疑 C2 S-1 见条目 72–77，修在 PR #618。
 
 ### 已修复
 
@@ -714,3 +714,56 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     多半跳过）。本机 g++、clang：改前的头文件与"标记页建不成"的突变都在子进程卡死、3 秒后被杀；改后通过。Windows（clang-cl + xwin）
     照常编译，fork 用例跳过。审查记录的 D 探针 `p2_pidns` 的 S2（`try_lock` 判过期）未单独做成用例：S1 卡死与 S2 失效出自同一个
     判据。
+
+72. **Windows：`_wcreate_locale` 中途分配失败时只设上部分类别也返回，句柄的 `_locale_t` 缺类别、名字却全对**（问题 5）：
+    `clocale_create` 末尾与 `clocale_duplicate`（拷贝构造、拷贝赋值）按保存的 `all_name` 再 `_wcreate_locale(LC_ALL, …)`。它与
+    `_wsetlocale` 一样逐类别设置，某类别初始化分配失败即沿用 `"C"`、照样返回非空；名字、代码页、BCP-47 名取自线程，都对，
+    `_locale_t` 却缺类别，ctype facet 便按 `"C"` 建分类表与大小写表，被 `ori_facet_buf` 按名字缓存后一直错下去。条目 61 只比较了
+    名字字段，没看 `_locale_t`。采用报告的方案 A：`clocale_create` 在读回判据通过之后、`clocale_readable_ctype_name` 改动 LC_CTYPE
+    之前取 `_get_current_locale()`（此刻各类别已设上、由读回的名字核实过；NULL 即 `bad_alloc`），不再重新解析；
+    `clocale_duplicate` 改为在 per-thread 模式下切到该 locale（条目 73 的判据）、取 `_get_current_locale()`、恢复，切换不完整即
+    返回空（拷贝构造抛 `io_error`）。句柄改由 `windows_clocale_ptr`（删除器连同 `_free_locale`）持有，之后抛出的路径不漏。代价：
+    复制此前不碰调用线程，现在要临时切换，于是也可能遇到条目 74 的恢复不完整（抛 `bad_alloc`）；拷贝构造补了文档。方案 B（只比
+    LC_CTYPE 的代码页）只挡住缺 CTYPE 的几点，未采用。构造函数文档里"名字设对而派生信息缺失"一句扩为"派生信息乃至某个类别的数据"，
+    即下面剩下的几点。
+73. **Windows：以复合名构造的 wrapper，`clocale_user` 只切换了部分类别也照常构造**（问题 6）：条目 61 的部分切换判据是"请求简单名、
+    读回复合名"，`all_name` 本身是复合名时恒为假。判据改为逐字比较读回的名字与 `all_name`（`all_name` 是 CRT 自己读回的 LC_ALL
+    名字，完整切换时读回同一字符串），抽成 `clocale_switch_to`，`clocale_use` 与 `clocale_duplicate` 共用；简单名的旧判据被它包含。
+    文档原本就这样写，不必改。
+74. **Windows：`clocale_create`、`clocale_native_name` 末尾的恢复不查，per-thread 线程被悄悄留在混合 locale**（问题 7）：
+    `clocale_restore` 改为返回是否完整恢复（读回与 `old.name` 逐字相同；原为全局模式时恒为真，线程自己的 locale 随即不用）。
+    `clocale_create`、`clocale_duplicate`、`clocale_native_name` 正常路径与 `clocale_use` 的失败路径恢复不完整时抛
+    `std::bad_alloc`（已建的句柄由 `windows_clocale_ptr` 释放）；`catch` 里的恢复与 `~clocale_user` 照旧忽略结果。构造函数补
+    Windows 注记，`clocale_user` 构造函数补 `@throws std::bad_alloc`。线程仍停在混合 locale 上——恢复本身失败了，库能做的只是告诉
+    调用方。
+    同一函数里一并了结存疑 C2 S-1：`clocale_native_name` 此前只看 `setlocale(LC_ALL, "")` 非空，部分成功时读到的 LC_CTYPE 可能还是
+    调用线程原来的（注入下 6 点把 `Japanese_Japan.932` 当作用户缺省）。`""` 给每个类别同一个名字，读回复合名只能是中途分配失败，
+    改为抛 `std::bad_alloc`。报告的结论是当作拒绝、返回 `"C"`，未照做：注入下这样读回复合名的有 123 点，其中失败的多是别的类别、
+    LC_CTYPE 本来是对的，返回 `"C"` 会把这些点的初始 locale 悄悄降级，与条目 75、76 的约定（内存不足外抛、不悄悄改值）相反。
+    改后返回 `"C"` 的只剩 `setlocale` 本身返回 NULL 的 2 点（分不清拒绝与内存不足，按条目 61 当作拒绝）。
+75. **Windows：`clocale_create` 设置成功后的 LC_ALL 查询返回 NULL 被当作拒绝**（问题 8）：设置（或复合名检查）已经成功，紧接着的
+    查询返回 NULL 只可能是分配失败；改为抛 `std::bad_alloc`，与条目 45 改过的另两处查询一致。顺带 `clocale_readable_ctype_name`
+    的查询（条目 77 改成宽字符的）返回 NULL 也抛 `bad_alloc`，此前得空名字。
+76. **Windows：wmain 程序第一次窄字符读环境时 UCRT 建表失败，`get_env` 把已设置的变量读成"未设置"**（问题 9）：按报告的方案，
+    调用前记下窄字符环境表是否尚未建（`*__p__environ() == nullptr`）；`getenv_s` 报未设置且调用前没有窄表时，窄表仍为空而宽表在即
+    抛 `std::bad_alloc`，窄表已建（中途失败后另一次访问建成）就再问一次。函数注释与 `platform/env_backend.h` 的约定补上
+    `bad_alloc`。调用方 `resolve_locale` 只接 `io_error`，`bad_alloc` 按库的约定外抛。
+77. **Windows：LC_CTYPE 为 EBCDIC 代码页的 locale，`ctype_name()` 报出 EBCDIC 字节、交不回本类**（问题 10）：UCRT 的窄
+    `setlocale` 用线程 LC_CTYPE 的代码页转换名字，而 `clocale_readable_ctype_name` 运行时线程正处于被命名的 locale。改为查询用
+    `_wsetlocale(LC_CTYPE, nullptr)`，宽名字全为 ASCII 时逐字节窄化作 `reported`（否则才取 CRT 的窄名字作最后的退路）；候选逐字节
+    加宽后交给 `_wsetlocale(LC_CTYPE, …)` 试读回，与 `clocale_widen_name` 对 ASCII 名字的处理一致，ASCII 兼容代码页上结果不变。
+    用例 `ClocaleWrapperWindows.AnEbcdicCodePageIsNamedInAscii`（`English_United States.037`、`German_Germany.500` 与 LC_CTYPE 为
+    037 的复合名，各在 `"C"` 与 1252 线程里构造，名字纯 ASCII、以 `.37`/`.500` 结尾、交回得同名）：xwin `/MT`（Wine）下改前的
+    头文件失败、改后通过。
+
+    条目 72–76 只在 CRT 内部分配失败时出现，库内没有能注入它的用例；以本机的注入探针核对（`/MT` 静态链接，以自己的
+    `_malloc_base`/`_calloc_base`/`_realloc_base` 顶替 libucrt.lib 里各自独立的目标文件，只在被测线程、被测调用期间让第 n 次分配
+    失败，n 逐个试到不再失败为止；Wine 下运行，探针未纳入仓库）。以 `German_Germany.1252` 为例、`_locale_t` 按行为查四个类别
+    （CTYPE：代码页与 `_isalpha_l(é)`；NUMERIC：`_strtod_l("1,5")`；TIME：`_wcsftime_l("%A")`；COLLATE：`_wcscoll_l(ä, b)`）：
+    改前 create 288 点、copy 135 点中各 108 点构造成功而 `_locale_t` 缺类别（TIME 89、NUMERIC 10、CTYPE 7、COLLATE 2），改后各剩
+    4 点（四类各 1，线程自己的 locale 数据在名字正确时就缺项，即条目 61 记的那一类）；create 的分配次数 288 → 157。线程在 per-thread
+    模式、处于 `Japanese_Japan.932` 时：以复合名构造的守卫 121 点"切换成功"而读回有类别未切换，改后 0 点（都抛 `io_error`）；create
+    与 `clocale_native_name` 各 123 点构造成功而线程之后停在混合 locale，改后这 123 点都抛 `bad_alloc`；copy 改前不碰线程，改后同样
+    有 123 点抛 `bad_alloc` 而线程停在混合 locale（条目 72 的代价）。全局模式下恢复无从出错。环境探针（wmain，每点一个进程，变量
+    已设置）：前 400 点里改前 256 点读成空，改后 144 点 `bad_alloc`、113 点读到正确值，0 点读错；另 143 点两版都是 UCRT 自己
+    `abort()`，IOv2 管不了；未设置的变量改后仍读成空。真 Windows 上的分配次数会不同，结论以同一判据为准。
