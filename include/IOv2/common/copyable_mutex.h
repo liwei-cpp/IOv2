@@ -28,9 +28,14 @@ namespace IOv2::detail
  * `copyable_mutex` 的进程级 fork 记录：`generation` 在每次 `fork()` 的子进程里加一，
  * `refresh` 串行化子进程里对过期互斥量的重建。
  *
- * `forking` 是已过 IOv2 的 prepare 回调、尚未到 parent 回调的 `fork()` 数，`forker` 是执行
- * prepare 回调的进程号。子进程里 `forking` 是 fork 那一刻的值，不为零，直到子进程回调把代数
- * 加一并清零；进程号与 `forker` 不同，即可认出自己是这样的子进程。
+ * `forking` 是已过 IOv2 的 prepare 回调、尚未到 parent 回调的 `fork()` 数。子进程里 `forking`
+ * 是 fork 那一刻的值，不为零，直到子进程回调把代数加一并清零；`forking` 不为零时，靠 `mark`
+ * 认出自己是这样的子进程。`mark` 指向第一次 fork 时建立的标记页（见
+ * `platform/fork_backend.h` 的 `make_fork_mark`）：prepare 回调写 1，内核在子进程里把它清零，
+ * 子进程回调再写回 1。没有这种页时（Linux 4.14 以前、非 Linux，或建立失败，此后 `no_mark`
+ * 为真）退回比较进程号：`forker` 是执行 prepare 回调的进程号，进程号与它不同即是子进程。
+ * 进程号可能与父进程相同（fork 进另一个 PID 命名空间时，例如 1 号进程 `unshare` 后 fork），
+ * 所以有标记页时不用它。
  * @endif
  *
  * @lang{EN}
@@ -38,9 +43,15 @@ namespace IOv2::detail
  * child of every `fork()`, and `refresh` serializes rebuilding stale mutexes in the child.
  *
  * `forking` counts the `fork()`s past IOv2's prepare handler and not yet at its parent
- * handler, and `forker` is the process that ran the prepare handler. A child holds `forking`
- * as it was at the fork, nonzero, until the child handler bumps the generation and clears it;
- * a process id other than `forker` tells the child it is such a child.
+ * handler. A child holds `forking` as it was at the fork, nonzero, until the child handler
+ * bumps the generation and clears it; while `forking` is nonzero, `mark` tells the child it is
+ * such a child. `mark` points into the mark page made at the first fork (see `make_fork_mark`
+ * in `platform/fork_backend.h`): the prepare handler writes 1, the kernel clears it in the
+ * child, and the child handler writes 1 back. Where there is no such page (Linux before 4.14,
+ * other systems, or a failure to make it, after which `no_mark` is true), the process id is
+ * compared instead: `forker` is the process that ran the prepare handler, and an id other than
+ * it means a child. A child's id may equal its parent's (forking into another PID namespace,
+ * as when process 1 calls `unshare` and forks), so the id is not used where there is a page.
  * @endif
  */
 struct fork_state
@@ -49,6 +60,8 @@ struct fork_state
     std::atomic<unsigned> forking{0};
     std::atomic<long>     forker{0};
     std::mutex            refresh;
+    std::atomic<std::atomic<unsigned char>*> mark{nullptr};
+    std::atomic<bool>     no_mark{false};
 };
 
 #if defined(IOV2_SHARED)
@@ -60,20 +73,56 @@ inline constinit fork_state copyable_mutex_fork_state;
 
 /**
  * @lang{ZH}
- * `pthread_atfork` 的 prepare 回调：记下本进程号，`forking` 加一。release 让别的线程读到
- * `forking` 不为零时也读到这个进程号，不会把自己误认作子进程。
+ * 取标记页里的标记，第一次调用时建立。建立失败就记下 `no_mark`，此后不再尝试，返回空指针。
+ * 两个线程同时第一次 fork 时各建一页，留下先登记的那页，另一页交还。
  * @endif
  *
  * @lang{EN}
- * The prepare handler for `pthread_atfork`: records this process's id and bumps `forking`.
- * The release makes another thread that reads `forking` as nonzero read this id as well, so
- * that it never takes itself for a child.
+ * The mark in the mark page, made on the first call. A failure to make it sets `no_mark`, after
+ * which no attempt is made and a null pointer is returned. Two threads forking for the first
+ * time at once make a page each; the one recorded first stays and the other is given back.
+ * @endif
+ */
+inline std::atomic<unsigned char>* copyable_mutex_fork_mark() noexcept
+{
+    auto& state = copyable_mutex_fork_state;
+    auto* mark = state.mark.load(std::memory_order_acquire);
+    if (mark != nullptr || state.no_mark.load(std::memory_order_relaxed))
+        return mark;
+    void* page = make_fork_mark();
+    if (page == nullptr)
+    {
+        state.no_mark.store(true, std::memory_order_relaxed);
+        return nullptr;
+    }
+    auto* made = std::construct_at(static_cast<std::atomic<unsigned char>*>(page), static_cast<unsigned char>(1));
+    if (state.mark.compare_exchange_strong(mark, made, std::memory_order_acq_rel, std::memory_order_acquire))
+        return made;
+    drop_fork_mark(page);
+    return mark;
+}
+
+/**
+ * @lang{ZH}
+ * `pthread_atfork` 的 prepare 回调：记下本进程号，标记写 1，`forking` 加一。release 让别的
+ * 线程读到 `forking` 不为零时也读到标记页与这个进程号，不会把自己误认作子进程。标记每次都写：
+ * 绕过回调的 `clone` 之类留下的子进程里它是 0，它此后再 fork 时就得改回来。
+ * @endif
+ *
+ * @lang{EN}
+ * The prepare handler for `pthread_atfork`: records this process's id, writes 1 to the mark
+ * and bumps `forking`. The release makes another thread that reads `forking` as nonzero see
+ * the mark page and this id as well, so that it never takes itself for a child. The mark is
+ * written every time: in a child made around the handlers (by a bare `clone`, say) it is 0,
+ * and has to be put back when that child forks in turn.
  * @endif
  */
 inline void copyable_mutex_on_fork_prepare() noexcept
 {
     auto& state = copyable_mutex_fork_state;
     state.forker.store(current_process_id(), std::memory_order_relaxed);
+    if (auto* mark = copyable_mutex_fork_mark())
+        mark->store(1, std::memory_order_relaxed);
     state.forking.fetch_add(1, std::memory_order_release);
 }
 
@@ -97,7 +146,8 @@ inline void copyable_mutex_on_fork_parent() noexcept
 /**
  * @lang{ZH}
  * `pthread_atfork` 的子进程回调：此时子进程里只有调用 `fork()` 的那个线程。只加代数、
- * 重建 `refresh`、`forking` 清零；各互斥量在下一次加锁时自行重建。
+ * 重建 `refresh`、`forking` 清零、标记写回 1（孙进程靠它认出自己）；各互斥量在下一次加锁时
+ * 自行重建。
  *
  * 比 IOv2 早登记的子进程回调先执行；它们加锁时已由 `copyable_mutex_catch_up_fork` 代做了
  * 这一步（`forking` 已为零），这里就不再加代数：否则刚重建、可能仍被那个回调持有的锁会又
@@ -106,8 +156,9 @@ inline void copyable_mutex_on_fork_parent() noexcept
  *
  * @lang{EN}
  * The child handler for `pthread_atfork`, run while the child has only the thread that
- * called `fork()`. It only bumps the generation, rebuilds `refresh` and clears `forking`;
- * each mutex rebuilds itself on its next lock.
+ * called `fork()`. It only bumps the generation, rebuilds `refresh`, clears `forking` and
+ * writes 1 back to the mark (by which a grandchild knows itself); each mutex rebuilds itself
+ * on its next lock.
  *
  * Child handlers registered before IOv2's run first; if one of them locked, that lock already
  * did this through `copyable_mutex_catch_up_fork` (`forking` is zero), and the generation is
@@ -123,26 +174,35 @@ inline void copyable_mutex_on_fork_child() noexcept
     state.forking.store(0, std::memory_order_relaxed);
     state.generation.fetch_add(1, std::memory_order_relaxed);
     std::construct_at(&state.refresh);
+    if (auto* mark = state.mark.load(std::memory_order_relaxed))
+        mark->store(1, std::memory_order_relaxed);
 }
 
 /**
  * @lang{ZH}
  * 在 IOv2 的子进程回调执行之前的子进程里（比 IOv2 早登记的子进程回调正在加锁），先做子进程
- * 回调的事。别处什么都不做：父进程里 `forking` 不为零只说明有 fork 在进行，进程号与 `forker`
- * 相同。
+ * 回调的事。别处什么都不做：父进程里 `forking` 不为零只说明有 fork 在进行，标记是 1（没有
+ * 标记页时，进程号与 `forker` 相同）。
  * @endif
  *
  * @lang{EN}
  * In a child before IOv2's child handler has run (a child handler registered before IOv2's
  * is locking), does the child handler's work first. Anywhere else it does nothing: in the
- * parent a nonzero `forking` only means a fork is under way, and the process id is `forker`.
+ * parent a nonzero `forking` only means a fork is under way, and the mark is 1 (with no mark
+ * page, the process id is `forker`).
  * @endif
  */
 inline void copyable_mutex_catch_up_fork() noexcept
 {
     auto& state = copyable_mutex_fork_state;
-    if (state.forking.load(std::memory_order_acquire) != 0
-        && state.forker.load(std::memory_order_relaxed) != current_process_id())
+    if (state.forking.load(std::memory_order_acquire) == 0)
+        return;
+    // The acquire above saw the mark page the prepare handler made, if it made one.
+    const auto* mark = state.mark.load(std::memory_order_relaxed);
+    const bool child = mark != nullptr
+        ? mark->load(std::memory_order_relaxed) == 0
+        : state.forker.load(std::memory_order_relaxed) != current_process_id();
+    if (child)
         copyable_mutex_on_fork_child();
 }
 
@@ -201,7 +261,9 @@ namespace IOv2
  * **跨 `fork()` 可用**（POSIX）：`fork()` 只把调用它的线程带进子进程，别的线程持有的锁在
  * 子进程里永远不会释放——裸用 `std::mutex` 时，子进程一加锁就永久阻塞，例如多线程程序
  * fork 后 `exec` 失败、往 `cerr` 报错。本类在子进程里第一次加锁时把这样的锁原地重建成未加锁
- * 状态，此后照常使用；在比 IOv2 更早登记的 `pthread_atfork` 子进程回调里加锁也是如此。平时的
+ * 状态，此后照常使用；在比 IOv2 更早登记的 `pthread_atfork` 子进程回调里加锁也是如此（只有一种
+ * 例外：Linux 内核早于 4.14、fork 进另一个 PID 命名空间、子进程号又恰与父进程相同时，这样的回调
+ * 里加锁不受保护）。平时的
  * 代价是每次加锁多三次读；不 fork 的进程里重建从不发生，没有 `fork()` 的平台上不登记任何东西。重建只救回锁，不修复它保护的数据：持锁线程若正改到一半，
  * 子进程看到的就是半截状态（glibc 在 fork 时重置 `FILE` 的锁，取舍相同）。
  *
@@ -246,7 +308,9 @@ namespace IOv2
  * child blocks forever on its first lock, say when a multithreaded program forks, `exec`
  * fails, and the child reports it on `cerr`. This class rebuilds such a lock, unlocked, in
  * place on the child's first lock, and it is used as usual from then on; so it is, too, when
- * the lock is taken in a `pthread_atfork` child handler registered before IOv2's. The
+ * the lock is taken in a `pthread_atfork` child handler registered before IOv2's (with one
+ * exception: on a Linux kernel older than 4.14, a fork into another PID namespace that gives
+ * the child its parent's process id leaves a lock in such a handler unprotected). The
  * everyday cost is three extra loads per lock; in a process that never forks no rebuild
  * happens, and on platforms without `fork()` nothing is registered. The rebuild saves the lock only, not
  * the data it guards: if the holder was halfway through a change, the child sees it half

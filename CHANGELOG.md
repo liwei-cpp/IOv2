@@ -170,8 +170,10 @@
   header-only 模式下只靠链接顺序就会这样（不含 IOv2 头文件的源文件排在前面、在静态初始化里登记
   回调），回调里往 IOv2 的流写日志即可触发。多线程的子进程再 fork、而它的别的线程正在重建一把锁
   时，孙进程里这样的回调也会卡住，同样修好。现在 IOv2 另登记 prepare 与 parent 回调，子进程里
-  第一次加锁即按进程号认出自己。每次加锁多一次读；共享库模式下 fork 记录的布局随之改变（「变更」里
-  已要求重新编译）。
+  第一次加锁即认出自己：Linux 上靠内核在子进程里清零的一页标记（`MADV_WIPEONFORK`，Linux 4.14
+  起），别处按进程号。fork 进另一个 PID 命名空间时子进程号可能与父进程相同（如 1 号进程 `unshare`
+  后 fork），只有标记页认得出；Linux 4.14 以前的内核上这种情形不受保护。每次加锁多一次读，第一次
+  fork 时多映射一页内存；共享库模式下 fork 记录的布局随之改变（「变更」里已要求重新编译）。
 - Windows 上，内存不足时构造 `clocale_wrapper`、`clocale_user` 或解析初始 locale 抛 `std::bad_alloc`，
   不再访问冲突。CRT 查询线程 locale 的名字也要分配内存，失败时返回空指针，此前有两处直接把它当作
   名字使用。
@@ -860,9 +862,13 @@ have no release line of their own.
   first, registering its handler in a static initializer), and a handler logging to an IOv2
   stream triggers it. When a multithreaded child forked while another of its threads was
   rebuilding a lock, such a handler in the grandchild got stuck too; that is fixed as well. IOv2
-  now registers prepare and parent handlers too, and the child recognizes itself by its process
-  id on its first lock. A lock costs one more load; the fork record's layout changes in
-  shared-library mode (where "Changed" already requires a rebuild).
+  now registers prepare and parent handlers too, and the child recognizes itself on its first
+  lock: on Linux by a page of marks the kernel clears in the child (`MADV_WIPEONFORK`, Linux
+  4.14 and later), elsewhere by its process id. Forking into another PID namespace can give
+  the child its parent's process id (process 1 calling `unshare` and forking, say), which only
+  the mark page tells apart; on a Linux kernel older than 4.14 that case is not covered. A lock
+  costs one more load, and the first fork maps one more page; the fork record's layout changes
+  in shared-library mode (where "Changed" already requires a rebuild).
 - On Windows, building a `clocale_wrapper` or a `clocale_user`, or resolving the initial
   locales, throws `std::bad_alloc` when memory runs out, where it used to cause an access
   violation. Asking the CRT for the name of the thread's locale allocates too and returns a null
