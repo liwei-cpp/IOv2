@@ -52,7 +52,11 @@ struct clocale_wrapper
      * @throws io_error `name` 含内嵌 NUL，或 `newlocale` 拒绝该名字。
      * @note macOS 有只含 `LC_CTYPE` 类别的 locale，如 `"UTF-8"`，`newlocale(LC_ALL_MASK, …)` 拒绝
      *       它。这样的名字本类也接受：只设 `LC_CTYPE`，其余类别为 `"C"`，与 `LC_CTYPE=UTF-8` 时以 `""`
-     *       构造所得相同。于是 `ctype_name()` 报出的这种名字也能交回本类。
+     *       构造所得相同。于是 `ctype_name()` 报出的这种名字也能交回本类。缺某个类别文件的 locale
+     *       同样如此：macOS 自带的 `la_LN.*`、`sr_RS.ISO8859-2` 缺一个或几个类别，自装的 locale（如在
+     *       `PATH_LOCALE` 下）缺了或读不了某个类别的文件时也一样（Apple 的加载器对读不了的文件也报
+     *       `ENOENT`），这时其余类别不论有没有都是 `"C"`。别的原因（内存或文件描述符不足等）使
+     *       `newlocale` 失败时照样抛 `io_error`，不会只设 `LC_CTYPE`。
      * @note Windows 后端另查复合名字（以 `LC_` 打头的名字，如 `"LC_COLLATE=…;LC_CTYPE=…"`，判法与 CRT
      *       相同，末尾可以有一个 `;`）：须五个类别各给一次、每个都是 CRT 认得的名字。CRT 自己只要有一个
      *       类别认得就接受，缺的和不认得的类别沿用调用线程原来的 locale；glibc 则拒绝这两种名字。反过来，
@@ -86,7 +90,13 @@ struct clocale_wrapper
      *       `newlocale(LC_ALL_MASK, …)` rejects. This class takes such a name as well: it sets
      *       `LC_CTYPE` only and leaves the other categories `"C"`, the same locale `""` builds
      *       under `LC_CTYPE=UTF-8`. So such a name, as `ctype_name()` reports it, can be handed
-     *       back too.
+     *       back too. So does a locale with a category's file missing: macOS ships `la_LN.*` and
+     *       `sr_RS.ISO8859-2` lacking a category or more, and a locale installed by hand (under
+     *       `PATH_LOCALE`, say) missing a category's file, or with one it cannot read (Apple's
+     *       loader reports `ENOENT` for that too), is the same; the other categories are then
+     *       `"C"` whether they are there or not. When `newlocale` fails for any other reason
+     *       (short of memory or of file descriptors, say), it still throws `io_error` rather
+     *       than setting `LC_CTYPE` alone.
      * @note The Windows backend checks a composite name (one starting with `LC_`, as the CRT tells
      *       them, such as `"LC_COLLATE=...;LC_CTYPE=..."`, a single `;` allowed at the end) as
      *       well: it has to give each of the five categories once, each a name the CRT knows.

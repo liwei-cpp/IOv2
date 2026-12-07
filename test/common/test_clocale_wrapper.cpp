@@ -12,18 +12,28 @@
 #include <atomic>
 #include <clocale>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <iterator>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 #if IOV2_TEST_MACOS
+#include <cerrno>
+#include <crt_externs.h>
+#include <fcntl.h>
 #include <langinfo.h>
+#include <mach-o/dyld.h>
+#include <spawn.h>
 #include <stdlib.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <xlocale.h>
 #endif
 
@@ -374,6 +384,138 @@ TEST_F(ClocaleWrapperMacosEnv, ACtypeOnlyLocaleNameBuildsAWrapperWithTheRestC)
     EXPECT_THROW((void)clocale_wrapper("IOv2.locale.does.not.exist"), io_error);
 #else
     GTEST_SKIP() << "Apple libc's LC_CTYPE-only UTF-8 locale";
+#endif
+}
+
+// Some locales macOS ships lack a category or more: la_LN.ISO8859-1 has no LC_MESSAGES,
+// LC_MONETARY or LC_NUMERIC, sr_RS.ISO8859-2 no LC_MESSAGES. newlocale(LC_ALL_MASK) fails on the
+// missing file (ENOENT), and the wrapper takes such a name as it takes "UTF-8": LC_CTYPE from
+// it, the other categories "C".
+TEST(ClocaleWrapperMacos, ALocaleMissingACategoryGivesLcCtypeAlone)
+{
+#if IOV2_TEST_MACOS
+    for (const char* name : {"la_LN.ISO8859-1", "sr_RS.ISO8859-2"}) {
+        SCOPED_TRACE(name);
+        try {
+            const clocale_wrapper loc(name);
+            EXPECT_EQ(loc.ctype_name(), name);
+            EXPECT_STREQ(::querylocale(LC_CTYPE_MASK, loc.handle()), name);
+            EXPECT_STREQ(::querylocale(LC_NUMERIC_MASK, loc.handle()), "C");
+        } catch (const io_error& e) { ADD_FAILURE() << e.what(); }
+    }
+#else
+    GTEST_SKIP() << "the locales macOS ships";
+#endif
+}
+
+// Apple's newlocale gives up on the first category that fails to load, for want of a file
+// descriptor too, while an LC_CTYPE in its cache loads without one. The fallback to LC_CTYPE
+// alone, meant for a missing file, made a complete fr_FR.UTF-8 then into its LC_CTYPE with the
+// rest "C", quietly (the decimal point '.'). Only ENOENT falls back now: with the descriptors
+// used up and fr_FR.UTF-8's LC_CTYPE cached, construction throws io_error.
+TEST(ClocaleWrapperMacos, RunningOutOfDescriptorsIsNotALocaleWithLcCtypeAlone)
+{
+#if IOV2_TEST_MACOS
+    const char* const name = "fr_FR.UTF-8";
+    // Fill every category's cache with another locale, then LC_CTYPE's with this one.
+    { const clocale_wrapper evict("de_DE.UTF-8"); }
+    const clocale_wrapper c_locale("C");
+    if (const locale_t warm = ::newlocale(LC_CTYPE_MASK, name, c_locale.handle()))
+        ::freelocale(warm);
+
+    rlimit old_limit{};
+    ASSERT_EQ(::getrlimit(RLIMIT_NOFILE, &old_limit), 0);
+    rlimit low = old_limit;
+    low.rlim_cur = 128;
+    ASSERT_EQ(::setrlimit(RLIMIT_NOFILE, &low), 0);
+    std::vector<int> fds;
+    for (int fd; (fd = ::open("/dev/null", O_RDONLY)) >= 0;)
+        fds.push_back(fd);
+    // Nothing is reported until the descriptors are back.
+    errno = 0;
+    const locale_t raw = ::newlocale(LC_ALL_MASK, name, nullptr);
+    const int raw_errno = errno;
+    if (raw)
+        ::freelocale(raw);
+    bool threw = false;
+    std::string built;
+    try {
+        const clocale_wrapper loc(name);
+        built = std::string("radix '") + ::nl_langinfo_l(RADIXCHAR, loc.handle()) + "'";
+    } catch (const io_error&) { threw = true; }
+    for (const int fd : fds)
+        ::close(fd);
+    ASSERT_EQ(::setrlimit(RLIMIT_NOFILE, &old_limit), 0);
+
+    if (raw != nullptr || raw_errno != EMFILE)
+        GTEST_SKIP() << "newlocale did not run out of descriptors (errno " << raw_errno
+                     << "): every category it needs was cached";
+    EXPECT_TRUE(threw) << "built " << built;
+    const clocale_wrapper again(name);
+    EXPECT_STREQ(::nl_langinfo_l(RADIXCHAR, again.handle()), ",");
+#else
+    GTEST_SKIP() << "Apple libc's locale loading";
+#endif
+}
+
+// Apple's newlocale looks for its locale directory before it reads any name but a null one, and
+// fails with ENAMETOOLONG for a PATH_LOCALE of 980 bytes or more: "C" and "POSIX" did not
+// build, so not a number could be formatted with a facet. They are built from a null name now.
+// The directory is looked for once per process, so the case runs in a child: this test binary
+// again, with that PATH_LOCALE, running the case below alone.
+TEST(ClocaleWrapperMacos, CAndPosixBuildUnderALongPathLocale)
+{
+#if IOV2_TEST_MACOS
+    char self[4096];
+    std::uint32_t size = sizeof self;
+    ASSERT_EQ(::_NSGetExecutablePath(self, &size), 0);
+    const std::string path_locale = "PATH_LOCALE=/" + std::string(1023, 'a');
+    std::vector<std::string> env_strings = {path_locale, "IOV2_TEST_LONG_PATH_LOCALE_CHILD=1"};
+    for (char** e = *::_NSGetEnviron(); *e; ++e)
+        if (!std::string_view(*e).starts_with("PATH_LOCALE="))
+            env_strings.emplace_back(*e);
+    std::vector<char*> envp;
+    for (auto& s : env_strings)
+        envp.push_back(s.data());
+    envp.push_back(nullptr);
+    std::string filter = "--gtest_filter=ClocaleWrapperMacos.CAndPosixBuildUnderALongPathLocaleChild";
+    char* argv[] = {self, filter.data(), nullptr};
+    pid_t pid = 0;
+    ASSERT_EQ(::posix_spawn(&pid, self, nullptr, nullptr, argv, envp.data()), 0);
+    int status = 0;
+    ASSERT_EQ(::waitpid(pid, &status, 0), pid);
+    ASSERT_TRUE(WIFEXITED(status)) << "status " << status;
+    EXPECT_EQ(WEXITSTATUS(status), 42) << "1: the child's checks failed; 0: it did not run them";
+#else
+    GTEST_SKIP() << "Apple libc's PATH_LOCALE";
+#endif
+}
+
+// The child of the case above; skips unless run by it. Exits 42 when every check passes.
+TEST(ClocaleWrapperMacos, CAndPosixBuildUnderALongPathLocaleChild)
+{
+#if IOV2_TEST_MACOS
+    if (std::getenv("IOV2_TEST_LONG_PATH_LOCALE_CHILD") == nullptr)
+        GTEST_SKIP() << "run by ClocaleWrapperMacos.CAndPosixBuildUnderALongPathLocale";
+    // The directory cannot be found, so the name of every locale on disk fails, and not with
+    // ENOENT: none of them falls back to LC_CTYPE alone either.
+    errno = 0;
+    EXPECT_EQ(::newlocale(LC_ALL_MASK, "C", nullptr), nullptr);
+    EXPECT_EQ(errno, ENAMETOOLONG);
+    for (const char* name : {"C", "POSIX"}) {
+        SCOPED_TRACE(name);
+        try {
+            const clocale_wrapper loc(name);
+            EXPECT_EQ(loc.ctype_name(), name);
+            EXPECT_STREQ(::nl_langinfo_l(RADIXCHAR, loc.handle()), ".");
+            EXPECT_FALSE(loc.is_utf8());
+            EXPECT_EQ(clocale_wrapper(loc).ctype_name(), name);
+        } catch (const io_error& e) { ADD_FAILURE() << e.what(); }
+    }
+    EXPECT_THROW((void)clocale_wrapper("fr_FR.UTF-8"), io_error);
+    std::_Exit(::testing::Test::HasFailure() ? 1 : 42);
+#else
+    GTEST_SKIP() << "Apple libc's PATH_LOCALE";
 #endif
 }
 
