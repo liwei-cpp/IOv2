@@ -649,7 +649,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 ## 第四轮（2026-12-05 至 12-06，基于 `6114b0df`）：`common/`
 
 六名审查员分文件并行，方法同第三轮。确认问题 11 条、存疑 9 条，报告在仓库根目录 `issues.md`，已处理的移入本节后即从报告中
-删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 见条目 70。
+删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 与存疑 E S-1 见条目 70。
 
 ### 已修复
 
@@ -690,4 +690,5 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     `AConversionThrowingWhileFullIsRolledBack`：容量 2 放满，放第三个键时比较（或转换）逐次抛出，put、try_put 各一遍，查新键
     不留下、仍是容量 2 的缓存。xwin `/MT`（Wine）下"驱逐改回按键 erase"的突变两条都在第一次驱逐时终止进程（退出码 3），改后
     通过；g++、clang 改前改后都通过。上游：microsoft/STL 的 issue、PR 里没有现成报告（`_Noexcept_heterogeneous_erasure`、
-    erase 加 noexcept/key_eq/terminate 等关键词，2026-12-07）；报不报见报告的存疑 E S-1。
+    erase 加 noexcept/key_eq/terminate 等关键词，2026-12-07），已报 microsoft/STL#6601（真机 cl 19.52、19.44 上复现，见
+    `upstream-bugs/msvc-stl-unique-erase-noexcept-key-eq.md`），报告的存疑 E S-1 随之了结。
