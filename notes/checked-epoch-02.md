@@ -649,7 +649,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 ## 第四轮（2026-12-05 至 12-06，基于 `6114b0df`）：`common/`
 
 六名审查员分文件并行，方法同第三轮。确认问题 11 条、存疑 9 条，报告在仓库根目录 `issues.md`，已处理的移入本节后即从报告中
-删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 与存疑 E S-1 见条目 70，三者修在 PR #616；问题 3 见条目 71，修在 PR #617；问题 5–10 与存疑 C2 S-1 见条目 72–77，修在 PR #618。
+删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 与存疑 E S-1 见条目 70，三者修在 PR #616；问题 3 见条目 71，修在 PR #617；问题 5–10 与存疑 C2 S-1 见条目 72–77，修在 PR #618。问题 4 与存疑 C1 S-1 见条目 78、79，修在 PR #619。
 
 ### 已修复
 
@@ -767,3 +767,31 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     有 123 点抛 `bad_alloc` 而线程停在混合 locale（条目 72 的代价）。全局模式下恢复无从出错。环境探针（wmain，每点一个进程，变量
     已设置）：前 400 点里改前 256 点读成空，改后 144 点 `bad_alloc`、113 点读到正确值，0 点读错；另 143 点两版都是 UCRT 自己
     `abort()`，IOv2 管不了；未设置的变量改后仍读成空。真 Windows 上的分配次数会不同，结论以同一判据为准。
+78. **macOS：`LC_ALL_MASK` 因任何原因失败都退成"只有 LC_CTYPE"，完整 locale 被悄悄降级**（问题 4）：e4132d13（未发布）为接纳
+    `"UTF-8"` 这种只含 LC_CTYPE 的 locale，在 `newlocale(LC_ALL_MASK)` 失败后以 `LC_CTYPE_MASK` 再试，不看失败原因。Apple 的
+    `newlocale` 逐类别加载，任一类别失败即整体返回 NULL，而 LC_CTYPE 可能在缓存里、不开文件不分配，于是内存或文件描述符不足时，
+    完整的 locale 得到"LC_CTYPE 对、其余五类是 C"的结果（数值 facet 读写 `.`），不抛异常，还会被 facet 缓存留住。真机核对（GitHub
+    `macos-latest`，macOS 26.7.2 arm64，探针分支 `probe/macos-newlocale`，run 47925286137、47933530747；分支用完即删，运行记录保留）：malloc 逐点
+    失败（`fr_FR.UTF-8` 共 12 次分配）11 点 `newlocale` 返回时 errno 仍为 ENOMEM、IOv2 都构造成只有 LC_CTYPE（第 4 点进程在
+    Apple 的 `newlocale` 里崩溃，与 IOv2 无关）；fd 用尽时 errno 为 EMFILE，LC_CTYPE 先在缓存时 IOv2 降级、不在缓存时返回空；自装
+    locale（`PATH_LOCALE` 下由 fr_FR 的文件拼成）缺 LC_NUMERIC 报 ENOENT，LC_TIME 不可读（chmod 000）**也报 ENOENT**（单独加载
+    LC_TIME 亦然），两者都降级；类别文件损坏或为空时 `newlocale` 照样成功。系统 293 项里被 `LC_ALL_MASK` 拒绝的 7 项都是 ENOENT：
+    只有 `UTF-8` 真的只含 LC_CTYPE，5 个 `la_LN.*` 另有 COLLATE、TIME，`sr_RS.ISO8859-2` 只缺 MESSAGES。采用报告的方案 A：第一次
+    `newlocale` 失败且 errno 为 ENOENT 才回退，其余返回空（抛 `io_error`）。方案 B（回退后逐类试，有一类成功即拒绝）未采用：它会
+    让上面 6 个系统 locale 由"只有 LC_CTYPE"变为抛异常，超出这个 bug。方案 A 留下的降级（缺文件或读不了文件的残缺 locale，包括那
+    6 个系统 locale）写进 `clocale_wrapper` 构造函数的 macOS `@note` 与后端文件注释；CHANGELOG 改写 e4132d13 那条。用例
+    `ClocaleWrapperMacos.RunningOutOfDescriptorsIsNotALocaleWithLcCtypeAlone`（先以 `de_DE.UTF-8` 占满各类缓存、再把
+    `fr_FR.UTF-8` 的 LC_CTYPE 载入缓存，软上限降到 128 并开满 fd，构造须抛 `io_error`；裸 `newlocale` 不是 EMFILE 即跳过）与
+    `ALocaleMissingACategoryGivesLcCtypeAlone`（`la_LN.ISO8859-1`、`sr_RS.ISO8859-2` 仍只设 LC_CTYPE）。
+79. **macOS：`PATH_LOCALE` ≥ 980 字节时连 `"C"` 也建不出**（存疑 C1 S-1）：Apple 的 `newlocale` 对非空名字先找 locale 目录，路径过长
+    即 ENAMETOOLONG，`"C"`、`"POSIX"` 也不例外，IOv2 一个浮点数都读写不了（`facet/numeric.h` 每次建 `clocale_wrapper("C")`）。真机
+    核对（同上两次运行）：979 字节一切正常，980 字节起两者都失败（errno 63），`newlocale(LC_ALL_MASK, nullptr, nullptr)` 在任何长度
+    下都成功，得到的就是 C locale（US-ASCII，小数点 `.`）。改为这两个名字以空指针交给 `newlocale`，回退里建 base 也一样；名字由
+    wrapper 自己保存，不受影响。只改 macOS 分支：glibc 不接受空名字。CHANGELOG 记一条（v2.0.0 就有）。用例
+    `ClocaleWrapperMacos.CAndPosixBuildUnderALongPathLocale`：找目录的结果按进程缓存，所以以 `posix_spawn` 重新运行测试程序本身、
+    带 1023 字节的 `PATH_LOCALE`，只跑 `…Child` 一条，子进程以退出码 42 报全部通过。
+
+    条目 78、79 的用例只在 macOS 上运行；以探针分支在 `macos-latest` 上用 Homebrew 的 googletest 把同一个测试文件对改前与改后的
+    头文件各编一份作对照（run 47935523115，运行记录保留）：改前的头文件上 `RunningOutOfDescriptorsIsNotALocaleWithLcCtypeAlone`（构造成功、小数点
+    `.`）与 `CAndPosixBuildUnderALongPathLocale`（子进程退出码 1，`"C"`、`"POSIX"` 抛 `io_error`）失败，其余 macOS 用例通过；改后
+    全部通过（描述符一条实跑、未跳过）。Apple clang 21 下 `-std=c++23` 编译通过。Linux 上 g++、clang 的 `test_common` 通过，新用例跳过。
