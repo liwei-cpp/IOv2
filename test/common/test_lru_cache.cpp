@@ -566,7 +566,8 @@ static void expect_a_large_cache_to_work()
 
 TEST(LruCache, AVeryLargeCapacityWithAThrowingHashWorks)
 {
-    expect_a_large_cache_to_work<std::size_t{1} << 40>();
+    // Too many buckets to allocate: 2^40 where size_t has 64 bits, 2^30 where it has 32.
+    expect_a_large_cache_to_work<std::size_t{1} << (sizeof(std::size_t) >= 8 ? 40 : 30)>();
     expect_a_large_cache_to_work<static_cast<std::size_t>(-1)>();
 }
 
