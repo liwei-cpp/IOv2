@@ -202,6 +202,12 @@
   构造，拒绝这样的名字，于是 `LC_CTYPE=UTF-8` 而 `LANG` 未设时（macOS 的终端与 ssh 会话常见）初始
   `LC_CTYPE` 退回 `"C"`，宽字符标准流以 ASCII 起步，输出非 ASCII 字符即置 `cvtfailbit`；`code()`
   报出的 `"UTF-8"` 也不能交回 `switch_code()`，与其文档不符。glibc 上没有这样的 locale，不受影响。
+  缺某些类别的 locale 同样只设 `LC_CTYPE`（macOS 自带的 `la_LN.*`、`sr_RS.ISO8859-2`，以及缺了或读不了
+  某个类别文件的自装 locale）；只有缺文件（`ENOENT`）时这样做，内存或文件描述符不足等别的原因使
+  `newlocale` 失败时照样抛 `io_error`，不会把完整的 locale 悄悄降成只有 `LC_CTYPE`。
+- macOS 上，`PATH_LOCALE` 长达 980 字节或更多时，`clocale_wrapper("C")` 与 `("POSIX")` 照常构造，此前
+  抛 `io_error`，以 facet 读写数值也随之失败。Apple 的 `newlocale` 对任何非空的名字都先找 locale 目录，
+  路径过长即失败；现在这两个名字以空指针交给它，不找目录。
 - Windows 上，使用者先包含 `<windows.h>`、没有定义 `NOMINMAX` 时，再包含 IOv2 的头文件不再编译失败。
   `<windows.h>` 把 `min`、`max` 定义成函数式宏，头文件里 `std::min(…)`、`std::numeric_limits<T>::max()`
   这样的写法会被它展开；现在都写成 `(std::min)(…)`、`(std::numeric_limits<T>::max)()`。CI 加了一项
@@ -923,7 +929,16 @@ have no release line of their own.
   unset (common in macOS terminals and ssh sessions) the initial `LC_CTYPE` fell back to `"C"`,
   the wide standard streams started in ASCII, and writing a non-ASCII character set
   `cvtfailbit`; nor could the `"UTF-8"` that `code()` reported be handed back to
-  `switch_code()`, as its docs say it can. glibc has no such locale and is not affected.
+  `switch_code()`, as its docs say it can. glibc has no such locale and is not affected. A
+  locale lacking a category or more sets `LC_CTYPE` alone as well (`la_LN.*` and
+  `sr_RS.ISO8859-2`, which macOS ships, and a locale installed by hand with a category's file
+  missing or unreadable); that happens only for a missing file (`ENOENT`), and when
+  `newlocale` fails for any other reason, short of memory or of file descriptors say, it still
+  throws `io_error` rather than quietly turning a complete locale into its `LC_CTYPE` alone.
+- On macOS, `clocale_wrapper("C")` and `("POSIX")` build under a `PATH_LOCALE` of 980 bytes or
+  more, where they threw `io_error` and formatting a number with a facet failed with them.
+  Apple's `newlocale` looks for the locale directory for any name but a null one and fails on
+  the long path; those two names are now handed to it as a null pointer, which looks for none.
 - On Windows, the headers compile when a user's code includes `<windows.h>` before them
   without defining `NOMINMAX`. `<windows.h>` makes `min` and `max` function-like macros, which
   expanded spellings such as `std::min(…)` and `std::numeric_limits<T>::max()` in the headers;

@@ -10,8 +10,9 @@
  * 改写——而按 `newlocale` 自己的规则从构造时给的名字得出。其他 libc 不受支持。
  * `LC_CTYPE` 的编码是否为 UTF-8：glibc 上看 `nl_langinfo_l(CODESET, …)`；macOS 的 CODESET 由名字
  * 推出，改为要求名字不声明别的编码、且该 locale 实际按 UTF-8 解码（见 `clocale_ctype_is_utf8`）。
- * macOS 有只含 `LC_CTYPE` 类别的 locale（`"UTF-8"`），`newlocale(LC_ALL_MASK, …)` 拒绝它；
- * 这时改为只设 `LC_CTYPE`，其余类别为 `"C"`（见 `clocale_create`）。
+ * macOS 有只含 `LC_CTYPE` 类别的 locale（`"UTF-8"`），也有缺某些类别的（`la_LN.*`、
+ * `sr_RS.ISO8859-2`），`newlocale(LC_ALL_MASK, …)` 拒绝它们；缺文件（`ENOENT`）时改为只设
+ * `LC_CTYPE`，其余类别为 `"C"`，别的原因的失败照样拒绝（见 `clocale_create`）。
  *
  * `clocale_native_name` 供 `ori_facet_buf` 解析初始 locale：没有设置任何 locale 环境变量时
  * `setlocale(category, "")` 给出的名字，glibc 与 macOS 上都是 `"C"`。
@@ -26,9 +27,10 @@
  * supported. Whether `LC_CTYPE`'s encoding is UTF-8 is read from `nl_langinfo_l(CODESET, …)` on
  * glibc; macOS works that CODESET out from the name, so there the name must claim no other
  * encoding and the locale must decode as UTF-8 does (see `clocale_ctype_is_utf8`). macOS has a
- * locale with an `LC_CTYPE` category alone (`"UTF-8"`), which `newlocale(LC_ALL_MASK, …)`
- * rejects; for it only `LC_CTYPE` is set and the other categories are `"C"` (see
- * `clocale_create`).
+ * locale with an `LC_CTYPE` category alone (`"UTF-8"`), and some lacking a category or more
+ * (`la_LN.*`, `sr_RS.ISO8859-2`), which `newlocale(LC_ALL_MASK, …)` rejects; when a file is
+ * missing (`ENOENT`) only `LC_CTYPE` is set and the other categories are `"C"`, while a failure
+ * for any other reason is still a rejection (see `clocale_create`).
  *
  * `clocale_native_name` is for `ori_facet_buf`'s initial locales: the name
  * `setlocale(category, "")` gives when no locale variable is set, `"C"` on glibc and macOS
@@ -41,6 +43,7 @@
 #include <IOv2/common/platform/env_backend.h>
 
 // glibc defines __GLIBC__ in <features.h>, which <clocale> includes.
+#include <cerrno>
 #include <clocale>
 #include <cstring>
 #include <string>
@@ -59,22 +62,35 @@ namespace IOv2::detail
 using clocale_handle = locale_t;
 
 // A locale with all categories from name; null if the C library rejects it. On macOS a name
-// LC_CTYPE alone knows ("UTF-8") gives LC_CTYPE, the rest staying "C", as "" builds it under
-// LC_CTYPE=UTF-8.
+// some category has no file for gives LC_CTYPE alone, the rest staying "C", as "" builds it
+// under LC_CTYPE=UTF-8: "UTF-8" has nothing but LC_CTYPE, and a few locales macOS ships
+// (la_LN.*, sr_RS.ISO8859-2) lack a category or more.
+//
+// Only a missing file (ENOENT, which Apple's loader also reports for one it cannot read) falls
+// back so. Apple's newlocale gives up on the first category that fails to load, for a lack of
+// memory or of file descriptors too, while LC_CTYPE may sit in its cache and load without
+// either: falling back then gave a complete locale's LC_CTYPE alone, quietly.
+//
+// "C" and "POSIX" are built from a null name. Apple's newlocale looks for its locale directory
+// before it reads any name but a null one, and fails with ENAMETOOLONG for a PATH_LOCALE of 980
+// bytes or more, "C" included; a null name gives the C locale without looking.
 inline clocale_handle clocale_create(const char* name) noexcept
 {
-    locale_t loc = newlocale(LC_ALL_MASK, name, nullptr);
 #if defined(__APPLE__)
-    if (loc == nullptr && *name != '\0')
+    const bool c_locale = std::strcmp(name, "C") == 0 || std::strcmp(name, "POSIX") == 0;
+    locale_t loc = newlocale(LC_ALL_MASK, c_locale ? nullptr : name, nullptr);
+    if (loc == nullptr && *name != '\0' && errno == ENOENT)
     {
         // Apple's newlocale bases a partial mask on the thread's current locale when base is
         // null, and copies base rather than taking it, so base is "C" and freed here.
-        if (const locale_t c = newlocale(LC_ALL_MASK, "C", nullptr))
+        if (const locale_t c = newlocale(LC_ALL_MASK, nullptr, nullptr))
         {
             loc = newlocale(LC_CTYPE_MASK, name, c);
             freelocale(c);
         }
     }
+#else
+    locale_t loc = newlocale(LC_ALL_MASK, name, nullptr);
 #endif
     return loc;
 }
