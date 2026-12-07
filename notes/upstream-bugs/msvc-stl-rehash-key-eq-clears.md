@@ -39,11 +39,12 @@ libstdc++ 与 libc++ 在节点里缓存哈希值，rehash 时既不调 hash 也�
 
 ### IOv2 的处理
 
-**已规避，用户不受影响**（PR #607）。
+**已规避，用户基本不受影响**（PR #607；大容量缓存的例外见下）。
 
 - 受影响的是 `lru_cache`：它的回滚只撤掉链表里的新项，哈希表被清空后链表 N 项、哈希表 0 项，违反它的 @note（抛出时最多丢掉最久未使用的一项）。库内两个实例的 hash 与 `==` 都是 noexcept，触发不了。
 - 规避：键的 hash 或 `==` 可能抛出时，`put`/`try_put` 在改动之前、哈希表为空时先 `reserve(Capacity)`。空表 rehash 两者都不调，之后哈希表也不再 rehash。标准允许的 hash 一半也一并避开。
 - 用例 `LruCacheFaultInjection.AHashThrowingInARehashLosesNoKey` 与 `AnEqualityThrowingInARehashLosesNoKey` 在 MSVC 上锁住这一点（改前的头文件上都失败）。
+- 2026-12-07 起（`notes/checked-epoch-02.md` 条目 68）只在 `Capacity <= 65536` 时预留：容量更大时预留会按容量占内存或每次插入都分配失败，`SIZE_MAX` 时标准库内还有未定义行为。这类大缓存照旧按需增长，在 MSVC 上仍可能遇到本 bug；回滚发现哈希表被清空时把链表一并清空，缓存丢掉全部内容，但保持一致、可用。`@note` 写明了这个例外，用例 `ALargeCacheStaysConsistentWhenARehashThrows`。
 - 上游修复后规避仍应保留：hash 抛出的情形标准本就允许清空，而规避对任何实现都成立，代价只落在 hash 或 `==` 可能抛出的键类型上。
 
 ---
@@ -76,9 +77,10 @@ libstdc++ and libc++ cache the hash code in each node, and call neither the hash
 
 ### What IOv2 does
 
-**Worked around; users are not affected** (PR #607).
+**Worked around; users are mostly unaffected** (PR #607; for the exception of large caches see below).
 
 - `lru_cache` was affected: its rollback takes only the new node off the list, so once the map was cleared the list held N items and the map none, against its @note (a throw loses at most the least recently used item). The library's own two instances have `noexcept` hash and `==`, and cannot reach it.
 - The workaround: when the key's hash or `==` may throw, `put`/`try_put` reserve `Capacity` buckets while the map is empty, before changing anything. An empty map rehashes without calling either, and the map never rehashes after that. The hash half, which the Standard allows, is avoided too.
 - The cases `LruCacheFaultInjection.AHashThrowingInARehashLosesNoKey` and `AnEqualityThrowingInARehashLosesNoKey` lock this in on the MSVC STL (both fail with the header from before).
+- Since 2026-12-07 (entry 68 of `notes/checked-epoch-02.md`) the reservation is made only for `Capacity <= 65536`: past that it took memory in proportion to the capacity or failed on every insert, and at `SIZE_MAX` the standard libraries' `reserve` is undefined. Such a large cache grows as it fills and can still meet this bug on the MSVC STL; should the rollback find the map cleared, it clears the list as well, and the cache loses its contents but stays consistent and usable. The `@note` states the exception; the case `ALargeCacheStaysConsistentWhenARehashThrows` covers it.
 - The workaround should stay even once upstream is fixed: the Standard allows clearing when the hash throws, and the workaround holds on any implementation, at a cost only to key types whose hash or `==` may throw.

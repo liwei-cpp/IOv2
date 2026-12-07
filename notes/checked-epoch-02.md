@@ -643,3 +643,51 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
   `msvcp140_atomic_wait.dll` 里 `__std_tzdb_*` 是未实现的桩，`/MD` 编的共享库要 `-DIOV2_HAS_CHRONO_TZDB=0` 才能在 Wine 下
   初始化；"语言_国家"名字的 BCP-47 名真机与 Wine 都可能是中性名、随线程先前设过的 locale 而变（条目 67），比较 `*_bcp47`
   的探针要在新线程里做。
+
+---
+
+## 第四轮（2026-12-05 至 12-06，基于 `6114b0df`）：`common/`
+
+六名审查员分文件并行，方法同第三轮。确认问题 11 条、存疑 9 条，报告在仓库根目录 `issues.md`，已处理的移入本节后即从报告中
+删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 见条目 70。
+
+### 已修复
+
+68. **`lru_cache` 的预留随 Capacity 无界：大容量时缓存永远是空的，`Capacity == SIZE_MAX` 时标准库内未定义行为**（问题 1）：
+    条目 54 让 hash 或 `==` 可能抛出的缓存在哈希表为空时先 `reserve(Capacity)`，三种标准库都一次分配约 Capacity 个桶。分配
+    不出（实测 2^40 起三库都失败）就抛，抛出时表仍为空，下一次插入再抛，缓存从此什么都存不进；`SIZE_MAX`（"不设上限"的常见
+    写法）时三库的 `reserve` 把浮点 2^64 转成 `size_t`，越界即未定义行为（libstdc++ 碰巧得 2 个桶，libc++ 抛
+    `bad_array_new_length`，MSVC 抛 `length_error`）。分配得出时也不对：libstdc++ 清零整个桶数组，容量 10^8 的缓存第一次插入
+    就占约 800 MB。25726df7 未发布，v2.0.0 没有预留，所以这是相对已发布版本的回归。改为：只在 `Capacity <= 2^16`
+    （`reserve_limit`，桶数组几百 KiB）时预留，更大的照旧按需增长；这类缓存在 MSVC 上仍可能遇到 rehash 中途抛出而清表，回滚
+    （新的 `roll_back_insert()`）在撤掉新项后比较两边的项数，不等即说明表被清了，把链表也清空：缓存丢掉全部内容，但不留孤儿
+    节点，不出现重复键，驱逐也不会删错活着的表项。别的抛出点（驱逐的 `erase`、`insert` 本身）抛出时表未变，撤掉新项后两边
+    项数相等，不受影响。两个公开 @note 补一句例外：MSVC STL 上 Capacity 大于 65536、hash 或比较可能抛出时，表扩容中途抛出会
+    清空整个缓存（缓存仍一致、可用）。报告的方案 1（夹到 `max_size()`、吞掉 `bad_alloc`）不采用：分配得出时的内存问题仍在。
+    CHANGELOG 不记（条目 54 未发布，相对 v2.0.0 这类缓存在 MSVC 上由"留下孤儿节点"变为"清空"）。用例
+    `LruCache.AVeryLargeCapacityWithAThrowingHashWorks`（容量 2^40 与 `SIZE_MAX`，放 100 个键都取得回；改前的头文件在
+    libstdc++ 上失败）、`LruCacheFaultInjection.ALargeCacheStaysConsistentWhenARehashThrows`（容量 2^16 + 1 放 8 项，第 9 项
+    的 hash 逐次抛出，查 1–8 要么全在要么全无，再放满 1 到容量个键一个不缺、再放一个即挤掉键 1）。xwin `/MT`（Wine）下
+    改前的头文件第一条失败；第二条在改前的头文件上照样通过（那时容量 2^16 + 1 也预留），以"有上限、回滚不清链表"的突变为
+    对照，hash 第 3–10 次抛出时失败，与条目 54 改前的症状相同；改后 `/MT`、g++、clang 都通过。报告「需真机」里的 E 2
+    （在真 Windows 的提交上限下复核问题 1）随之不再需要，已删去。
+69. **noexcept 判断不含 `==` 结果到 `bool` 的转换**（问题 11）：`std::equality_comparable` 只要求 `a == b` boolean-testable。
+    `==` 本身 noexcept、返回类类型、其转换可能抛出时，条目 54 的条件判为不抛、不预留；MSVC STL 的 rehash 经 `std::equal_to`
+    比较，转换在里面抛出即清表，条目 54 的症状重现。条件改为 `noexcept(static_cast<bool>(a == b))`，与 MSVC 的
+    `_Nothrow_compare` 同口径，返回 `bool` 的 `==` 结果不变。libstdc++、libc++ 的 rehash 不调 `==`，不受影响。用例
+    `LruCacheFaultInjection.AConversionThrowingInARehashLosesNoKey`（新键类型 `ConvThrowingKey`，其余同条目 54 的两条）。xwin
+    `/MT`（Wine）下改前的头文件失败、改后通过；g++、clang 改前改后都通过。cl.exe 前端未试（本机只有 clang-cl，见报告「需真机」
+    E 1）。
+70. **MSVC STL：驱逐时 `==` 抛出即 `std::terminate`，回滚执行不到**（问题 2）：v2.0.0 起就有。MSVC STL 的
+    `erase(const key_type&)` 声明 `noexcept(noexcept(_Erase(k)))`，`_Erase` 的条件 `_Noexcept_heterogeneous_erasure` 对唯一键
+    容器只看 hash，唯一键分支却经 `_Find_last` 调比较器（14.44 `xhash:1104–1125`；上游 main 在 `e1ed3026` 上相同，`_Find_last`
+    不带 noexcept）。hash 为 noexcept、`==` 可能抛出的键（如测试里的 `EqThrowingKey`）在缓存已满、驱逐时 `==` 抛出，异常离开
+    noexcept 函数，进程终止；而 `try_put`/`put` 的 @note 把"比较"抛出列为受支持的情形，条目 19 也正为此把驱逐挪进回滚范围。
+    libstdc++、libc++ 的 `erase(key)` 不带 noexcept，不受影响。改为驱逐先 `find` 再按迭代器 `erase`（抽成 `evict_lru()`，两处
+    共用）：`find` 不是 noexcept，`==` 在里面抛出即进入回滚；按迭代器的 `erase` 不调 `==`，MSVC 在改动之前先算 hash（`:981`），
+    hash 抛出时表也不变；被驱逐的键必在表中，`find` 不会返回 `end()`。问题 11 的键（`==` noexcept、转换到 `bool` 抛出）在驱逐里
+    的转换抛出也随之回滚。CHANGELOG 记一条。用例 `LruCacheFaultInjection.AnEqualityThrowingWhileFullIsRolledBack`、
+    `AConversionThrowingWhileFullIsRolledBack`：容量 2 放满，放第三个键时比较（或转换）逐次抛出，put、try_put 各一遍，查新键
+    不留下、仍是容量 2 的缓存。xwin `/MT`（Wine）下"驱逐改回按键 erase"的突变两条都在第一次驱逐时终止进程（退出码 3），改后
+    通过；g++、clang 改前改后都通过。上游：microsoft/STL 的 issue、PR 里没有现成报告（`_Noexcept_heterogeneous_erasure`、
+    erase 加 noexcept/key_eq/terminate 等关键词，2026-12-07）；报不报见报告的存疑 E S-1。
