@@ -81,6 +81,10 @@
   一项。此前驱逐在新项加入之后进行，又不在回滚范围内：调用方收到异常，新项却已插入，项数从此比
   容量多一。现在驱逐在新项加入哈希表之前进行，抛出时缓存不变；新项加入哈希表时抛出，新项不留下，
   被驱逐的项也不恢复。库里的键哈希与比较都不抛，不受影响。
+- MSVC STL 上，`lru_cache` 已满时插入新项、驱逐最久未使用的项，若此时键的比较抛出异常，不再终止
+  进程。MSVC STL 的 `unordered_map::erase(key)` 只要哈希函数不抛就声明为 `noexcept`，却也调用比较，
+  比较在里面抛出即 `std::terminate`，`lru_cache` 的回滚执行不到。现在驱逐先 `find`、再按迭代器
+  `erase`，比较抛出时缓存不变，结果与其它抛出点相同。库里的键比较不抛，不受影响。
 - `timeio::get` 解析 `%EY`（以及展开到它的 `%c`、`%x`、`%Ec`、`%Ex`）时，以调用方给的哨兵判断
   输入结束。此前尝试纪元格式时把哨兵换成了值初始化的迭代器：自己记着末尾、在末尾与
   `std::default_sentinel` 相等的迭代器会越过末尾继续读；`std::counted_iterator` 违反比较的前置
@@ -727,6 +731,12 @@ have no release line of their own.
   before the new item goes into the hash map and changes nothing if it throws; if adding the
   new item to the map throws, the item is not left in and the evicted one stays evicted. The
   library's own keys hash and compare without throwing, so it was not affected.
+- On the MSVC STL, a full `lru_cache` evicting for a new item no longer ends the process when
+  comparing a key throws. The MSVC STL's `unordered_map::erase(key)` is `noexcept` whenever
+  the hash is, yet calls the comparison as well, so a comparison throwing there called
+  `std::terminate` before `lru_cache` could roll back. The eviction now finds the item and
+  erases it by iterator; a comparison throwing leaves the cache unchanged, as other throws do.
+  The library's own keys compare without throwing, so it was not affected.
 - `timeio::get` parsing `%EY` (and `%c`, `%x`, `%Ec` or `%Ex`, which expand to it) tells the
   end of the input by the sentinel the caller gave. Trying the era formats, it used to
   replace the sentinel with a value-initialized iterator: an iterator that keeps its own end
