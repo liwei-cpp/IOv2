@@ -649,7 +649,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 ## 第四轮（2026-12-05 至 12-06，基于 `6114b0df`）：`common/`
 
 六名审查员分文件并行，方法同第三轮。确认问题 11 条、存疑 9 条，报告在仓库根目录 `issues.md`，已处理的移入本节后即从报告中
-删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 与存疑 E S-1 见条目 70，三者修在 PR #616；问题 3 见条目 71，修在 PR #617；问题 5–10 与存疑 C2 S-1 见条目 72–77，修在 PR #618。问题 4 与存疑 C1 S-1 见条目 78、79，修在 PR #619。确认无问题的 27 项见条目 80–85；「需真机」里结论为无问题的见本节「真机核实」；只改文档的几条见条目 86。
+删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 与存疑 E S-1 见条目 70，三者修在 PR #616；问题 3 见条目 71，修在 PR #617；问题 5–10 与存疑 C2 S-1 见条目 72–77，修在 PR #618。问题 4 与存疑 C1 S-1 见条目 78、79，修在 PR #619。确认无问题的 27 项见条目 80–85；「需真机」里结论为无问题的见本节「真机核实」；只改文档的几条见条目 86。存疑 B S-1、B S-2 见条目 87。
 
 ### 已修复
 
@@ -797,6 +797,26 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     头文件各编一份作对照（run 47935523115，运行记录保留）：改前的头文件上 `RunningOutOfDescriptorsIsNotALocaleWithLcCtypeAlone`（构造成功、小数点
     `.`）与 `CAndPosixBuildUnderALongPathLocale`（子进程退出码 1，`"C"`、`"POSIX"` 抛 `io_error`）失败，其余 macOS 用例通过；改后
     全部通过（描述符一条实跑、未跳过）。Apple clang 21 下 `-std=c++23` 编译通过。Linux 上 g++、clang 的 `test_common` 通过，新用例跳过。
+87. **`stamp_input_iterator` 的双向特化只按 C++17 类别定标签：包装按值返回的视图迭代器得到的不是双向迭代器；被包装的随机访问
+    迭代器没有 `<=>` 时比较即硬错误**（存疑 B S-1、B S-2）：关联类型取自 `iterator_traits`，又不声明 `iterator_concept`，C++20 的
+    概念便按 `iterator_category` 判定。`std::views::transform` 按值返回时类别是 input，于是 `stamp<transform 迭代器>` 不满足
+    `std::bidirectional_iterator`：调用方传给 `timeio::get` 时 `%EY` 走"单趟 stamp"分支一律失败，`step_back` 判无法退回。
+    `<=>` 是 `auto` 返回、只约束 `random_access_iterator`，被包装者只有四个关系运算符（C++17 写法）时，任何问到大小关系的地方
+    （`totally_ordered`、`prefix_tree` 的 `assert(b <= e)`）都实例化函数体去推导返回类型，硬错误，`timeio::get` 编不过。库内只在
+    `!std::bidirectional_iterator` 时包装，双向特化只有调用方能到达；CHANGELOG [Unreleased] 6e1de732 那条却承诺调用方传入的双向
+    stamp 能解析 `%EY`，按报告的建议改代码使之成立。改为：`value_type`、`difference_type`、`reference` 取 `std::iter_*_t`，
+    `iterator_concept` 按被包装者满足的概念给随机访问或双向；`pointer`、`iterator_category` 仍直接取自 `iterator_traits`。
+    报告的 mut3 让后两者只在被包装者有 C++17 类别时给出（需一个基类），未采用：迭代器不声明类别时 `iterator_traits` 按 C++17
+    输入迭代器的要求替它推出一个，C++20 双向迭代器几乎都满足，探针里 `iota<__int128>`（差值为整数类类型）也有类别、改前的
+    头文件照样能包装，基类防的情形碰不到。`<=>` 加 `three_way_comparable` 约束，不满足时转发 `<`、`>`、`<=`、`>=` 四个，同
+    `std::reverse_iterator`；只留一个 `<=>`、函数体内以 `<` 合成的写法未采用（`<=` 等会改由 `<` 推出，而不调被包装者自己的）。
+    CHANGELOG 修复一节记一条；6e1de732 那条补"按 `std::bidirectional_iterator` 判定"，并补上 S-3 的顺带修复（只有四个关系运算符的
+    随机访问迭代器、整数类差值的迭代器此前含日期的解析编译不过）。`timeio.h:3731–3734` 的注释（"只有调用方传入的单趟 stamp 走到
+    这里"）随之成立，不改。用例 `StampInputIterator.AViewIteratorReturningByValueStaysBidirectionalWrapped`（string、list 上的
+    transform 包装后分别是随机访问、双向，类别仍为 input，副本各自前进）、`ARandomAccessIteratorWithoutThreeWayComparisonIsOrdered`、
+    `TimeioChar.AnEraYearIsReadThroughAStampOverAViewIterator`、`ADateIsReadThroughAStampOverARandomAccessIteratorWithoutThreeWayComparison`。
+    g++ 15、clang 21（libstdc++）改后通过；改前的头文件上 stamp 的两条与 timeio 的 legacy 一条编译失败（`<=>` 硬错误、没有
+    `iterator_concept`），timeio 的视图迭代器一条运行时 `%EY` 抛异常。release/1.0 的回移（S-3）另做。
 
 ### 确认无误
 

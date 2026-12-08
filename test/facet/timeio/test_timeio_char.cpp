@@ -1128,6 +1128,40 @@ namespace
     static_assert(steppable_back<step_back_iter>);
     static_assert(!std::bidirectional_iterator<step_back_iter>);
 
+    // A random access iterator written in the C++17 style: the four relational operators and
+    // no <=>.
+    struct legacy_ra_iter
+    {
+        using value_type        = char;
+        using difference_type   = std::ptrdiff_t;
+        using pointer           = const char*;
+        using reference         = const char&;
+        using iterator_category = std::random_access_iterator_tag;
+
+        const char* p = nullptr;
+
+        reference operator*() const { return *p; }
+        pointer operator->() const { return p; }
+        reference operator[](difference_type n) const { return p[n]; }
+        legacy_ra_iter& operator++() { ++p; return *this; }
+        legacy_ra_iter operator++(int) { legacy_ra_iter tmp = *this; ++p; return tmp; }
+        legacy_ra_iter& operator--() { --p; return *this; }
+        legacy_ra_iter operator--(int) { legacy_ra_iter tmp = *this; --p; return tmp; }
+        legacy_ra_iter& operator+=(difference_type n) { p += n; return *this; }
+        legacy_ra_iter& operator-=(difference_type n) { p -= n; return *this; }
+        friend legacy_ra_iter operator+(legacy_ra_iter a, difference_type n) { return a += n; }
+        friend legacy_ra_iter operator+(difference_type n, legacy_ra_iter a) { return a += n; }
+        friend legacy_ra_iter operator-(legacy_ra_iter a, difference_type n) { return a -= n; }
+        friend difference_type operator-(legacy_ra_iter a, legacy_ra_iter b) { return a.p - b.p; }
+        friend bool operator==(legacy_ra_iter a, legacy_ra_iter b) { return a.p == b.p; }
+        friend bool operator<(legacy_ra_iter a, legacy_ra_iter b) { return a.p < b.p; }
+        friend bool operator>(legacy_ra_iter a, legacy_ra_iter b) { return a.p > b.p; }
+        friend bool operator<=(legacy_ra_iter a, legacy_ra_iter b) { return a.p <= b.p; }
+        friend bool operator>=(legacy_ra_iter a, legacy_ra_iter b) { return a.p >= b.p; }
+    };
+    static_assert(std::random_access_iterator<legacy_ra_iter>);
+    static_assert(!std::three_way_comparable<legacy_ra_iter>);
+
     // Builds a rigged conf, lets `rig` change its format strings, and reports whether the
     // timeio constructor rejected it (with an io_error). Only the construction sits inside
     // the try, so a VERIFY failure cannot pass for a rejection.
@@ -1535,6 +1569,71 @@ TEST(TimeioChar, AnEraYearIsReadThroughABidirectionalStampPassedIn)
     // Back to where the caller made it, "ab" included.
     r.rollback();
     EXPECT_TRUE(r.internal() == in.cbegin());
+}
+
+// A stamp over a view iterator returning by value is bidirectional too, so %EY tries the era
+// formats on copies of it. It used to take its tag from the C++17 category (input), and %EY
+// failed through it as through a single-pass stamp.
+TEST(TimeioChar, AnEraYearIsReadThroughAStampOverAViewIterator)
+{
+    using namespace std::chrono;
+
+    auto conf = std::make_shared<rigged_conf>();
+    rigged_conf::era_entry first_year = one_era("%ECX");
+    first_year.from_year = 2019;
+    conf->m_eras = {one_era("%EC%Ey"), first_year};
+    const timeio<char> obj(conf);
+
+    // "%EC%Ey" reads "TE" and fails at "X"; "%ECX" then has to start over from "T".
+    const std::string in = "TEX";
+    const auto by_value = [](char c) { return c; };
+    const std::list<char> lst(in.begin(), in.end());
+    const auto over_string = in | std::views::transform(by_value);
+    const auto over_list   = lst | std::views::transform(by_value);
+
+    time_parse_context<char> ctx1, ctx2;
+    auto r1 = obj.get(stamp_input_iterator(over_string.begin()), stamp_input_iterator(over_string.end()),
+                      ctx1, "%EY");
+    EXPECT_TRUE(r1.internal() == over_string.end());
+    EXPECT_EQ(ctx_to<year_month_day>(ctx1).year(), year{2019});
+    auto r2 = obj.get(stamp_input_iterator(over_list.begin()), stamp_input_iterator(over_list.end()),
+                      ctx2, "%EY");
+    EXPECT_TRUE(r2.internal() == over_list.end());
+    EXPECT_EQ(ctx_to<year_month_day>(ctx2).year(), year{2019});
+}
+
+// A stamp over a random access iterator with the four relational operators and no <=> did not
+// compile in get(): the wrapper's <=> was deduced from one the wrapped iterator lacks, a hard
+// error once the parser compared two of them.
+TEST(TimeioChar, ADateIsReadThroughAStampOverARandomAccessIteratorWithoutThreeWayComparison)
+{
+    using namespace std::chrono;
+
+    auto conf = std::make_shared<rigged_conf>();
+    rigged_conf::era_entry first_year = one_era("%ECX");
+    first_year.from_year = 2019;
+    conf->m_eras = {one_era("%EC%Ey"), first_year};
+    const timeio<char> obj(conf);
+
+    const std::string in = "TEX";
+    const stamp_input_iterator b(legacy_ra_iter{in.data()});
+    const stamp_input_iterator e(legacy_ra_iter{in.data() + in.size()});
+    time_parse_context<char> ctx;
+    auto r = obj.get(b, e, ctx, "%EY");
+    EXPECT_TRUE(r == e);
+    EXPECT_EQ(ctx_to<year_month_day>(ctx).year(), year{2019});
+
+    // The ordering the parser's checks ask about, through the wrapper.
+    EXPECT_TRUE(b < e && e > b && b <= e && e >= b);
+    EXPECT_EQ(e - b, 3);
+    const legacy_ra_iter base{in.data()};
+    EXPECT_TRUE(e.internal() == base + 3 && e.internal() == 3 + base && e.internal() - 3 == base);
+
+    // The iterator itself, not wrapped, as before.
+    time_parse_context<char> ctx2;
+    EXPECT_TRUE(obj.get(legacy_ra_iter{in.data()}, legacy_ra_iter{in.data() + in.size()}, ctx2, "%EY").p
+                == in.data() + in.size());
+    EXPECT_EQ(ctx_to<year_month_day>(ctx2).year(), year{2019});
 }
 
 // A single-pass stamp passed in can neither be copied nor rolled back to where %EY began, nor
