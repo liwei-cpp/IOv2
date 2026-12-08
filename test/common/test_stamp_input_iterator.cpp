@@ -74,6 +74,40 @@ namespace
     static_assert(IOv2::steppable_back<step_back_iter>);
     static_assert(!std::bidirectional_iterator<step_back_iter>);
 
+    // A random access iterator written in the C++17 style: the four relational operators and
+    // no <=>.
+    struct legacy_ra_iter
+    {
+        using value_type        = char;
+        using difference_type   = std::ptrdiff_t;
+        using pointer           = const char*;
+        using reference         = const char&;
+        using iterator_category = std::random_access_iterator_tag;
+
+        const char* p = nullptr;
+
+        reference operator*() const { return *p; }
+        pointer operator->() const { return p; }
+        reference operator[](difference_type n) const { return p[n]; }
+        legacy_ra_iter& operator++() { ++p; return *this; }
+        legacy_ra_iter operator++(int) { legacy_ra_iter tmp = *this; ++p; return tmp; }
+        legacy_ra_iter& operator--() { --p; return *this; }
+        legacy_ra_iter operator--(int) { legacy_ra_iter tmp = *this; --p; return tmp; }
+        legacy_ra_iter& operator+=(difference_type n) { p += n; return *this; }
+        legacy_ra_iter& operator-=(difference_type n) { p -= n; return *this; }
+        friend legacy_ra_iter operator+(legacy_ra_iter a, difference_type n) { return a += n; }
+        friend legacy_ra_iter operator+(difference_type n, legacy_ra_iter a) { return a += n; }
+        friend legacy_ra_iter operator-(legacy_ra_iter a, difference_type n) { return a -= n; }
+        friend difference_type operator-(legacy_ra_iter a, legacy_ra_iter b) { return a.p - b.p; }
+        friend bool operator==(legacy_ra_iter a, legacy_ra_iter b) { return a.p == b.p; }
+        friend bool operator<(legacy_ra_iter a, legacy_ra_iter b) { return a.p < b.p; }
+        friend bool operator>(legacy_ra_iter a, legacy_ra_iter b) { return a.p > b.p; }
+        friend bool operator<=(legacy_ra_iter a, legacy_ra_iter b) { return a.p <= b.p; }
+        friend bool operator>=(legacy_ra_iter a, legacy_ra_iter b) { return a.p >= b.p; }
+    };
+    static_assert(std::random_access_iterator<legacy_ra_iter>);
+    static_assert(!std::three_way_comparable<legacy_ra_iter>);
+
     template <typename T>
     concept post_decrementable = requires (T i) { i--; };
 
@@ -363,6 +397,71 @@ TEST(StampInputIterator, RollbackStepsBackAViewIteratorReturningByValue)
     l.rollback();
     EXPECT_TRUE(l.internal() == over_list.begin());
     EXPECT_EQ(*l, 'a');
+}
+
+// Wrapping a view iterator returning by value keeps it what the C++20 concept says it is. The
+// wrapper used to take its tag from the C++17 category alone (input), so it was no
+// bidirectional iterator: %EY failed through it and step_back judged it unable to go back.
+TEST(StampInputIterator, AViewIteratorReturningByValueStaysBidirectionalWrapped)
+{
+    const auto by_value = [](char c) { return c; };
+
+    const std::string str = "abc";
+    const auto over_string = str | std::views::transform(by_value);
+    using string_stamp = IOv2::stamp_input_iterator<decltype(over_string.begin())>;
+    static_assert(std::is_same_v<string_stamp::iterator_concept, std::random_access_iterator_tag>);
+    static_assert(std::is_same_v<string_stamp::iterator_category, std::input_iterator_tag>);
+    static_assert(std::random_access_iterator<string_stamp>);
+
+    const std::list<char> lst(str.begin(), str.end());
+    const auto over_list = lst | std::views::transform(by_value);
+    using list_stamp = IOv2::stamp_input_iterator<decltype(over_list.begin())>;
+    static_assert(std::is_same_v<list_stamp::iterator_concept, std::bidirectional_iterator_tag>);
+    static_assert(std::is_same_v<list_stamp::iterator_category, std::input_iterator_tag>);
+    static_assert(std::bidirectional_iterator<list_stamp>);
+    static_assert(!std::random_access_iterator<list_stamp>);
+
+    // A copy reads on by itself, as a multi-pass iterator's does.
+    list_stamp a(over_list.begin());
+    list_stamp b = a;
+    ++b;
+    EXPECT_EQ(*a, 'a');
+    EXPECT_EQ(*b, 'b');
+    EXPECT_FALSE(a == b);
+    b.rollback();
+    EXPECT_TRUE(a == b);
+}
+
+// A random access iterator with the four relational operators and no <=> could not be ordered
+// through the wrapper: its <=> was deduced from the wrapped iterator's, a hard error wherever
+// the wrapper's ordering was asked, std::random_access_iterator among them.
+TEST(StampInputIterator, ARandomAccessIteratorWithoutThreeWayComparisonIsOrdered)
+{
+    using stamp_t = IOv2::stamp_input_iterator<legacy_ra_iter>;
+    static_assert(std::random_access_iterator<stamp_t>);
+    static_assert(std::totally_ordered<stamp_t>);
+
+    const std::string str = "abc";
+    stamp_t a(legacy_ra_iter{str.data()});
+    stamp_t b = a + 2;
+    const legacy_ra_iter base{str.data()};
+    EXPECT_TRUE(b.internal() == base + 2);
+    EXPECT_TRUE(b.internal() == 2 + base);
+    EXPECT_TRUE((b - 1).internal() == base + 2 - 1);
+    EXPECT_TRUE(a < b);
+    EXPECT_TRUE(b > a);
+    EXPECT_TRUE(a <= b);
+    EXPECT_TRUE(a <= a);
+    EXPECT_FALSE(a >= b);
+    EXPECT_EQ(b - a, 2);
+    EXPECT_EQ(*b, 'c');
+    b.rollback();
+    EXPECT_TRUE(a == b);
+
+    // One with <=> keeps it.
+    using pointer_stamp = IOv2::stamp_input_iterator<const char*>;
+    static_assert(std::three_way_comparable<pointer_stamp>);
+    EXPECT_TRUE(pointer_stamp(str.data()) <=> pointer_stamp(str.data() + 1) < 0);
 }
 
 // A single-pass iterator that can step back -- steppable_back, not bidirectional -- had no

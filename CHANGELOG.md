@@ -38,8 +38,10 @@
   `%z` 从流中解析会因此出错（真实 locale 的纪元格式不含 `%z`）。包装双向迭代器时不变。
 - `timeio::get` 解析 `%EY` 时，双向迭代器不再包进 `stamp_input_iterator`，改为在它的副本上逐个
   试纪元格式。含日期的解析因此不再为包装后的迭代器再实例化一份解析代码，目标代码与编译时间都随之
-  减少。调用方自己传入的双向 `stamp_input_iterator` 也因此能解析 `%EY`，此前一律失败；单趟的仍然
-  失败。
+  减少。调用方自己传入的双向 `stamp_input_iterator`（按 `std::bidirectional_iterator` 判定）也因此
+  能解析 `%EY`，此前一律失败；单趟的仍然失败。只有四个关系运算符、没有 `<=>` 的随机访问迭代器，以及
+  差值为整数类类型的迭代器，此前交给 `timeio::get` 做含日期的解析即编译失败（包装后的迭代器比较大小、
+  回退都编不过），现在不再包装，随之可用。
 - `ichannel_iterator` 声明 `iterator_concept` 为 `std::input_iterator_tag`，不再满足
   `std::forward_iterator`。它没有声明迭代器标签，C++20 的概念于是按随机访问判定，它又有前置、后置
   `++` 与 `==`，便被当成多趟的前向迭代器，而它的所有副本共用一个通道。把它当前向迭代器用的代码（如
@@ -212,6 +214,13 @@
   `<windows.h>` 把 `min`、`max` 定义成函数式宏，头文件里 `std::min(…)`、`std::numeric_limits<T>::max()`
   这样的写法会被它展开；现在都写成 `(std::min)(…)`、`(std::numeric_limits<T>::max)()`。CI 加了一项
   检查：在 `<windows.h>` 之后编译全部公开头文件。
+- `stamp_input_iterator` 包装双向迭代器时，`iterator_concept` 按被包装者满足的 C++20 概念给出（双向或
+  随机访问），值、差值、引用类型取 `std::iter_*_t`；C++17 的 `iterator_category` 仍取被包装者的。此前
+  只看这个类别，包装按值返回的视图迭代器（如 `std::views::transform` 的，类别为 input）得到的不是双向
+  迭代器：`timeio::get` 把它当作单趟的 stamp，`%EY` 一律失败；数值 facet 读了标点的开头几个字符后发现
+  不是它，也无法退回。包装只有四个关系运算符、没有 `<=>` 的随机访问迭代器时，改为转发这四个运算符，
+  不再提供 `<=>`：此前 `<=>` 按被包装者缺失的那个推导，比较两个这样的 stamp 即编译失败，`timeio::get`
+  也编不过。
 
 ### [2.0.0] - 2026-11-29
 
@@ -686,8 +695,11 @@ have no release line of their own.
   `stamp_input_iterator`: the era formats are tried one by one on copies of it. A parse with
   a date thus no longer instantiates the parsing code a second time for the wrapped iterator,
   which cuts both object code and compile time. A bidirectional `stamp_input_iterator` the
-  caller passes in now parses `%EY` too, where it always failed; a single-pass one still
-  fails.
+  caller passes in (as `std::bidirectional_iterator` judges it) now parses `%EY` too, where it
+  always failed; a single-pass one still fails. A random access iterator with the four
+  relational operators but no `<=>`, and an iterator whose difference type is an integer-class
+  type, used to fail to compile in a `timeio::get` parse with a date (the wrapped iterator
+  could not be compared or stepped back); no longer wrapped, they now work.
 - `ichannel_iterator` declares `std::input_iterator_tag` as its `iterator_concept`, and no
   longer models `std::forward_iterator`. With no iterator tag declared, the C++20 concepts
   went by random access, and with prefix and postfix `++` and `==` it passed for a
@@ -944,6 +956,17 @@ have no release line of their own.
   expanded spellings such as `std::min(…)` and `std::numeric_limits<T>::max()` in the headers;
   they are now written `(std::min)(…)` and `(std::numeric_limits<T>::max)()`. CI now compiles
   every public header after `<windows.h>`.
+- `stamp_input_iterator` wrapping a bidirectional iterator takes its `iterator_concept` from
+  the C++20 concept the wrapped iterator models (bidirectional or random access), and its
+  value, difference and reference types from `std::iter_*_t`; the C++17 `iterator_category`
+  is still the wrapped iterator's. It used to go by that category alone, so wrapping a view
+  iterator returning by value (that of a `std::views::transform`, say, whose category is input)
+  gave no bidirectional iterator: `timeio::get` failed `%EY` through it as through a
+  single-pass stamp, and the numeric facets could not put back the characters of a
+  punctuation that turned out not to be one. Wrapping a random access iterator that has the
+  four relational operators but no `<=>`, it forwards those four instead of a `<=>`; a `<=>`
+  deduced from the missing one made comparing two such stamps a compile error, and
+  `timeio::get` did not compile with them.
 
 ### [2.0.0] - 2026-11-29
 
