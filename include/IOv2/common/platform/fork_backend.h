@@ -7,7 +7,10 @@
  * 登记 `fork()` 回调的平台后端选择入口。各后端在 `IOv2::detail` 中提供同名的四个函数：
  * - `register_fork_handlers(prepare, parent, child)`：三个都是 `void (*)()`，此后每次 `fork()`
  *   前在父进程里执行 `prepare`，之后在父进程里执行 `parent`、在子进程里执行 `child`；返回值只供
- *   调用方初始化一个变量。
+ *   调用方初始化一个变量。登记可能失败（POSIX 后端返回 `pthread_atfork` 的错误码），失败后的
+ *   `fork()` 不执行这三个回调：glibc 只在内存不足时失败；macOS 的登记表有上限（`vm_page_size / 24`
+ *   项，x86_64 上 170、arm64 上 682），登记永不删除，满了即 `ENOMEM`，header-only 模式下每个使用
+ *   IOv2 的模块各占一项。
  * - `current_process_id()`：本进程号，类型为 `long`。
  * - `make_fork_mark()`：一页内存，每次 `fork()` 的子进程里由内核清零；没有这种页时返回空指针。
  * - `drop_fork_mark(page)`：交还 `make_fork_mark()` 给出的页。
@@ -24,6 +27,11 @@
  * - `register_fork_handlers(prepare, parent, child)`, all three `void (*)()`: before every
  *   later `fork()` it has `prepare` run in the parent, and after it `parent` in the parent and
  *   `child` in the child; it returns a value only for the caller to initialize a variable with.
+ *   Registration can fail (the POSIX backend returns `pthread_atfork`'s error code), and a
+ *   later `fork()` then runs none of the three: glibc fails only when out of memory; macOS
+ *   caps its table (`vm_page_size / 24` entries, 170 on x86_64 and 682 on arm64), never
+ *   removes an entry, and returns `ENOMEM` once it is full, and in header-only mode every
+ *   module using IOv2 takes an entry.
  * - `current_process_id()`: this process's id, as a `long`.
  * - `make_fork_mark()`: a page of memory the kernel fills with zeros in the child of every
  *   `fork()`, or a null pointer where there is no such page.

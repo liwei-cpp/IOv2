@@ -113,7 +113,8 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
 33. **`prefix_tree` 超长键使析构递归爆栈**：`add`、`max_match` 是循环，`node` 的析构却按键长逐层递归。`timeio` 的
     星期名、月份名、纪元名等都存在这种树里，派生 `timeio_conf` 给出很长的名字即可触发（端到端探针）：Linux 8 MB
     栈 `-O0` 在 1 万–4 万字符之间崩、`-O2` 在 4 万–20 万之间；Windows 1 MB 栈 `/Od` 在 1000–1500 之间。真实
-    locale 的数据远到不了。`node` 改为用工作表循环释放，工作表扩容失败时剩下的退回递归。用例
+    locale 的数据远到不了。`node` 改为用工作表循环释放，工作表扩容失败时剩下的退回递归（073dbb46 起改为单链表拆树，
+    拆树不再分配，也就没有退回递归一说，见条目 80）。用例
     `PrefixTree.ALongKeyIsTakenApartWithoutDeepRecursion`（子进程里、256 KB 栈的线程中，经移动赋值与析构拆两条
     5 万字符的分支；为此 `support/platform.h` 加了 `run_with_stack`）。
 34. **`clocale_user` 守卫非 LIFO 结束时，线程落在已释放的 locale 上**：守卫只记构造时线程所处的状态。外层守卫先
@@ -230,7 +231,8 @@ PR #599–#602（条目 33–39）；「仍需真机」的远程探针又发现�
     探针必须用 libc++：libstdc++ 的链表指针改写在未插桩的 .so 里，阳性对照在 libstdc++ 上 0 警告。
 32. `defs.h`：`IOV2_HAS_CHRONO_TZDB` 在 libstdc++（含旧 ABI）、libc++ 21、MSVC STL 上与 tzdb 实际可用性
     一致；`IOV2_NO_UNIQUE_ADDRESS` 在 clang-cl 上确实压缩空成员；异常类型的拷贝、移动都 nothrow，`what()`
-    的生命周期没有问题。实测。
+    的生命周期没有问题。实测。（第四轮更正：nothrow 一项只在 libstdc++ 新 ABI 及 libc++、MSVC STL 上成立；libstdc++ 旧 ABI
+    下不成立，由标准库的声明所致，不是 IOv2 的问题。）
 
 ### 第一轮条目复核
 
@@ -480,7 +482,9 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     `lc_`、`Lc_`、`lC_` 打头的都当简单名拒绝，`lc_time=` 后跟 200 个字符也不终止进程（大写的同样名字终止，即条目 42），
     比较类别名也区分大小写。`LC_CTYPE` 这类不带 `=` 的名字（含后跟 200 个字符的）CRT 返回 NULL、不终止；IOv2 由自己的
     检查器拒绝，不交给 CRT 的复合名解析器。末尾 `;;` CRT 拒绝，IOv2 也拒绝。重复的类别 CRT 与 glibc 都接受、以后一个为准，
-    IOv2 照旧拒绝：那是写明的契约，重复多半是写错。glibc 另外接受末尾的多个 `;`（本机 glibc 2.42 实测）；这两处差别写进
+    IOv2 照旧拒绝：那是写明的契约，重复多半是写错。（第四轮更正：CRT"接受、以后一个为准"只在两次中有一次不改变该类别时成立；
+    两次都改变该类别时，UCRT 的复合名解析器访问冲突或终止进程，Wine 与真 Windows Server 2022/2025 的 `/MT`、`/MD` 相同。
+    IOv2 拒绝重复类别因此是承重的：将来若照 glibc 放宽，仍须由 IOv2 逐类别设置，不能把这样的名字交给 CRT。）glibc 另外接受末尾的多个 `;`（本机 glibc 2.42 实测）；这两处差别写进
     `clocale_wrapper` 构造函数的文档，「顺带看到」那一条随之了结。CHANGELOG 里尚未发布的复合名一条补上判定方式。用例：
     `ACompositeNameGivesEveryCategoryOnce` 加末尾 `;` 接受、`;;` 拒绝；新用例
     `ClocaleWrapperWindows.ANameNotStartingWithLcIsASimpleOne`（`a=b` 的短名与后跟 200 个字符的长名都能构造，小写复合名
@@ -584,7 +588,8 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     bfc02f8d 的工作表析构在分配失败下不泄漏、不重复释放（libstdc++、libc++ 逐点注入，LSan 干净，三个突变为阳性对照；
     MSVC 迭代器调试构建例外，见条目 53）；MSVC STL 上移动构造会分配，抛出时两棵树都保持原样；条目 33 的修复对 10^6（Linux）、
     10^5（Windows `/Od`）字符的键有效。向量构造里重复的字符串会让 `add` 抛 "duplicate items"，不在 @throw 列表里（文档
-    小缺口，库内没有调用）。
+    小缺口，库内没有调用）。（第四轮补记：073dbb46 把工作表换成单链表，拆树不再分配，"工作表析构在分配失败下"一项已无对象；
+    10^6 一项在新代码上重测成立（条目 80），Windows `/Od` 10^5 一项未在新代码上重跑。@throw 的缺口第四轮已补上。）
 47. `iochannel_defs.h`、`copyable_atomic.h`、`defs.h` 自 53a5076d 未改，条目 24、11、28、32 仍成立（重跑一致，有突变
     对照）。`defs.h:87`：libc++ 22.1.8、23.1.7 与 main 上 `_LIBCPP_HAS_EXPERIMENTAL_TZDB` 仍在、语义不变。
 48. `stamp_input_iterator`：第三特化（9e1a5c87）的选择不二义，回滚记账在连续 rollback、净步数为负、`--` 中途抛出等边界下
@@ -618,14 +623,9 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
   `_wsetlocale(LC_ALL, 名字)` 部分成功：都只在 `/MT` 的静态 UCRT 上验证（注入靠顶替 libucrt.lib 的分配函数）；`/MD` 的
   ucrtbase.dll 无法这样顶替，真机可用 Application Verifier 的低资源模拟。三条都已处理（条目 42、45、61）：前两条修前修后
   都只在 Wine 上跑过，长值那一条不涉及分配，真机 `/MT`、`/MD` 各跑一次即可；第三条修前在两台真 Windows 的 `/MT` 上与
-  Wine 逐行一致，修后只在 Wine 上跑过。
-- `sing_temp` 单例落在插件里、插件卸载后悬空的 macOS 一半：dyld 弱定义绑定到别的映像时记动态引用（`Loader.cpp:3075–3079`），
-  读码预期与 glibc 一样不可触发，未上真机。
-- Windows：UTF-8 线程（清单 `activeCodePage`）下"每种线程 locale × 每个名字"的矩阵没在真机跑。
-- `clocale_widen_name` 在 `INT_MAX`、`INT_MAX + 1` 字节的名字上只做了逐行核对，需内存充裕的机器实跑。
+  Wine 逐行一致，修后只在 Wine 上跑过。条目 45 与条目 61 修后（经条目 72–75 改写）已在真机 `/MT`、`/MD` 上复跑，见第四轮
+  「真机核实」；剩长值（条目 42）一条未上真机。
 - `stamp_input_iterator` 第三特化的约束偏序在 cl.exe 前端上是否同样不二义。
-- 条目 44 在 macOS 上只核对了代码：Apple libpthread 按 POSIX 逆序执行 prepare、顺序执行 parent 与子进程回调，钉住改为三个
-  回调各钉一次；两条用例只在 Linux glibc 上跑（macOS 上构造函数的优先级没有保证），未上真机。
 
 **其它**
 
@@ -649,7 +649,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 ## 第四轮（2026-12-05 至 12-06，基于 `6114b0df`）：`common/`
 
 六名审查员分文件并行，方法同第三轮。确认问题 11 条、存疑 9 条，报告在仓库根目录 `issues.md`，已处理的移入本节后即从报告中
-删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 与存疑 E S-1 见条目 70，三者修在 PR #616；问题 3 见条目 71，修在 PR #617；问题 5–10 与存疑 C2 S-1 见条目 72–77，修在 PR #618。问题 4 与存疑 C1 S-1 见条目 78、79，修在 PR #619。
+删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 与存疑 E S-1 见条目 70，三者修在 PR #616；问题 3 见条目 71，修在 PR #617；问题 5–10 与存疑 C2 S-1 见条目 72–77，修在 PR #618。问题 4 与存疑 C1 S-1 见条目 78、79，修在 PR #619。确认无问题的 27 项见条目 80–85；「需真机」里结论为无问题的见本节「真机核实」；只改文档的几条见条目 86。
 
 ### 已修复
 
@@ -676,8 +676,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     比较，转换在里面抛出即清表，条目 54 的症状重现。条件改为 `noexcept(static_cast<bool>(a == b))`，与 MSVC 的
     `_Nothrow_compare` 同口径，返回 `bool` 的 `==` 结果不变。libstdc++、libc++ 的 rehash 不调 `==`，不受影响。用例
     `LruCacheFaultInjection.AConversionThrowingInARehashLosesNoKey`（新键类型 `ConvThrowingKey`，其余同条目 54 的两条）。xwin
-    `/MT`（Wine）下改前的头文件失败、改后通过；g++、clang 改前改后都通过。cl.exe 前端未试（本机只有 clang-cl，见报告「需真机」
-    E 1）。
+    `/MT`（Wine）下改前的头文件失败、改后通过；g++、clang 改前改后都通过。cl.exe 前端后在真机上复核，见本轮「真机核实」。
 70. **MSVC STL：驱逐时 `==` 抛出即 `std::terminate`，回滚执行不到**（问题 2）：v2.0.0 起就有。MSVC STL 的
     `erase(const key_type&)` 声明 `noexcept(noexcept(_Erase(k)))`，`_Erase` 的条件 `_Noexcept_heterogeneous_erasure` 对唯一键
     容器只看 hash，唯一键分支却经 `_Find_last` 调比较器（14.44 `xhash:1104–1125`；上游 main 在 `e1ed3026` 上相同，`_Find_last`
@@ -747,7 +746,10 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 76. **Windows：wmain 程序第一次窄字符读环境时 UCRT 建表失败，`get_env` 把已设置的变量读成"未设置"**（问题 9）：按报告的方案，
     调用前记下窄字符环境表是否尚未建（`*__p__environ() == nullptr`）；`getenv_s` 报未设置且调用前没有窄表时，窄表仍为空而宽表在即
     抛 `std::bad_alloc`，窄表已建（中途失败后另一次访问建成）就再问一次。函数注释与 `platform/env_backend.h` 的约定补上
-    `bad_alloc`。调用方 `resolve_locale` 只接 `io_error`，`bad_alloc` 按库的约定外抛。
+    `bad_alloc`。调用方 `resolve_locale` 只接 `io_error`，`bad_alloc` 按库的约定外抛。只在 Wine 下复现：真 Windows（Server
+    2022/2025，`/MT`、`/MD`）上改前改后结果相同，`/MD` 下 wmain 入口时 ucrtbase.dll 已建好窄表，`/MT` 下首次窄读的 205 次分配
+    逐点失败都没有读成"未设置"的（Wine 上同一份静态 UCRT 共 431 次分配，建表路径随系统而异，原因未查）。修复无害，真机上走不到
+    新加的分支。
 77. **Windows：LC_CTYPE 为 EBCDIC 代码页的 locale，`ctype_name()` 报出 EBCDIC 字节、交不回本类**（问题 10）：UCRT 的窄
     `setlocale` 用线程 LC_CTYPE 的代码页转换名字，而 `clocale_readable_ctype_name` 运行时线程正处于被命名的 locale。改为查询用
     `_wsetlocale(LC_CTYPE, nullptr)`，宽名字全为 ASCII 时逐字节窄化作 `reported`（否则才取 CRT 的窄名字作最后的退路）；候选逐字节
@@ -795,3 +797,111 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     头文件各编一份作对照（run 47935523115，运行记录保留）：改前的头文件上 `RunningOutOfDescriptorsIsNotALocaleWithLcCtypeAlone`（构造成功、小数点
     `.`）与 `CAndPosixBuildUnderALongPathLocale`（子进程退出码 1，`"C"`、`"POSIX"` 抛 `io_error`）失败，其余 macOS 用例通过；改后
     全部通过（描述符一条实跑、未跳过）。Apple clang 21 下 `-std=c++23` 编译通过。Linux 上 g++、clang 的 `test_common` 通过，新用例跳过。
+
+### 确认无误
+
+80. `prefix_tree.h`、`iochannel_defs.h`（报告 A-OK-1–6）：channel 版 `max_match` 部分放回中途失败时 `saw_eof` 与通道一致
+    （`prefix_tree.h:474–482` 逐个 `putbackc`，压回成功即清 `saw_eof`，失败时至少一次压回已成功；条目 58 的"第一次压回成功、第二次
+    抛出时报告位仍为真"在这里走不到：有字符要放回必先 `++b`，`++b` 清掉了缓存字符）；读到输入末尾后仍能放回（`b != e` 到末尾只置
+    `saw_eof`、不解绑迭代器，只有 `operator*` 取不到字符时解绑，那属"读的途中抛出"，不放回）。073dbb46 的单链表拆树：析构深度恒为
+    2，`next_pending` 只在 `~node` 里写；默认移动、自交换、被移走后再用在两种值类型 × 五种形状下 ASan/UBSan/LSan 0 报告（漏排子树、
+    不 `release` 两个突变分别被 LSan、ASan 抓到）；条目 46 的 10^6 字符键在新代码上重新成立（64 KB 栈的线程里链、梳形、扫帚形与
+    对 10^6 链移动赋值，拆树 0 次分配，删掉 `~node` 的突变即栈溢出）。libc++ 上的自移动见报告存疑 A S-2。3ba27bae（`prefix_tree.h:199`
+    给 `max` 加括号）语义未变：限定名的括号只挡函数式宏，`windows.h` 在前时旧头文件报宏参数错、新头文件通过，上界在 `bool`、
+    `signed char`、`unsigned char`、`short` 上与"下标最大为 `max()`"一致。`iochannel_defs.h` 五个前向声明与定义处逐字一致（条目 24
+    仍成立）：g++、clang、clang-cl 单独包含与先声明后定义都通过，对调 requires 两项的突变三种编译器都报"重声明不一致"。
+81. `stamp_input_iterator.h`、`metafunctions.h`（报告 B OK-1–6）：`stamp<ichannel_iterator>` 的 `rollback()`、`--`、`++` 在压回或
+    记录途中抛 `bad_alloc` 时 2fdd6cb3 的注释成立，剩余输入恰为原输入的一段后缀（注释里"不连续"的用词不准，见报告存疑 A S-1），
+    再 `rollback()` 一次可续做，"先 `pop_front` 再 `putbackc`"的突变 13 处 BAD。2e0691e0（`ichannel_iterator` 加 `iterator_concept`）
+    不改变任何判定：10 种类型新旧头文件对比，只有 `ichannel_iterator` 的 forward 由 1 变 0，特化选择与 `%EY` 分派逐项相同。6e1de732
+    在双向迭代器副本上试纪元格式：双向特化的拷贝连记账一起拷、失败的副本丢弃即可，三种容器 × 8 种输入在 `_GLIBCXX_DEBUG` 与 libc++
+    调试模式下 `bad=0`（"拷贝时 `m_pos` 置 0"的突变 18 处 BAD）；副本路径与包装路径对七种迭代器形态逐例一致（400 张随机纪元表 × 60
+    个输入的差分模糊 0 差异，两个突变对照）；去掉 `if constexpr` 截断后运行期递归只靠 `validate_format_recursion` 也有界，嵌套展开时
+    各形态仍一致。ichannel 特化的 `stamp_input_iterator(std::default_sentinel_t)`（:433）不是 `explicit`，库内没用到这个隐式转换，无害。
+82. `clocale_wrapper.h` 与 POSIX/macOS 后端（报告 C1 OK-1–3）：e4132d13 回退的各条失败路径无泄漏、无重复释放，`base` 确为 C
+    （Apple `newlocale` 非 `LC_ALL_MASK` 时复制并 retain `base`、不接管它）；模拟下 5 个名字 × 3 种缓存状态 × 6 种注入加区间注入，
+    计数归零、线程 locale 不变，`bad=0`，漏释放、先释放后用、二次释放、空 base 四个突变各被抓到。属模拟；回退的条件后来由条目 78
+    收窄为 ENOENT，路径本身未变。3b1f2735 的 macOS `is_utf8()` 调用前后线程 locale 不变、计数平衡：两次 `uselocale` 之间只有不分配的
+    `mbrtowc`，删去恢复的突变即报。`uselocale(loc)` 失败返回 0 时恢复变成查询：走不到（Apple 只在魔数不对时返回 NULL，glibc 对有效
+    对象无失败路径），走到也无害。
+83. Windows 的 clocale/env 后端（报告 C2 OK-1–4）：2c6ae4eb 的复合名结构判定与条目 62 逐条相符（按文档独立写参照模型，2511 个系统
+    枚举名字加 20 万个随机名字 0 差异，两个突变对照分别报出 300、450 条差异）。条目 50 的空名字边界：`clocale_widen_name("")` 走
+    ASCII 分支得空宽串，取用户缺省，构造后线程不变。条目 45、61 写进文档的名字类残余：注入扫描在名字字段上与条目 61 记的"剩 3 次"
+    "复合名 14 次"逐一吻合，条目 45 的两处查询全部抛 `bad_alloc`（`_locale_t` 一侧的缺口另见条目 72）。Wine 下 UTF-8 矩阵的 33 处
+    BCP-47 差异就是条目 67（`en` 与 `en-US`，真机证实无害）。
+84. `copyable_mutex.h`、fork 后端、`sing_temp.h`（报告 D OK-1–3）：glibc 上 fork 失败时 parent 回调照常执行、`forking` 归零（glibc 2.42
+    `__libc_fork` 在 `_Fork()` 失败后无条件跑 parent 回调，逐字核对）；Apple 上 fork 失败同样照常执行 parent 回调，回调顺序、并发与
+    子进程进程号与条目 44 的假设相符（Libc `sys/fork.c:71–81` 等源码逐字核对）；多线程并发 fork 时 `forking` 的增减、子进程里的复位
+    都正确，各线程写入同一进程号，`forker` 与写入次序无关，实测最大并发下通过。
+85. `lru_cache.h`、`defs.h`、`copyable_atomic.h`（报告 E-OK-1–5）：条目 54 的论证在三种标准库上逐路径跑通（随机操作序列，含被移走后
+    再插、移动赋值到非空缓存、交换、自移动、容量 1，配 hash、`==`、分配失败注入，每步核对链表与哈希表一致，约 296 万次抛出 0 失败；
+    25726df7^ 的头文件在 MSVC 上为阳性对照，大量丢键）。`reserve` 本身抛 `bad_alloc` 时缓存不变（新建、移动构造的源、移动赋值的源，
+    三库 `bad=0`）；"哈希表为空"这个触发条件不漏"非空但桶不够"的状态：表只在插入处变非空、且同一次调用之前已判空预留，桶只随元素
+    整体转移（预留后来由条目 68 限于 Capacity ≤ 2^16，这一论证对仍预留的缓存不变）。`reserve` 的额外分配与 noexcept 条件在三库上一致，
+    hash 一侧与 MSVC `_Nothrow_hash` 等价（`std::hash` 按 Cpp17Hash 返回 `size_t`；`==` 一侧后由条目 69 补上到 `bool` 的转换）。
+    `defs.h`、`copyable_atomic.h` 自 53a5076d 未改：库内 `copyable_atomic` 实例全部 nothrow，`IOV2_HAS_CHRONO_TZDB` 在三库上与 libc++
+    实验库开关一致，条目 47 仍成立。
+
+### 真机核实（2026-12-08，探针分支 `probe/r4-realmachine`）
+
+库取 `d570dd92`。macOS 为 `macos-latest`（macOS 26.7.2 arm64），Windows 为 `windows-latest`（Server 2025，VS 18 / MSVC 14.52）与
+`windows-2022`（MSVC 14.44），各 `/MT`、`/MD`；run 47963945208、47964231826、47965027443（分支用完已删，运行记录保留）。原
+`.review/tmp/r4/` 下的探针已不在本机，按报告与条目的描述重写；Windows 的注入、环境、fuzz 探针先在本机 xwin `/MT` + Wine 下试跑，
+与条目 72–76 记的数字逐项吻合。第三轮「未覆盖·需真机」里 macOS 的条目 44、`sing_temp` 插件卸载、UTF-8 矩阵、`INT_MAX` 名字四项
+由下面各条了结，已从那里删去。
+
+- **条目 44（macOS）成立，fork 失败与并发 fork 无问题**（报告需真机 2）：早登记的子进程回调放在程序所依赖的 `libearly.dylib` 的
+  初始化函数里登记（dyld 先初始化依赖，于是早于 header-only 程序里 IOv2 的登记；探针以"回调执行时代数仍是父进程的"确认它先于
+  IOv2 的执行）。main 上早登记回调加一把空闲的锁、加 fork 时别的线程持有的锁、孙进程里越过 fork 时正被持有的 `refresh` 三项全部
+  通过，`c45185e7^` 的头文件后两项子进程卡死，对照生效。4 个线程反复加锁、2 个线程各 fork 200 次、早登记回调在每个子进程里加锁，
+  400 个子进程全部通过，父进程 `forking` 归零、代数始终为 0。fork 失败（`RLIMIT_NPROC` 软上限降到 1，`fork` 返回 EAGAIN）：parent
+  回调照常执行、`forking` 归零、代数不变，与条目 84 的读码一致。（macOS 不许非 root 进程把 `RLIMIT_NPROC` 软上限调回去，此后
+  "再 fork 一次"必然失败，是探针所致。）atfork 登记表满的实测见报告存疑 D S-1。
+- **`sing_temp` 单例在 macOS 上插件卸载后不悬空**（报告需真机 3，条目 51 的 macOS 一半）：程序是否持有 init × 插件是否以
+  `-fvisibility-inlines-hidden` 构建 × 单例有无退出钩子 × 插件 A、B 各自 `RTLD_LOCAL`/`RTLD_GLOBAL`，32 种组合；先开 A 再开 B，
+  `dlclose(A)` 后经 B 使用单例（虚函数加堆上成员），全部正常。程序持有 init 时存储总在程序里；否则 A 以 `RTLD_GLOBAL` 打开时 B 绑定
+  到 A 的存储，`dlclose(A)` 后 A 仍在内存（`RTLD_NOLOAD` 仍能打开，dyld 记下的动态引用钉住了 A）；A 以 `RTLD_LOCAL` 打开时两个插件
+  各有一份单例。`-fvisibility-inlines-hidden` 不改变结果。
+- **条目 69、70 在 cl.exe 前端上成立**（报告需真机 E 1）：`test_lru_cache.cpp`（googletest 1.17）在 cl 19.52.37029 与 19.44.35230
+  上各编 `/MT`、`/MD`，每条用例单独运行：main 上条目 68–70 的 5 条与整个 `LruCache*` 通过；`f19ea97a^` 的 `lru_cache.h` 上大容量一条
+  抛 `bad_alloc`、转换一条丢键、两条驱逐用例以退出码 3 终止，`8657834a^` 上只有两条驱逐用例终止，对照如预期。
+- **`clocale_wrapper` 端到端吃 `INT_MAX` 字节的名字无问题**（报告需真机 C2 R-1，条目 50 的逐行核对）：windows-latest（16 GiB）`/MT`、
+  `/MD`，ASCII 名字 `INT_MAX`、`INT_MAX + 1` 字节，以及 1252 线程里 0xE9 字节（经 `MultiByteToWideChar`）的同样两种长度，都抛
+  `io_error`、不崩溃；峰值提交约 12.8、12.8、8.0、6.0 GiB。
+- **条目 77（EBCDIC）真机确认**（报告需真机 C2 R-2）：`ClocaleWrapperWindows.AnEbcdicCodePageIsNamedInAscii` 在两种 Windows × `/MT`、
+  `/MD` 上 main 通过，`4044c386^` 的头文件上失败、`ctype_name()` 报出 EBCDIC 字节，与 Wine 相同；整个 `test_clocale_wrapper.cpp` 在
+  main 上通过。
+- **复合名差分模糊在真机上无差异**（报告需真机 C2 R-3，条目 83 的真机一半）：值取 `EnumSystemLocalesEx` 的全部名字（Server 2025 上
+  928 个）及 CRT 读回的写法中纯 ASCII 的 948 个，13 类变形（缺类别、重复、未知值、末尾 `;`、`;;`、键带空格、`LC_ALL`/`LC_MESSAGES`、
+  值含 `=`、长值、空值、键大小写、缺 `=`），参照模型照 `clocale_backend.h` 的文档独立写；两种 Windows × `/MT`、`/MD` 各 2 × 25000 个，
+  0 处差异、无崩溃；模型接受的名字构造后切过去，五个类别都与单独设置该值时读回的相同。`2c6ae4eb^` 的头文件（加 `NOMINMAX` 才编得过，
+  即 3ba27bae 修的问题）3000 个里报出 219 处差异，全是"末尾带一个 `;`"一类，对照生效；2c6ae4eb 的另一半（只设上部分类别的简单名）
+  不在这一 fuzz 的范围内。
+- **条目 72–75 与条目 45 在真机 `/MT`、`/MD` 上成立**（报告需真机 C2 R-4 前两项）：`/MT` 两种 Windows 上数字与本机 Wine 逐点相同
+  （`German_Germany.1252` 的 create 156 次分配、copy 144 次，各剩 4 点 `_locale_t` 缺类别，四类各 1；per-thread 线程
+  `Japanese_Japan.932` 里 create、copy、`clocale_native_name` 各 123 点线程停在混合 locale，都抛 `bad_alloc`，0 点悄悄成功；以复合名
+  构造的守卫 0 点"切换成功而读回不符"，109 点抛 `io_error`）；`4044c386^` 为对照，症状与条目 72–74 记的改前一致。`/MD` 以 IAT 钩子钩
+  ucrtbase.dll 导入的 `HeapAlloc`/`HeapReAlloc`（该手段先在 `/MT` 下与顶替法逐点比对一致），每个场景的分配次数与各类结果的点位都与
+  `/MT` 相同。条目 76 的真机结果另见报告。
+- **UTF-8 进程代码页下"线程 locale × 名字"矩阵无问题**（报告需真机 C2 R-5）：清单 `activeCodePage` 使 `GetACP()` = 65001（用户缺省报
+  `English_United States.utf8`），8 种线程 locale（全局 C、`""`、`C`、1252、932、`.utf8`、`en-US.utf8`、德语 1252）× 21 个名字（含
+  UTF-8 与 1252 两种字节的 `Norwegian Bokmål_Norway.1252`、BCP-47 名、两个复合名、`clocale_native_name` 的结果），构造成功的都报纯
+  ASCII 名字，在全部 8 种线程里交回得同名、同编码；两种 Windows × `/MT`、`/MD` 都 `bad = 0`，不带清单（ACP 1252）同样。非 ASCII 名字
+  只在字节合乎线程代码页时被接受，与条目 40 的设计一致。
+
+### 文档修正
+
+86. **只改文档的几条**（存疑 A S-1、D S-1，「顺带看到」里条目 46 的 @throw 缺口与 `clocale_widen_name` 的注释）：
+    - `prefix_tree.h` 两个 `max_match`、`stamp_input_iterator.h` 的 `rollback()`、`facet_helper.h` 的 `step_back` 原说压回途中
+      抛出后"剩余输入因此不连续"，改为"输入从已读部分中间接着读"：压回区是栈、`push_back` 抛出时无副作用，剩下的是原输入一段
+      连续的后缀，丢的是开头一段（条目 81）。报告只列了三处，channel 版 `max_match`（`prefix_tree.h:404`）是同一说法，一并改。
+      `rollback()` 另补"再调用一次可接着压回"。
+    - `copyable_mutex` 类注释的 fork 一段与 `platform/fork_backend.h`：`pthread_atfork` 登记失败时本类不报错，此后 fork 的子进程里
+      与裸用 `TMutex` 相同；glibc 只在内存不足时失败，macOS 登记表上限 `vm_page_size / 24` 项（x86_64 170、arm64 682，真机实测
+      682 后 ENOMEM），登记永不删除，header-only 模式下每个使用 IOv2 的模块各占一项。代码退路（按进程号判过期）要改布局，不做。
+    - `prefix_tree` 向量构造的 @throw 补"数组中有重复的字符串"（`add` 抛 `runtime_error`，各字符串的值互不相同）。
+    - `platform/windows/clocale_backend.h` 文件注释与 `clocale_widen_name` 的注释补上：纯 ASCII 的名字不论线程代码页都按 ASCII
+      逐字节加宽，只在 EBCDIC 代码页下与 CRT 不同（条目 77 读回时同样处理）。
+
+    同时更正笔记里过时或不准的说法：条目 32（nothrow 只在 libstdc++ 新 ABI 等上成立）、条目 33 与 46（工作表已换成单链表）、
+    条目 62（重复类别两次都改变该类别时 UCRT 崩溃）、条目 76（只在 Wine 下复现）。

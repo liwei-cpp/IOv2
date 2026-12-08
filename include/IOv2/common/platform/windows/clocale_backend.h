@@ -22,7 +22,8 @@
  * 代码页把窄名字转成宽字符，含非 ASCII 字符的名字（如 `Norwegian Bokmål_Norway`）换一个代码页
  * 的线程就不认，甚至被当作无效参数而终止进程。同样的道理，调用方给的窄名字一进来就由
  * `clocale_widen_name` 照 CRT 的转法转成宽字符，该代码页下不合法的字节序列在这里拒绝，此后只用
- * 宽名字。
+ * 宽名字；只有纯 ASCII 的名字例外，不论线程代码页都按 ASCII 逐字节加宽（与 CRT 只在 EBCDIC
+ * 代码页下不同）。
  *
  * 解析时还一并保存 `LC_CTYPE` 与 `LC_COLLATE` 的 BCP-47 名字（如 `en-US`，取自
  * `___lc_locale_name_func`），供 facet 后端调用 `LCMapStringEx`、`CompareStringEx` 等以名字定
@@ -64,7 +65,9 @@
  * locale in a thread of another code page, or is even taken for an invalid parameter that ends
  * the process. For the same reason a narrow name the caller gives is widened on the way in by
  * `clocale_widen_name`, as the CRT would widen it, a byte sequence that code page does not allow
- * refused there, and the name used wide from then on.
+ * refused there, and the name used wide from then on; only an ASCII name is read as ASCII, byte
+ * for byte, whatever the thread's code page (which differs from the CRT in an EBCDIC code page
+ * alone).
  *
  * Resolving also keeps the BCP-47 names of `LC_CTYPE` and `LC_COLLATE` (`en-US`, say, from
  * `___lc_locale_name_func`), for facet backends calling `LCMapStringEx`, `CompareStringEx` and
@@ -255,7 +258,10 @@ inline bool clocale_composite_name_ok(std::wstring_view name)
 // name widened as the CRT widens a narrow locale name in the calling thread: with the thread's
 // LC_CTYPE code page, byte for byte under "C" (code page 0). A byte sequence that code page does
 // not allow gives nullopt, where the CRT would take it for an invalid parameter and end the
-// process. Call before the thread's locale changes.
+// process. An ASCII name is read as ASCII, byte for byte, whatever the code page: the same as
+// the CRT in every ASCII-compatible code page, unlike it in an EBCDIC one, where the CRT would
+// read the bytes as EBCDIC; clocale_readable_ctype_name reads names back the same way. Call
+// before the thread's locale changes.
 inline std::optional<std::wstring> clocale_widen_name(const std::string& name)
 {
     const unsigned int cp = ___lc_codepage_func();
