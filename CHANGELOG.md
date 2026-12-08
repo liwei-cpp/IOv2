@@ -59,6 +59,16 @@
 
 #### 修复
 
+- 自移动赋值（`x = std::move(x)`）不再改变 IOv2 的对象。此前 12 个类型的移动赋值是默认生成的，
+  自移动经标准库容器的移动赋值清空状态：`prefix_tree` 在 libc++ 上整棵树被清空，并以大小 0 归还
+  桶数组（[llvm/llvm-project#250386](https://github.com/llvm/llvm-project/issues/250386)）；
+  `vigenere_cvt` 及其 creator 丢掉密钥；`code_cvt` 与 `code_cvt_stdio` 的 creator 丢掉编码名，转
+  换器改按环境 locale 构造；`ichannel` 等通道丢掉压回的字符；`ios_base` 与各个流丢掉 pword 和回调；
+  `numeric`、`monetary`、`timeio` 丢掉标点、货币符号、名字表与纪年表；`time_parse_context` 丢掉
+  已匹配的纪年；ichannel 上的 `stamp_input_iterator` 丢掉读过的记录，`rollback()` 什么也退不回。
+  现在这些类型的移动赋值都先判断自赋值。约定写进了 README 的"自移动赋值"一节；只有公开成员的
+  结构体照 `std::pair` 处理，`detail` 内的类型不作承诺。
+
 - Windows 上，线程处于 per-thread locale 模式、且所在 locale 的名字 CRT 报回后自己读不回时
   （较新的 Windows 上的 `quc`），IOv2 临时切换这个线程的 locale 之后不再把它留在别的 locale 上。
   涉及的操作有：构造 `clocale_wrapper`、`clocale_user` 结束（包括嵌套的内层），以及解析初始
@@ -722,6 +732,21 @@ have no release line of their own.
   `[[deprecated]]`; to be removed in 3.0.
 
 #### Fixed
+
+- A self-move-assignment (`x = std::move(x)`) no longer changes an IOv2 object. The move
+  assignment of 12 types was defaulted, and a self-move emptied their state through a
+  standard library container's move assignment: on libc++ `prefix_tree` lost the whole tree
+  and handed its bucket array back with a size of 0
+  ([llvm/llvm-project#250386](https://github.com/llvm/llvm-project/issues/250386));
+  `vigenere_cvt` and its creator lost the key; the `code_cvt` and `code_cvt_stdio` creators
+  lost the encoding name, and built the converter for the environment's locale; `ichannel`
+  and the other channels lost the characters put back; `ios_base` and the streams lost their
+  pwords and callbacks; `numeric`, `monetary` and `timeio` lost their punctuation, currency
+  symbols, name tables and era tables; `time_parse_context` lost the eras it had matched; and
+  a `stamp_input_iterator` over an ichannel lost its record of what it had read, so
+  `rollback()` put nothing back. These move assignments now check for self-assignment first.
+  The convention is in the README's "Self-Move-Assignment" section; structs with only public
+  members follow `std::pair`, and types in `detail` carry no promise.
 
 - On Windows, a thread in per-thread locale mode whose locale the CRT reports by a name it
   cannot read back (`quc` on newer Windows) is no longer left in another locale after IOv2

@@ -113,7 +113,23 @@ class prefix_tree   // NOLINT(bugprone-exception-escape)
         node(const node&) = delete;
         node& operator=(const node&) = delete;
         node(node&&) = default;   // NOLINT(bugprone-exception-escape): as for prefix_tree above
-        node& operator=(node&&) = default;
+
+        // Not defaulted: a self-move would leave the tree empty on libc++, whose unordered_map
+        // also hands its bucket array back with a size of 0, and would empty a string value on
+        // libstdc++. Self-move changes nothing, as for every IOv2 type with state of its own.
+        node& operator=(node&& o)
+            noexcept(std::is_nothrow_move_assignable_v<decltype(children)> &&
+                     std::is_nothrow_move_assignable_v<std::optional<TValue>>)
+        {
+            if (this != &o)
+            {
+                children     = std::move(o.children);
+                val          = std::move(o.val);
+                depth        = o.depth;
+                next_pending = std::move(o.next_pending);
+            }
+            return *this;
+        }
 
         // Taken apart through a list threaded through the nodes: the implicit destructor recursed
         // once per character, and a long enough key overflowed the stack. Nothing is allocated,

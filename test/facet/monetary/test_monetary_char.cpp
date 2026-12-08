@@ -1437,3 +1437,20 @@ TEST(MonetaryChar, AFieldWithNoDigitsIsNotAnInteger)
     EXPECT_THROW((void)obj.get(input.begin(), input.end(), false, ios, units), stream_error);
     EXPECT_EQ(units, 4242);
 }
+
+// A self-move changes nothing, as for every IOv2 type with state of its own. Defaulted, the
+// move assignment emptied the currency symbols, the signs, the punctuation and the grouping.
+TEST(MonetaryChar, ASelfMoveKeepsTheLocalesData)
+{
+    monetary<char> obj = facet_for("de_DE.UTF-8");
+    const monetary<char> expected = obj;
+    auto& alias = obj;
+    obj = std::move(alias);
+
+    EXPECT_EQ(obj.decimal_point(), expected.decimal_point());
+    EXPECT_EQ(obj.thousands_sep(), expected.thousands_sep());
+    EXPECT_EQ(obj.grouping(), expected.grouping());
+    EXPECT_EQ(obj.curr_symbol_nat(), expected.curr_symbol_nat());
+    EXPECT_EQ(obj.curr_symbol_int(), expected.curr_symbol_int());
+    EXPECT_FALSE(obj.curr_symbol_int().empty());
+}

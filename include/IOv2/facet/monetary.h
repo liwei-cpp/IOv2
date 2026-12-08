@@ -1529,6 +1529,31 @@ private:
     static constexpr std::size_t s_minus = 0; // index into s_atoms for the '-' character
     static constexpr std::size_t s_zero  = 1; // index into s_atoms for the '0' character
 
+public:
+    monetary(const monetary&) = default;
+    monetary(monetary&&) = default;
+    monetary& operator=(const monetary&) = default;
+
+    // Not defaulted: a self-move would empty the strings and the grouping. Self-move changes
+    // nothing, as for every IOv2 type with state of its own.
+    monetary& operator=(monetary&& val)
+        noexcept(std::is_nothrow_move_assignable_v<decltype(m_grouping)> &&
+                 std::is_nothrow_move_assignable_v<decltype(m_nat)> &&
+                 std::is_nothrow_move_assignable_v<decltype(m_int)> &&
+                 std::is_nothrow_move_assignable_v<decltype(m_decimal_point)> &&
+                 std::is_nothrow_move_assignable_v<decltype(m_thousands_sep)>)
+    {
+        if (this != &val)
+        {
+            m_grouping      = std::move(val.m_grouping);
+            m_nat           = std::move(val.m_nat);
+            m_int           = std::move(val.m_int);
+            m_decimal_point = std::move(val.m_decimal_point);
+            m_thousands_sep = std::move(val.m_thousands_sep);
+        }
+        return *this;
+    }
+
 private:
     std::vector<uint8_t>      m_grouping;
     split_info                m_nat;

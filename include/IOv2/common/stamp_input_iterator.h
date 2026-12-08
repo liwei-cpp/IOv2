@@ -463,7 +463,18 @@ struct stamp_input_iterator<TIter>
     stamp_input_iterator(const stamp_input_iterator&) = default;
     stamp_input_iterator& operator=(const stamp_input_iterator&) = default;
     stamp_input_iterator(stamp_input_iterator&&) noexcept = default;
-    stamp_input_iterator& operator=(stamp_input_iterator&&) noexcept = default;
+
+    // Not defaulted: a self-move would empty the record, and rollback() would then put nothing
+    // back. Self-move changes nothing, as for every IOv2 type with state of its own.
+    stamp_input_iterator& operator=(stamp_input_iterator&& val) noexcept
+    {
+        if (this != &val)
+        {
+            m_internal = std::move(val.m_internal);
+            m_rec = std::move(val.m_rec);
+        }
+        return *this;
+    }
     ~stamp_input_iterator() = default;
 
     using value_type        = typename TIter::value_type;

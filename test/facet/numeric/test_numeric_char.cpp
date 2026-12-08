@@ -1610,3 +1610,18 @@ TEST(NumericChar, FillTrailingAFieldIsSkippedByTheNextOne)
     expect_parses(obj, ios, "3.5**-1.5**", 3.5, "**-1.5**");
     expect_parses(obj, ios, "**-1.5**", -1.5, "**");
 }
+
+// A self-move changes nothing, as for every IOv2 type with state of its own. Defaulted, the
+// move assignment emptied the punctuation strings and the grouping.
+TEST(NumericChar, ASelfMoveKeepsThePunctuation)
+{
+    numeric<char> obj = facet_for("de_DE.UTF-8");
+    const numeric<char> expected = obj;
+    auto& alias = obj;
+    obj = std::move(alias);
+
+    EXPECT_EQ(obj.decimal_point(), expected.decimal_point());
+    EXPECT_EQ(obj.thousands_sep(), expected.thousands_sep());
+    EXPECT_EQ(obj.grouping(), expected.grouping());
+    EXPECT_FALSE(obj.decimal_point().empty());
+}

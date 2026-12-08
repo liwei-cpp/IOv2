@@ -2233,6 +2233,37 @@ private:
         return true;
     }
 
+public:
+    numeric(const numeric&) = default;
+    numeric(numeric&&) = default;
+    numeric& operator=(const numeric&) = default;
+
+    // Not defaulted: a self-move would empty the strings and the grouping. Self-move changes
+    // nothing, as for every IOv2 type with state of its own.
+    numeric& operator=(numeric&& val)
+        noexcept(std::is_nothrow_move_assignable_v<decltype(m_ctype)> &&
+                 std::is_nothrow_move_assignable_v<decltype(m_decimal_point)> &&
+                 std::is_nothrow_move_assignable_v<decltype(m_thousands_sep)> &&
+                 std::is_nothrow_move_assignable_v<decltype(m_true_name)> &&
+                 std::is_nothrow_move_assignable_v<decltype(m_false_name)> &&
+                 std::is_nothrow_move_assignable_v<decltype(m_grouping)> &&
+                 std::is_nothrow_move_assignable_v<decltype(m_out)> &&
+                 std::is_nothrow_move_assignable_v<decltype(m_in)>)
+    {
+        if (this != &val)
+        {
+            m_ctype         = std::move(val.m_ctype);
+            m_decimal_point = std::move(val.m_decimal_point);
+            m_thousands_sep = std::move(val.m_thousands_sep);
+            m_true_name     = std::move(val.m_true_name);
+            m_false_name    = std::move(val.m_false_name);
+            m_grouping      = std::move(val.m_grouping);
+            m_out           = std::move(val.m_out);
+            m_in            = std::move(val.m_in);
+        }
+        return *this;
+    }
+
 private:
     std::shared_ptr<const ctype<CharT>> m_ctype;        ///< @lang{ZH} 用于字符扩宽的 `ctype` facet 共享指针。 @endif @lang{EN} Shared pointer to the `ctype` facet used for character widening. @endif
     std::basic_string<CharT> m_decimal_point;           ///< @lang{ZH} 小数点，从 `numeric_conf` 缓存，非空。 @endif @lang{EN} Decimal point, cached from `numeric_conf`; never empty. @endif

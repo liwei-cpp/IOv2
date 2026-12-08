@@ -111,6 +111,25 @@ struct date_parse_helper<CharT, true>
         m_year = static_cast<int>(year_month_day{floor<days>(system_clock::now())}.year());
     }
 
+    date_parse_helper(const date_parse_helper&) = default;
+    date_parse_helper(date_parse_helper&&) = default;
+    date_parse_helper& operator=(const date_parse_helper&) = default;
+
+    // Not defaulted: a self-move would empty the era list. Self-move changes nothing, as for
+    // every IOv2 type with state of its own. Every other member is a scalar or a bit-field, so
+    // the list is taken out, the rest copied (copying an empty list allocates nothing) and the
+    // list put back; no member list to keep in step.
+    date_parse_helper& operator=(date_parse_helper&& val) noexcept
+    {
+        if (this != &val)
+        {
+            std::list<era_entry> items = std::move(val.m_era_items);
+            *this = std::as_const(val);
+            m_era_items = std::move(items);
+        }
+        return *this;
+    }
+
     /**
      * @lang{ZH}
      * @brief 用 @p hint 替换年 / 月 / 日的默认回退值。
@@ -5462,6 +5481,48 @@ private:
         else
             beg = scan_int_field(beg, end, out, min_val, max_val, width, succ);
         return beg;
+    }
+
+public:
+    timeio(const timeio&) = default;
+    timeio(timeio&&) = default;
+    timeio& operator=(const timeio&) = default;
+
+    // Not defaulted: a self-move would empty the names, the formats and the era tables.
+    // Self-move changes nothing, as for every IOv2 type with state of its own. Every data
+    // member is listed below; a new one has to be added here too.
+    timeio& operator=(timeio&& val)
+        noexcept(std::is_nothrow_move_assignable_v<prefix_tree<CharT, int>> &&
+                 std::is_nothrow_move_assignable_v<prefix_tree<CharT, std::basic_string<CharT>>> &&
+                 std::is_nothrow_move_assignable_v<std::vector<era_entry>> &&
+                 std::is_nothrow_move_assignable_v<std::set<std::basic_string<CharT>>>)
+    {
+        if (this != &val)
+        {
+            m_day_tree             = std::move(val.m_day_tree);
+            m_month_tree           = std::move(val.m_month_tree);
+            m_am_pm_tree           = std::move(val.m_am_pm_tree);
+            m_alt_digits_tree      = std::move(val.m_alt_digits_tree);
+            m_era_tree             = std::move(val.m_era_tree);
+            m_day                  = std::move(val.m_day);
+            m_abbr_day             = std::move(val.m_abbr_day);
+            m_month                = std::move(val.m_month);
+            m_abbr_month           = std::move(val.m_abbr_month);
+            m_alt_digits           = std::move(val.m_alt_digits);
+            m_am                   = std::move(val.m_am);
+            m_pm                   = std::move(val.m_pm);
+            m_date_format          = std::move(val.m_date_format);
+            m_era_date_format      = std::move(val.m_era_date_format);
+            m_time_format          = std::move(val.m_time_format);
+            m_era_time_format      = std::move(val.m_era_time_format);
+            m_date_time_format     = std::move(val.m_date_time_format);
+            m_era_date_time_format = std::move(val.m_era_date_time_format);
+            m_am_pm_format         = std::move(val.m_am_pm_format);
+            m_era_master           = std::move(val.m_era_master);
+            m_era_formats          = std::move(val.m_era_formats);
+            m_ctype                = std::move(val.m_ctype);
+        }
+        return *this;
     }
 
 private:

@@ -429,6 +429,18 @@ public:
     explicit code_cvt_stdio_creator(std::string name)
         : m_name(std::move(name)) {}
 
+    code_cvt_stdio_creator(const code_cvt_stdio_creator&) = default;
+    code_cvt_stdio_creator(code_cvt_stdio_creator&&) = default;
+    code_cvt_stdio_creator& operator=(const code_cvt_stdio_creator&) = default;
+
+    // Not defaulted: a self-move would empty the name. Self-move changes nothing.
+    code_cvt_stdio_creator& operator=(code_cvt_stdio_creator&& val) noexcept
+    {
+        if (this != &val)
+            m_name = std::move(val.m_name);
+        return *this;
+    }
+
     /**
      * @lang{ZH}
      * 为指定的底层内核创建一个 `code_cvt_stdio` 实例。

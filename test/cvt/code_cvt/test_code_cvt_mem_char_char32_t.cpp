@@ -2015,3 +2015,22 @@ TEST(CodeCvtMemChar32, ANullByteDecodesToANullCharacterInAMultibyteLocale)
     GTEST_SKIP() << "code_cvt into char32_t needs wchar_t_is_utf32 (glibc)";
 #endif
 }
+
+// A self-move changes nothing, as for every IOv2 type with state of its own. Defaulted, the
+// move assignment emptied the name, and the converter was built for "", the environment's
+// locale; de_DE rather than zh_CN, which a developer's environment may well name.
+TEST(CodeCvtMemChar32, ASelfMoveKeepsTheCreatorsEncoding)
+{
+#if IOV2_TEST_LINUX_GLIBC
+    code_cvt_creator<char, char32_t> creator("de_DE.UTF-8");
+    auto& alias = creator;
+    creator = std::move(alias);
+    auto obj = creator.create(no_rb_root_cvt{mem_device("")});
+
+    code_cvt_access status;
+    obj.retrieve(status);
+    EXPECT_EQ(status.code, "de_DE.UTF-8");
+#else
+    GTEST_SKIP() << "code_cvt into char32_t needs wchar_t_is_utf32 (glibc)";
+#endif
+}

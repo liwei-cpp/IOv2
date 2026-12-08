@@ -1001,3 +1001,21 @@ TEST(ChannelChar, AMovedFromOchannelOverAStdDeviceWritesNothingWhenItDies)
     GTEST_SKIP() << "needs __fpending() from glibc's <stdio_ext.h>";
 #endif
 }
+
+// A self-move changes nothing, as for every IOv2 type with state of its own. Defaulted, the
+// move assignment emptied the read buffer, dropping the characters put back.
+TEST(Channel, ASelfMoveKeepsWhatWasPutBack)
+{
+    using namespace IOv2;
+
+    ichannel obj(mem_device("abc"));
+    EXPECT_EQ(obj.bumpc(), 'a');
+    obj.putbackc('x');
+    obj.putbackc('y');
+
+    auto& alias = obj;
+    obj = std::move(alias);
+    EXPECT_EQ(obj.bumpc(), 'y');
+    EXPECT_EQ(obj.bumpc(), 'x');
+    EXPECT_EQ(obj.bumpc(), 'b');
+}
