@@ -359,7 +359,25 @@ public:
     ios_base(const ios_base&) = default;
     ios_base(ios_base&&) = default;
     ios_base& operator=(const ios_base&) = default;
-    ios_base& operator=(ios_base&&) = default;
+    // Not defaulted: a self-move would empty the pwords and callbacks (libstdc++ empties the
+    // list, libc++ the map). Self-move changes nothing, as for every IOv2 type with state of
+    // its own.
+    ios_base& operator=(ios_base&& val)
+        noexcept(std::is_nothrow_move_assignable_v<decltype(m_pwords)> &&
+                 std::is_nothrow_move_assignable_v<decltype(m_callbacks)>)
+    {
+        if (this != &val)
+        {
+            m_flags     = std::move(val.m_flags);
+            m_precision = std::move(val.m_precision);
+            m_width     = std::move(val.m_width);
+            m_fill      = std::move(val.m_fill);
+            m_io_lock   = std::move(val.m_io_lock);
+            m_pwords    = std::move(val.m_pwords);
+            m_callbacks = std::move(val.m_callbacks);
+        }
+        return *this;
+    }
     ~ios_base() = default;
 
 public:

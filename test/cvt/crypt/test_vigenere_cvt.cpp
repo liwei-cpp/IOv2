@@ -485,3 +485,30 @@ TEST(VigenereCvt, DetachResetsTheKeyPosition)
     };
     EXPECT_EQ(dev.str(), expected);
 }
+
+// A self-move changes nothing, as for every IOv2 type with state of its own. Defaulted, the
+// move assignment emptied the key (std::vector's self-move empties it on libstdc++), and the
+// converter then refused to attach or wrote the text unshifted.
+TEST(VigenereCvt, ASelfMoveKeepsTheKey)
+{
+    auto obj = cvt_over_hello();
+    EXPECT_EQ(obj.bos(), io_status::output);
+    obj.main_cont_beg();
+    auto& alias = obj;
+    obj = std::move(alias);
+    expect_world_is_shifted_by_the_key(obj);
+}
+
+TEST(VigenereCvt, ASelfMoveKeepsTheCreatorsKey)
+{
+    Crypt::Classic::vigenere_cvt_creator<char> creator("abcdef");
+    auto& alias = creator;
+    creator = std::move(alias);
+
+    mem_device dev{"hello"};
+    dev.drseek(0);
+    auto obj = creator.create(rb_root_cvt{std::move(dev)});
+    EXPECT_EQ(obj.bos(), io_status::output);
+    obj.main_cont_beg();
+    expect_world_is_shifted_by_the_key(obj);
+}

@@ -224,6 +224,15 @@ make IOV2_PKG=iov2-shared   # 共享 .so（无需 -DIOV2_SHARED）
 - **tie 目标的生命周期**：`tie()` 只保存裸指针，不做生命周期管理，也不会自动解绑（与 `std::basic_ios::tie` 一致）。
 - **下层组件本身不是线程安全的**：device 与 converter 均按“并发由更高层处理”设计——并发保护正是由流层的 `io_mutex()` 统一提供（facet 各有各的契约，以其自身文档为准，例如 `ctype`、`messages` 明确声明线程安全）。因此两个**各自独立**的流对象若指向同一底层资源（如同一个 fd），彼此之间并不同步。
 
+### 自移动赋值
+
+IOv2 的类型自移动赋值（`x = std::move(x)`）后状态不变。标准对标准库类型只要求自移动后"有效但状态未指定"（[LWG2468](https://cplusplus.github.io/LWG/issue2468)），实现也确实会清空：libstdc++ 清空 `vector`、`string`、`list`、`deque`、`map`，libc++ 连 `unordered_map` 也清空。IOv2 自己持有状态的类在移动赋值里先判断自赋值，结果不随标准库而变。
+
+例外：
+
+- **只有公开数据成员的结构体**（如 `era_entry`、`zone_ref`、`code_cvt_access`、`setfill_t`，以及类似的参数、结果包装）与 `std::pair` 一样逐个成员移动，成员是标准库容器时，自移动的结果随标准库而定。
+- **`detail` 命名空间内的类型**不作承诺。
+
 ### 开发环境与测试
 - **标准**：C++23 及以上。
 - **平台与编译器**：下表是 CI 实际构建并跑全部测试的组合，更早的编译器版本未经测试。
@@ -482,6 +491,15 @@ Thread safety is provided **at the stream-object layer**: every stream owns a re
 - **Getters returning internal references**: `locale()` and `device()` hand back references to internal state — do not keep them past the critical section; guard cross-operation use with `IOv2::sync` as well.
 - **Tie-target lifetime**: `tie()` stores a raw pointer only; it performs no lifetime management and never auto-unties (matching `std::basic_ios::tie`).
 - **Lower-layer components are not thread-safe themselves**: devices and converters are designed as "concurrency is handled at a higher level" — that protection is exactly what the stream layer's `io_mutex()` provides. (Facets each state their own contract; `ctype` and `messages`, for instance, are explicitly thread-safe.) Consequently two **separate** stream objects over the same underlying resource (e.g. the same fd) are not synchronized with each other.
+
+### Self-Move-Assignment
+
+A self-move-assignment (`x = std::move(x)`) leaves an IOv2 object unchanged. The standard asks only that a self-moved standard library object be valid but unspecified ([LWG2468](https://cplusplus.github.io/LWG/issue2468)), and implementations do empty them: libstdc++ empties `vector`, `string`, `list`, `deque` and `map`, and libc++ empties `unordered_map` too. IOv2's classes with state of their own check for self-assignment in their move assignment, so the result does not depend on the standard library.
+
+Exceptions:
+
+- **Structs whose data members are all public** (such as `era_entry`, `zone_ref`, `code_cvt_access`, `setfill_t`, and similar argument and result wrappers) move member by member, as `std::pair` does; where a member is a standard library container, a self-move gives whatever the standard library gives.
+- **Types in the `detail` namespace** carry no promise.
 
 ### Development Environment & Tests
 - **Standard**: C++23 or later.

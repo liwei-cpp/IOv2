@@ -315,3 +315,18 @@ TEST(CodeCvtStdio, ASelfMoveChangesNothing)
     GTEST_SKIP() << "needs __fpending() from glibc's <stdio_ext.h>";
 #endif
 }
+
+// A self-move changes nothing, as for every IOv2 type with state of its own. Defaulted, the
+// move assignment emptied the name, and the converter was built for "", the environment's
+// locale; de_DE rather than zh_CN, which a developer's environment may well name.
+TEST(CodeCvtStdio, ASelfMoveKeepsTheCreatorsEncoding)
+{
+    code_cvt_stdio_creator creator{"de_DE.UTF-8"};
+    auto& alias = creator;
+    creator = std::move(alias);
+    auto obj = creator.create(rb_root_cvt{std_device<sys::stdout_fd>{}});
+
+    code_cvt_access status;
+    obj.retrieve(status);
+    EXPECT_EQ(status.code, "de_DE.UTF-8");
+}

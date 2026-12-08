@@ -134,6 +134,23 @@ public:
                 }())
     {}
 
+    vigenere_cvt(const vigenere_cvt&) = default;
+    vigenere_cvt(vigenere_cvt&&) = default;
+    vigenere_cvt& operator=(const vigenere_cvt&) = default;
+
+    // Not defaulted: a self-move would empty the key. Self-move changes nothing, as for every
+    // IOv2 type with state of its own.
+    vigenere_cvt& operator=(vigenere_cvt&& val) noexcept
+    {
+        if (this != &val)
+        {
+            BT::operator=(std::move(val));
+            m_pos = val.m_pos;
+            m_key = std::move(val.m_key);
+        }
+        return *this;
+    }
+
 private:
     /**
      * @lang{ZH}
@@ -515,6 +532,18 @@ public:
     {
         if (key.empty())
             throw cvt_error("Cannot create vigenere_cvt_creator with empty key");
+    }
+
+    vigenere_cvt_creator(const vigenere_cvt_creator&) = default;
+    vigenere_cvt_creator(vigenere_cvt_creator&&) = default;
+    vigenere_cvt_creator& operator=(const vigenere_cvt_creator&) = default;
+
+    // Not defaulted: a self-move would empty the key. Self-move changes nothing.
+    vigenere_cvt_creator& operator=(vigenere_cvt_creator&& val) noexcept
+    {
+        if (this != &val)
+            m_key = std::move(val.m_key);
+        return *this;
     }
 
     template <io_converter TKernel>

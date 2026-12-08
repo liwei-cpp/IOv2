@@ -97,3 +97,31 @@ TEST(IosBaseStorage, SetPwordAnswersWithWhatItDisplaced)
     EXPECT_EQ(io.set_pword(1, nullptr), d2);
     EXPECT_EQ(io.get_pword(1), nullptr);
 }
+
+namespace
+{
+    class exposing_callbacks : public ios_base<char>
+    {
+    public:
+        using ios_base<char>::access_callbacks;
+    };
+}
+
+// A self-move changes nothing, as for every IOv2 type with state of its own. Defaulted, the
+// move assignment emptied the callbacks (libstdc++ empties the list) and the pwords (libc++
+// empties the map).
+TEST(IosBaseStorage, ASelfMoveKeepsThePwordsAndTheCallbacks)
+{
+    exposing_callbacks io;
+    const auto id = ios_base<char>::xalloc();
+    auto d = std::make_shared<int>(7);
+    io.set_pword(id, d);
+    int calls = 0;
+    io.register_callback([&calls](const locale<char>&, std::shared_ptr<void> p) { ++calls; return p; }, id);
+
+    auto& alias = io;
+    io = std::move(alias);
+    EXPECT_EQ(io.get_pword(id), d);
+    io.access_callbacks(locale<char>("C"));
+    EXPECT_EQ(calls, 1);
+}

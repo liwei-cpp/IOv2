@@ -2229,6 +2229,18 @@ public:
     explicit code_cvt_creator(std::string name)
         : m_name(std::move(name)) {}
 
+    code_cvt_creator(const code_cvt_creator&) = default;
+    code_cvt_creator(code_cvt_creator&&) = default;
+    code_cvt_creator& operator=(const code_cvt_creator&) = default;
+
+    // Not defaulted: a self-move would empty the name. Self-move changes nothing.
+    code_cvt_creator& operator=(code_cvt_creator&& val) noexcept
+    {
+        if (this != &val)
+            m_name = std::move(val.m_name);
+        return *this;
+    }
+
     /**
      * @lang{ZH}
      * 为指定的底层内核创建一个 `code_cvt` 实例。

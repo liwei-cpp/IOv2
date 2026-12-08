@@ -523,6 +523,23 @@ TEST(StampInputIterator, IchannelRollbackAndInternal)
     EXPECT_EQ(*s_it2, 'a');
 }
 
+// A self-move changes nothing, as for every IOv2 type with state of its own. Defaulted, the
+// move assignment emptied the record of characters read, and rollback() then put none back.
+TEST(StampInputIterator, ASelfMoveKeepsTheIchannelRecord)
+{
+    IOv2::mem_device dev("abc");
+    IOv2::ichannel buf(dev);
+    IOv2::stamp_input_iterator s{IOv2::ichannel_iterator{buf}};
+    ++s;
+    ++s;
+    EXPECT_EQ(*s, 'c');
+
+    auto& alias = s;
+    s = std::move(alias);
+    s.rollback();
+    EXPECT_EQ(*s, 'a');
+}
+
 TEST(StampInputIterator, CategoryConsistency)
 {
     IOv2::mem_device dev("abc");

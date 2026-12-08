@@ -255,7 +255,20 @@ public:
     base_channel(const base_channel& val) = default;
     base_channel(base_channel&&) = default;
     base_channel& operator=(const base_channel&) = default;
-    base_channel& operator=(base_channel&&) = default;
+
+    // Not defaulted: a self-move would drop the characters put back or read ahead. Self-move
+    // changes nothing, as for every IOv2 type with state of its own.
+    base_channel& operator=(base_channel&& val)
+        noexcept(std::is_nothrow_move_assignable_v<decltype(m_cvt)> &&
+                 std::is_nothrow_move_assignable_v<decltype(m_read_buf)>)
+    {
+        if (this != &val)
+        {
+            m_cvt      = std::move(val.m_cvt);
+            m_read_buf = std::move(val.m_read_buf);
+        }
+        return *this;
+    }
     ~base_channel() = default;
 
 public:

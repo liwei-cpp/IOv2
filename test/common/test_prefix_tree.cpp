@@ -633,3 +633,27 @@ TEST(PrefixTree, ALongKeyIsTakenApartWithoutDeepRecursion)
     }
     EXPECT_EQ(run_test_child("PrefixTree.ALongKeyIsTakenApartWithoutDeepRecursion"), 0);
 }
+
+// A self-move changes nothing, as for every IOv2 type with state of its own. Defaulted, the
+// move assignment emptied the tree on libc++ (whose unordered_map also handed its bucket array
+// back with a size of 0) and the root's string value on libstdc++.
+TEST(PrefixTree, ASelfMoveKeepsTheTree)
+{
+    prefix_tree<char, std::string> tree;
+    tree.add("", "root");
+    tree.add("ab", "x");
+    auto& alias = tree;
+    tree = std::move(alias);
+
+    decltype(tree)::match_out_type out{};
+    const std::string s = "abc";
+    auto it = tree.max_match(s.begin(), s.end(), out);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(*out, "x");
+    EXPECT_EQ(it, s.begin() + 2);
+
+    const std::string t = "b";
+    (void)tree.max_match(t.begin(), t.end(), out);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(*out, "root");
+}

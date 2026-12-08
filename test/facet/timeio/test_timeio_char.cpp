@@ -6102,3 +6102,30 @@ TEST(TimeioChar, AZonedTimeWhoseZoneReportsAnOutOfRangeOffsetIsClampedToo)
         EXPECT_EQ(res, "+0000 UTC");
     }
 }
+
+// A self-move changes nothing, as for every IOv2 type with state of its own. Defaulted, the
+// move assignments emptied the facet's names, formats and era tables, and the context's era
+// list (libstdc++ empties a std::list moved onto itself).
+TEST(TimeioChar, ASelfMoveKeepsTheFacetsTablesAndTheContextsEras)
+{
+#if IOV2_TEST_LINUX_GLIBC
+    using namespace std::chrono;
+
+    timeio<char> obj = facet_for("ja_JP.UTF-8");
+    auto& alias = obj;
+    obj = std::move(alias);
+    EXPECT_EQ(CheckGet<year_month_day>(obj, "令和元年", "%EY", ios_defs::eofbit).year(), year{2019});
+
+    const std::string in = "令和元年";
+    time_parse_context<char> ctx;
+    EXPECT_TRUE(obj.get(in.begin(), in.end(), ctx, "%EY") == in.end());
+    ASSERT_FALSE(ctx.m_era_items.empty());
+    const auto expected = ctx;
+    auto& ctx_alias = ctx;
+    ctx = std::move(ctx_alias);
+    EXPECT_EQ(ctx, expected);
+    EXPECT_EQ(ctx_to<year_month_day>(ctx).year(), year{2019});
+#else
+    GTEST_SKIP() << "needs the ja_JP.UTF-8 era table (glibc)";
+#endif
+}
