@@ -649,7 +649,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 ## 第四轮（2026-12-05 至 12-06，基于 `6114b0df`）：`common/`
 
 六名审查员分文件并行，方法同第三轮。确认问题 11 条、存疑 9 条，报告在仓库根目录 `issues.md`，已处理的移入本节后即从报告中
-删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 与存疑 E S-1 见条目 70，三者修在 PR #616；问题 3 见条目 71，修在 PR #617；问题 5–10 与存疑 C2 S-1 见条目 72–77，修在 PR #618。问题 4 与存疑 C1 S-1 见条目 78、79，修在 PR #619。确认无问题的 27 项见条目 80–85；「需真机」里结论为无问题的见本节「真机核实」；只改文档的几条见条目 86。存疑 B S-1、B S-2 见条目 87，修在 PR #621。
+删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 与存疑 E S-1 见条目 70，三者修在 PR #616；问题 3 见条目 71，修在 PR #617；问题 5–10 与存疑 C2 S-1 见条目 72–77，修在 PR #618。问题 4 与存疑 C1 S-1 见条目 78、79，修在 PR #619。确认无问题的 27 项见条目 80–85；「需真机」里结论为无问题的见本节「真机核实」；只改文档的几条见条目 86。存疑 B S-1、B S-2 见条目 87，修在 PR #621。存疑 A S-2 见条目 88。
 
 ### 已修复
 
@@ -817,6 +817,29 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     `TimeioChar.AnEraYearIsReadThroughAStampOverAViewIterator`、`ADateIsReadThroughAStampOverARandomAccessIteratorWithoutThreeWayComparison`。
     g++ 15、clang 21（libstdc++）改后通过；改前的头文件上 stamp 的两条与 timeio 的 legacy 一条编译失败（`<=>` 硬错误、没有
     `iterator_concept`），timeio 的视图迭代器一条运行时 `%EY` 抛异常。release/1.0 的回移（S-3）另做。
+
+88. **自移动赋值清空对象：默认生成的移动赋值经标准库容器自移动，`prefix_tree` 在 libc++ 上整棵树被清空并以大小 0 归还桶数组，
+    其余 11 个类型在 libstdc++ 上丢掉状态**（存疑 A S-2）：报告只看了 `prefix_tree`，结论是"IOv2 不改"（标准只要求自移动后有效但
+    未指定，单给它加判断是孤例）。改为全库统一承诺"自移动不改变对象"：清空合规，但不是用户想要的，用户不该靠"别自移动"来避开。
+    盘点办法：clang 的 AST（`-ast-dump=json`，过滤 `IOv2`）列出全部移动赋值为默认或隐式、且成员里有标准库容器的类型，再按可移动
+    赋值、可访问筛选。分三类：自己持有私有状态的类全部承诺，共 12 个要改——`prefix_tree::node`、ichannel 上的
+    `stamp_input_iterator`、`vigenere_cvt` 及其 creator、`code_cvt_creator<char, …>`、`code_cvt_stdio_creator`、`ios_base`（`ios_state`
+    与各流随之）、`base_channel`（三种通道随之）、`numeric`、`monetary`、`timeio`、`date_parse_helper<…, true>`（`time_parse_context`
+    的纪年表）；只有公开成员的结构体（`era_entry`、`text_domain`、`zone_ref`、`code_cvt_access`、`code_cvt_switch`、`split_info`、
+    `out_atoms`/`in_atoms`、`setfill_t`）照 `std::pair` 处理，README 写明例外；`detail` 内的类型不承诺。已手写移动赋值的 21 个都已
+    先判断自赋值；`locale` 手写且已判断，`ori_facet_buf` 不可赋值，`collate`、`messages`、`runtime_cvt` 只有智能指针，`*_conf`
+    与 `ctype` 不可移动赋值，均不改。改法：移动赋值改为手写，`this != &val` 时逐个成员移动，`noexcept` 按成员的
+    `is_nothrow_move_assignable` 给；声明移动赋值会抑制隐式的拷贝与移动构造，故其余三个一并 `= default`。`date_parse_helper` 有 25
+    个成员，改为先取出纪年表、以拷贝赋值抄其余成员（空表的拷贝不分配）、再放回，不必列成员；`timeio` 的 22 个成员逐个列出，注释
+    要求新增成员同步。libc++ 的问题另报 [llvm/llvm-project#250386](https://github.com/llvm/llvm-project/issues/250386)
+    （`notes/upstream-bugs/llvm-libcxx-hash-table-self-move-deallocate.md`，GitHub Actions 的 ubuntu、macOS 两种 libc++ 上复现）。
+    README 加"自移动赋值"一节，CHANGELOG 修复一节记一条。用例 11 条，各经引用自移动后检查状态（避开 `-Wself-move`）：
+    `PrefixTree.ASelfMoveKeepsTheTree`、`StampInputIterator.ASelfMoveKeepsTheIchannelRecord`、`VigenereCvt.ASelfMoveKeepsTheKey`、
+    `ASelfMoveKeepsTheCreatorsKey`、`CodeCvtMemChar32.ASelfMoveKeepsTheCreatorsEncoding`、`CodeCvtStdio.ASelfMoveKeepsTheCreatorsEncoding`、
+    `Channel.ASelfMoveKeepsWhatWasPutBack`、`IosBaseStorage.ASelfMoveKeepsThePwordsAndTheCallbacks`、`NumericChar.ASelfMoveKeepsThePunctuation`、
+    `MonetaryChar.ASelfMoveKeepsTheLocalesData`、`TimeioChar.ASelfMoveKeepsTheFacetsTablesAndTheContextsEras`。两条 creator 用例用
+    `de_DE.UTF-8`：名字清空后按环境 locale 构造，开发机环境若是 `zh_CN.UTF-8`，改前也碰巧通过。g++ 16 全量构建、clang 21（libstdc++）
+    受影响的目标改后通过；改前的头文件上 11 条全部失败。
 
 ### 确认无误
 
