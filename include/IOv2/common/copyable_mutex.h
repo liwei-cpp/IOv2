@@ -263,7 +263,10 @@ namespace IOv2
  * fork 后 `exec` 失败、往 `cerr` 报错。本类在子进程里第一次加锁时把这样的锁原地重建成未加锁
  * 状态，此后照常使用；在比 IOv2 更早登记的 `pthread_atfork` 子进程回调里加锁也是如此（只有一种
  * 例外：Linux 内核早于 4.14、fork 进另一个 PID 命名空间、子进程号又恰与父进程相同时，这样的回调
- * 里加锁不受保护）。平时的
+ * 里加锁不受保护）。这一切靠程序启动时登记的 `pthread_atfork` 回调；登记失败时本类不报错，此后
+ * fork 出的子进程里与裸用 `TMutex` 相同。glibc 只在内存不足时登记失败；macOS 的登记表有上限
+ * （`vm_page_size / 24` 项，x86_64 上 170、arm64 上 682，登记永不删除），header-only 模式下每个
+ * 使用 IOv2 的模块各占一项，表被程序里别的登记占满时 IOv2 的登记也失败（返回 `ENOMEM`）。平时的
  * 代价是每次加锁多三次读；不 fork 的进程里重建从不发生，没有 `fork()` 的平台上不登记任何东西。重建只救回锁，不修复它保护的数据：持锁线程若正改到一半，
  * 子进程看到的就是半截状态（glibc 在 fork 时重置 `FILE` 的锁，取舍相同）。
  *
@@ -310,7 +313,13 @@ namespace IOv2
  * place on the child's first lock, and it is used as usual from then on; so it is, too, when
  * the lock is taken in a `pthread_atfork` child handler registered before IOv2's (with one
  * exception: on a Linux kernel older than 4.14, a fork into another PID namespace that gives
- * the child its parent's process id leaves a lock in such a handler unprotected). The
+ * the child its parent's process id leaves a lock in such a handler unprotected). All this
+ * rests on `pthread_atfork` handlers registered at program start; if registration fails,
+ * this class does not report it, and in the children of later forks it behaves as a bare
+ * `TMutex`. glibc fails to register only when out of memory; macOS caps its table
+ * (`vm_page_size / 24` entries, 170 on x86_64 and 682 on arm64, never removed), in
+ * header-only mode every module using IOv2 takes an entry, and once other registrations in
+ * the program fill the table, IOv2's fails too (with `ENOMEM`). The
  * everyday cost is three extra loads per lock; in a process that never forks no rebuild
  * happens, and on platforms without `fork()` nothing is registered. The rebuild saves the lock only, not
  * the data it guards: if the holder was halfway through a change, the child sees it half
