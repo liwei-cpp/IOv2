@@ -36,12 +36,78 @@ env:
 # clang-tidy-windows read the library headers and belong to no build system;
 # the rest build with CMake.
 #
+# A pull request that changes nothing outside notes/ runs none of them: nothing
+# reads that directory (notes/README.md), so their results would be the base's.
+# The changes job tells, and notes-only then reports every required check as
+# passed. Its list has to match the checks above, as the ruleset does.
+#
 # The CMake project is test/, and `cmake --build --preset` and `ctest --preset`
 # look for CMakePresets.json only in the working directory, so every step that
 # names a preset runs in test/. Its build trees are still build/<preset> at the
 # root, which is where the steps that name a path look.
 jobs:
+  # Whether the change reaches anything CI reads: false only for a pull request
+  # whose every changed path is under notes/. The merge commit's first parent is
+  # the base it is tested against, so the diff is what merging would bring in.
+  # A push or a manual run is always treated as code. If this job fails, its
+  # output is empty and the jobs below run (their condition is != 'false').
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+    - uses: actions/checkout@v6
+      if: github.event_name == 'pull_request'
+      with:
+        fetch-depth: 2
+    - id: diff
+      env:
+        EVENT: ${{ github.event_name }}
+      run: |
+        if [ "$EVENT" != pull_request ]; then
+          echo "code=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        files="$(git diff --name-only HEAD^1 HEAD)"
+        printf '%s\n' "$files"
+        if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qv '^notes/'; then
+          echo "code=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "code=true" >> "$GITHUB_OUTPUT"
+        fi
+
+  # Stands in for every job below when only notes/ changed, under the names
+  # main's ruleset requires. Skipped otherwise; a skipped matrix job reports one
+  # unexpanded name, which matches no required check.
+  notes-only:
+    needs: changes
+    if: needs.changes.outputs.code == 'false'
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        check:
+          - build (g++)
+          - build (clang++)
+          - build (g++ -funsigned-char)
+          - thread-safety
+          - coverage
+          - install-paths
+          - clang-tidy
+          - clang-tidy-windows
+          - portability (windows-msvc)
+          - portability (windows-clang-cl)
+          - portability (windows-msvc-debug)
+          - portability (windows-msvc-asan)
+          - portability (windows-msvc-x86)
+          - portability (macos-clang)
+          - portability (macos-clang-asan)
+    steps:
+    - run: echo "Only notes/ changed; nothing CI builds or runs reads it."
+
   build:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     # Explicit, because the check context is this name and main's ruleset
     # spells it with the compiler binary while the presets are named after the
     # toolchain. Without it the matrix would produce "build (gcc, g++)".
@@ -213,6 +279,8 @@ jobs:
         exit $rc
 
   thread-safety:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/liwei-cpp/iov2-ci-gcc15:latest
@@ -257,6 +325,8 @@ jobs:
         TSAN_OPTIONS: halt_on_error=1:exitcode=66:history_size=7
 
   coverage:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/liwei-cpp/iov2-ci-gcc15:latest
@@ -339,6 +409,8 @@ jobs:
         path: coverage.info
 
   install-paths:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/liwei-cpp/iov2-ci-gcc15:latest
@@ -559,6 +631,8 @@ jobs:
         test ! -e /opt/iov2-ho/lib/pkgconfig/iov2.pc
 
   clang-tidy:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/liwei-cpp/iov2-ci-gcc15:latest
@@ -605,6 +679,8 @@ jobs:
           -- -std=c++23 -x c++ -I include -I /usr/include -isystem /usr/include/botan-3
 
   clang-tidy-windows:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: windows-latest
     steps:
     - uses: actions/checkout@v6
@@ -674,6 +750,8 @@ jobs:
   # No container: the GHCR image is Linux-only, and the point here is the
   # platform's own compiler, standard library and C runtime.
   portability:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     name: portability (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:

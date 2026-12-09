@@ -15,6 +15,10 @@
 
 打包 IOv2 的发行版时，不应包含本目录。
 
+也因为没有谁读取它，只改本目录的 PR 不跑构建与测试：CI 的 `changes` job 看出改动全在
+`notes/` 下，就由 `notes-only` job 以 main 规则要求的各项检查名报告通过，几十秒即可合入。
+改动里只要有一个文件在本目录之外，CI 照常全部运行。
+
 ### `checked-epoch-*.md`
 
 审查的**工作记录**：列出已经审查过的检查项——结论为"当前代码在这一点上是正确的"，或发现
@@ -46,6 +50,12 @@ library**:
   and the source archives GitHub generates leave it out as well.
 
 A distribution package of IOv2 should not include this directory.
+
+For the same reason, a pull request that changes only this directory runs no
+build or tests: CI's `changes` job sees that every change is under `notes/`, and
+the `notes-only` job then reports each check main's ruleset requires as passed,
+so the pull request can be merged within a minute. A single file outside this
+directory is enough for CI to run in full.
 
 ### `checked-epoch-*.md`
 
