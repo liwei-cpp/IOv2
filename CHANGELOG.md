@@ -26,6 +26,15 @@
 
 #### 修复
 
+- `timeio::get` 的含日期解析接受两类此前编译不过的迭代器：只有四个关系运算符、没有 `<=>`
+  的随机访问迭代器（C++17 写法），以及差值类型为整数类类型的迭代器（如 libstdc++ 上
+  `std::views::iota` 覆盖 `__int128` 的视图）。`get` 把迭代器包装成 `stamp_input_iterator`
+  来回退，而包装的 `<=>` 由被包装者的推导，`rollback()` 经只接受整型距离的 `std::advance`。
+  现在双向特化的 `<=>` 只在被包装者可三路比较时提供，否则转发四个关系运算符（同
+  `std::reverse_iterator`）；`rollback()` 改用 `std::ranges::advance`；关联类型取
+  `std::iter_*_t`，并按被包装者满足的 C++20 概念声明 `iterator_concept`，包装按值返回的
+  视图迭代器后仍是双向（或随机访问）迭代器。
+
 - `file_device::close()` 检查 `fclose()` 的返回值：冲刷成功之后关闭本身仍可能失败（如
   close(2) 报 EIO），此前这类失败被删除器静默丢弃，现在抛出 `device_error`。两者都失败时
   报告先发生的冲刷失败；无论哪种情况，文件都已关闭。析构函数的行为不变。
@@ -122,6 +131,19 @@ have no release line of their own.
   itself reads and writes no header and is not restricted.
 
 #### Fixed
+
+- A date parse in `timeio::get` accepts two kinds of iterator it did not compile with: a
+  random access iterator with the four relational operators and no `<=>` (C++17 style),
+  and an iterator whose difference type is an integer-class type (such as a
+  `std::views::iota` view over `__int128` on libstdc++). `get` wraps the iterator in a
+  `stamp_input_iterator` to go back, and the wrapper's `<=>` was deduced from the wrapped
+  iterator's while `rollback()` went through `std::advance`, which takes only an integral
+  distance. The bidirectional specialization now has `<=>` only when the wrapped iterator is
+  three-way comparable, and otherwise forwards the four relational operators, as
+  `std::reverse_iterator` does; `rollback()` uses `std::ranges::advance`; and the associated
+  types come from `std::iter_*_t`, with an `iterator_concept` by the C++20 concept the
+  wrapped iterator models, so a wrapped view iterator returning by value is still
+  bidirectional (or random access).
 
 - `file_device::close()` checks `fclose()`'s result: a close can fail on its own after a
   successful flush (EIO from close(2), say), and that failure, which the deleter used to

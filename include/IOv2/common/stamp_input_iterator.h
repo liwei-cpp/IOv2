@@ -115,11 +115,18 @@ struct stamp_input_iterator<TIter>
 
     ~stamp_input_iterator() = default;
 
-    using value_type        = typename std::iterator_traits<TIter>::value_type;
-    using difference_type   = typename std::iterator_traits<TIter>::difference_type;
+    // iterator_concept by the C++20 concept this specialization is constrained on: a view
+    // iterator returning by value reports input as its C++17 category, and with that alone the
+    // wrapper would be no bidirectional iterator itself. The C++17 category is still the
+    // wrapped iterator's own.
+    using value_type        = std::iter_value_t<TIter>;
+    using difference_type   = std::iter_difference_t<TIter>;
     using pointer           = typename std::iterator_traits<TIter>::pointer;
-    using reference         = typename std::iterator_traits<TIter>::reference;
+    using reference         = std::iter_reference_t<TIter>;
     using iterator_category = typename std::iterator_traits<TIter>::iterator_category;
+    using iterator_concept  = std::conditional_t<std::random_access_iterator<TIter>,
+                                                 std::random_access_iterator_tag,
+                                                 std::bidirectional_iterator_tag>;
 
     [[nodiscard]] reference operator*() const { return *m_internal; }
     [[nodiscard]] pointer operator->() const
@@ -156,8 +163,28 @@ struct stamp_input_iterator<TIter>
     }
 
     friend bool operator==(const stamp_input_iterator& a, const stamp_input_iterator& b) { return a.m_internal == b.m_internal; }
+    // As std::reverse_iterator does it: a random access iterator need only have the four
+    // relational operators (C++17 style), and a <=> deduced from one it lacks would be a hard
+    // error wherever the wrapper's ordering is asked, not a candidate quietly dropped.
     friend auto operator<=>(const stamp_input_iterator& a, const stamp_input_iterator& b)
-        requires (std::random_access_iterator<TIter>) { return a.m_internal <=> b.m_internal; }
+        requires (std::random_access_iterator<TIter> && std::three_way_comparable<TIter>)
+    { return a.m_internal <=> b.m_internal; }
+
+    friend bool operator<(const stamp_input_iterator& a, const stamp_input_iterator& b)
+        requires (std::random_access_iterator<TIter> && !std::three_way_comparable<TIter>)
+    { return a.m_internal < b.m_internal; }
+
+    friend bool operator>(const stamp_input_iterator& a, const stamp_input_iterator& b)
+        requires (std::random_access_iterator<TIter> && !std::three_way_comparable<TIter>)
+    { return a.m_internal > b.m_internal; }
+
+    friend bool operator<=(const stamp_input_iterator& a, const stamp_input_iterator& b)
+        requires (std::random_access_iterator<TIter> && !std::three_way_comparable<TIter>)
+    { return a.m_internal <= b.m_internal; }
+
+    friend bool operator>=(const stamp_input_iterator& a, const stamp_input_iterator& b)
+        requires (std::random_access_iterator<TIter> && !std::three_way_comparable<TIter>)
+    { return a.m_internal >= b.m_internal; }
 
     [[nodiscard]] friend stamp_input_iterator operator+(const stamp_input_iterator& it, difference_type n)
         requires (std::random_access_iterator<TIter>)
@@ -202,7 +229,10 @@ struct stamp_input_iterator<TIter>
      */
     void rollback()
     {
-        if (m_pos) std::advance(m_internal, -m_pos);
+        // By the C++20 concept this specialization is constrained on: std::advance goes by
+        // iterator_category, which a view iterator returning by value reports as input, and
+        // does not take an integer-class difference.
+        if (m_pos) std::ranges::advance(m_internal, -m_pos);
         m_pos = 0;
     }
 

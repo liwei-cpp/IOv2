@@ -35,10 +35,12 @@
 #include <chrono>
 #include <clocale>
 #include <cstddef>
+#include <compare>
 #include <ctime>
 #include <iterator>
 #include <limits>
 #include <list>
+#include <ranges>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -5589,3 +5591,93 @@ TEST(TimeioChar, AZonedTimeWhoseZoneReportsAnOutOfRangeOffsetIsClampedToo)
         EXPECT_EQ(res, "+0000 UTC");
     }
 }
+
+namespace
+{
+    // A random access iterator written in the C++17 style: the four relational operators and
+    // no <=>.
+    struct legacy_ra_iter
+    {
+        using value_type        = char;
+        using difference_type   = std::ptrdiff_t;
+        using pointer           = const char*;
+        using reference         = const char&;
+        using iterator_category = std::random_access_iterator_tag;
+
+        const char* p = nullptr;
+
+        reference operator*() const { return *p; }
+        pointer operator->() const { return p; }
+        reference operator[](difference_type n) const { return p[n]; }
+        legacy_ra_iter& operator++() { ++p; return *this; }
+        legacy_ra_iter operator++(int) { legacy_ra_iter tmp = *this; ++p; return tmp; }
+        legacy_ra_iter& operator--() { --p; return *this; }
+        legacy_ra_iter operator--(int) { legacy_ra_iter tmp = *this; --p; return tmp; }
+        legacy_ra_iter& operator+=(difference_type n) { p += n; return *this; }
+        legacy_ra_iter& operator-=(difference_type n) { p -= n; return *this; }
+        friend legacy_ra_iter operator+(legacy_ra_iter a, difference_type n) { return a += n; }
+        friend legacy_ra_iter operator+(difference_type n, legacy_ra_iter a) { return a += n; }
+        friend legacy_ra_iter operator-(legacy_ra_iter a, difference_type n) { return a -= n; }
+        friend difference_type operator-(legacy_ra_iter a, legacy_ra_iter b) { return a.p - b.p; }
+        friend bool operator==(legacy_ra_iter a, legacy_ra_iter b) { return a.p == b.p; }
+        friend bool operator<(legacy_ra_iter a, legacy_ra_iter b) { return a.p < b.p; }
+        friend bool operator>(legacy_ra_iter a, legacy_ra_iter b) { return a.p > b.p; }
+        friend bool operator<=(legacy_ra_iter a, legacy_ra_iter b) { return a.p <= b.p; }
+        friend bool operator>=(legacy_ra_iter a, legacy_ra_iter b) { return a.p >= b.p; }
+    };
+    static_assert(std::random_access_iterator<legacy_ra_iter>);
+    static_assert(!std::three_way_comparable<legacy_ra_iter>);
+
+    // "%EC%Ey" reads "TE" and fails at "X"; "%ECX" then has to start over from "T", through the
+    // stamp get() wraps the iterator in.
+    timeio<char> facet_with_two_era_formats()
+    {
+        auto conf = std::make_shared<rigged_conf>();
+        rigged_conf::era_entry first_year = one_era("%ECX");
+        first_year.from_year = 2019;
+        conf->m_eras = {one_era("%EC%Ey"), first_year};
+        return timeio<char>(conf);
+    }
+}
+
+// A random access iterator with the four relational operators and no <=> did not compile in a
+// get() with a date: get() wraps it in a stamp_input_iterator, whose <=> was deduced from one
+// the iterator lacks.
+TEST(TimeioChar, AnEraYearIsReadThroughARandomAccessIteratorWithoutThreeWayComparison)
+{
+    using namespace std::chrono;
+
+    const timeio<char> obj = facet_with_two_era_formats();
+    const std::string in = "TEX";
+    time_parse_context<char> ctx;
+    EXPECT_TRUE(obj.get(legacy_ra_iter{in.data()}, legacy_ra_iter{in.data() + in.size()}, ctx, "%EY").p
+                == in.data() + in.size());
+    EXPECT_EQ(ctx_to<year_month_day>(ctx).year(), year{2019});
+
+    // The ordering the parser asks about, through the wrapper get() uses; and the arithmetic
+    // the parser does not reach, so that no compiler finds it unneeded.
+    const stamp_input_iterator b(legacy_ra_iter{in.data()});
+    const stamp_input_iterator e(legacy_ra_iter{in.data() + in.size()});
+    EXPECT_TRUE(b < e && e > b && b <= e && e >= b);
+    EXPECT_EQ(e - b, 3);
+    const legacy_ra_iter base{in.data()};
+    EXPECT_TRUE(e.internal() == base + 3 && e.internal() == 3 + base && e.internal() - 3 == base);
+}
+
+// Nor did an iterator whose difference type is an integer-class type: the stamp's rollback()
+// went through std::advance, which takes only an integral distance. iota over __int128 has
+// one in libstdc++; elsewhere the case may run with an integral difference.
+#if defined(__SIZEOF_INT128__)
+TEST(TimeioChar, AnEraYearIsReadThroughAnIteratorWithAnIntegerClassDifference)
+{
+    using namespace std::chrono;
+
+    const timeio<char> obj = facet_with_two_era_formats();
+    const std::string in = "TEX";
+    const auto view = std::views::iota(__int128{0}, static_cast<__int128>(in.size()))
+                    | std::views::transform([&in](__int128 i) { return in[static_cast<std::size_t>(i)]; });
+    time_parse_context<char> ctx;
+    EXPECT_TRUE(obj.get(view.begin(), view.end(), ctx, "%EY") == view.end());
+    EXPECT_EQ(ctx_to<year_month_day>(ctx).year(), year{2019});
+}
+#endif
