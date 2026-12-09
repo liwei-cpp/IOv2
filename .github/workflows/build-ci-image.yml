@@ -31,7 +31,7 @@ jobs:
     # Skipped on pull requests: nothing is published there, and a fork's
     # GITHUB_TOKEN is read-only, so logging in would fail rather than no-op.
     - name: Log in to GHCR
-      if: github.event_name != 'pull_request'
+      if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
       uses: docker/login-action@v3
       with:
         registry: ghcr.io
@@ -43,7 +43,9 @@ jobs:
       with:
         context: .
         file: .github/docker/gcc15.Dockerfile
-        push: ${{ github.event_name != 'pull_request' }}
+        # Only main publishes: :latest is main's image, and one built from this branch's
+        # Dockerfile (Botan 2) would replace it. ci.yml here runs on a pinned digest.
+        push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
         # :latest is what ci.yml consumes; the commit-tagged copy is kept so a
         # bad toolchain bump can be identified and rolled back to by digest.
         tags: |
@@ -51,5 +53,5 @@ jobs:
           ghcr.io/liwei-cpp/iov2-ci-gcc15:${{ github.sha }}
 
     - name: Show image digest
-      if: github.event_name != 'pull_request'
+      if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
       run: docker buildx imagetools inspect ghcr.io/liwei-cpp/iov2-ci-gcc15:latest
