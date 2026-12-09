@@ -22,7 +22,9 @@ env:
   DOXYGEN_SHA256: e5d6ae24d0bf3f0cdc4d8f146726b89ca323922f19441af99b1872d503665ad6
 
 jobs:
-  build:
+  # Not "build": a pull request lists this job's check beside ci.yml's build (g++)
+  # and the like, and the bare name read as one of them.
+  doc-build:
     runs-on: ubuntu-latest
     permissions:
       contents: write
