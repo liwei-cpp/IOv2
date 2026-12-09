@@ -649,7 +649,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 ## 第四轮（2026-12-05 至 12-06，基于 `6114b0df`）：`common/`
 
 六名审查员分文件并行，方法同第三轮。确认问题 11 条、存疑 9 条，报告在仓库根目录 `issues.md`，已处理的移入本节后即从报告中
-删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 与存疑 E S-1 见条目 70，三者修在 PR #616；问题 3 见条目 71，修在 PR #617；问题 5–10 与存疑 C2 S-1 见条目 72–77，修在 PR #618。问题 4 与存疑 C1 S-1 见条目 78、79，修在 PR #619。确认无问题的 27 项见条目 80–85；「需真机」里结论为无问题的见本节「真机核实」；只改文档的几条见条目 86。存疑 B S-1、B S-2 见条目 87，修在 PR #621。存疑 A S-2 见条目 88，修在 PR #622。
+删去，全部处理完后报告随之删除。问题 1、11 见条目 68、69，问题 2 与存疑 E S-1 见条目 70，三者修在 PR #616；问题 3 见条目 71，修在 PR #617；问题 5–10 与存疑 C2 S-1 见条目 72–77，修在 PR #618。问题 4 与存疑 C1 S-1 见条目 78、79，修在 PR #619。确认无问题的 27 项见条目 80–85；「需真机」里结论为无问题的见本节「真机核实」；只改文档的几条见条目 86。存疑 B S-1、B S-2 见条目 87，修在 PR #621。存疑 A S-2 见条目 88，修在 PR #622。存疑 B S-3 回移 release/1.0，见条目 89，PR #623（release/1.0 的 CI 先由 PR #624 修好）。
 
 ### 已修复
 
@@ -816,7 +816,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     transform 包装后分别是随机访问、双向，类别仍为 input，副本各自前进）、`ARandomAccessIteratorWithoutThreeWayComparisonIsOrdered`、
     `TimeioChar.AnEraYearIsReadThroughAStampOverAViewIterator`、`ADateIsReadThroughAStampOverARandomAccessIteratorWithoutThreeWayComparison`。
     g++ 15、clang 21（libstdc++）改后通过；改前的头文件上 stamp 的两条与 timeio 的 legacy 一条编译失败（`<=>` 硬错误、没有
-    `iterator_concept`），timeio 的视图迭代器一条运行时 `%EY` 抛异常。release/1.0 的回移（S-3）另做。
+    `iterator_concept`），timeio 的视图迭代器一条运行时 `%EY` 抛异常。release/1.0 的回移（S-3）见条目 89。
 
 88. **自移动赋值清空对象：默认生成的移动赋值经标准库容器自移动，`prefix_tree` 在 libc++ 上整棵树被清空并以大小 0 归还桶数组，
     其余 11 个类型在 libstdc++ 上丢掉状态**（存疑 A S-2）：报告只看了 `prefix_tree`，结论是"IOv2 不改"（标准只要求自移动后有效但
@@ -840,6 +840,26 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     `MonetaryChar.ASelfMoveKeepsTheLocalesData`、`TimeioChar.ASelfMoveKeepsTheFacetsTablesAndTheContextsEras`。两条 creator 用例用
     `de_DE.UTF-8`：名字清空后按环境 locale 构造，开发机环境若是 `zh_CN.UTF-8`，改前也碰巧通过。g++ 16 全量构建、clang 21（libstdc++）
     受影响的目标改后通过；改前的头文件上 11 条全部失败。
+
+89. **已发布的 1.0.x 里，C++17 式随机访问迭代器与差值为整数类类型的迭代器交给 `timeio::get` 做含日期的解析即编译失败**（存疑 B S-3，
+    回移）：release/1.0 的 `timeio::get` 对每个非 stamp 迭代器都包装成 `stamp_input_iterator` 再递归，双向特化的 `<=>` 是 `auto` 返回、
+    只约束 `random_access_iterator`，被包装者只有四个关系运算符时硬错误（`stamp_input_iterator.h:160`）；`rollback()` 用只接受整型
+    距离的 `std::advance`，差值为整数类类型时 `do_get` 无匹配（`timeio.h:3620`）。main 由 6e1de732 绕开包装、条目 87 修好包装本身。
+    回移取条目 87 的三处：`value_type`、`difference_type`、`reference` 取 `std::iter_*_t` 并按 C++20 概念给 `iterator_concept`；`<=>`
+    加 `three_way_comparable` 约束，不满足时转发四个关系运算符；`rollback()` 改 `std::ranges::advance`。报告设想的条件基类不需要：
+    用 main 的写法重跑 `INTCLASS`（libstdc++ 上 `views::iota(__int128…) | views::transform(…)`，差值为整数类类型）即通过。main 上
+    `default_sentinel_t` 构造改 `explicit` 与哨兵 `==` 未取：前者在补丁版本里会让现有代码编不过。release/1.0 的 CHANGELOG 修复一节
+    记一条。用例 `StampInputIterator.AViewIteratorReturningByValueStaysBidirectionalWrapped`、
+    `ARandomAccessIteratorWithoutThreeWayComparisonIsOrdered`、`TimeioChar.AnEraYearIsReadThroughARandomAccessIteratorWithoutThreeWayComparison`、
+    `AnEraYearIsReadThroughAnIteratorWithAnIntegerClassDifference`（后者限有 `__int128` 的平台；release/1.0 只支持 glibc）。
+    release/1.0 的 CMake 要 Botan 2，本机只有 Botan 3，两个测试文件直接对 gtest 编（`-Wall -Werror -Wshadow`）：g++ 16、clang 21
+    改后通过，改前编译失败于上述两处；clang 的 `-Wunneeded-internal-declaration` 同条目 87，在用例里用上 `legacy_ra_iter` 的运算符。
+    全套测试：`ci.yml` 不由指向 release/1.0 的 PR 触发，在回移分支上手动 dispatch。第一次（run 48193368507）全部在配置阶段失败：
+    CI 镜像的 `:latest` 随 main 的 Dockerfile，0d8ae88d 起已无 Botan 2，release/1.0 自那以后任何提交的 CI 都会如此，只是一直没有
+    新提交。PR #624 把 release/1.0 `ci.yml` 的五处镜像固定为它上次通过时（run 40979467392，2026-10-30）的 digest
+    `sha256:dbff54aa…7837`，并让 `build-ci-image.yml` 只在 main 上登录、推送，免得在 release/1.0 上触发时以 Botan 2 的镜像覆盖
+    `:latest`；旧镜像若被删，改为另建 `:release-1.0` 标签。rebase 到 #624 之后重跑（run 48215536789）六项全部通过。合入为
+    release/1.0 的 2b41a9fc，随下一个 1.0.x 发布。
 
 ### 确认无误
 
