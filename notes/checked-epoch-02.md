@@ -951,6 +951,11 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
   UTF-8 与 1252 两种字节的 `Norwegian Bokmål_Norway.1252`、BCP-47 名、两个复合名、`clocale_native_name` 的结果），构造成功的都报纯
   ASCII 名字，在全部 8 种线程里交回得同名、同编码；两种 Windows × `/MT`、`/MD` 都 `bad = 0`，不带清单（ACP 1252）同样。非 ASCII 名字
   只在字节合乎线程代码页时被接受，与条目 40 的设计一致。
+- **UCRT 复合名解析器对重复类别崩溃，真机同样出现**（报告需真机 C2 R-6，条目 62 的第四轮更正）：12 个含重复类别的名字 × 四种调用
+  （`_wsetlocale`、窄 `setlocale`、`_wcreate_locale`、per-thread 下的 `_wsetlocale`），Server 2022（10.0.20348.5870）与 Server 2025
+  （10.0.26100.33828）× `/MT`、`/MD` 结果相同：两次都改变该类别的 9 个名字每种调用都终止进程（0xC0000409 或 0xC0000005），共 36 次；
+  另 3 个名字正常接受。属 UCRT 自身缺陷，IOv2 在交给 CRT 之前即拒绝重复类别，不受影响。因有访问冲突，2026-12-09 私下报 MSRC
+  （`VULN-290082`，见 `notes/upstream-bugs/msrc-ucrt-compound-locale-duplicate-category.md`），案件公开前不收入复现程序。
 
 ### 文档修正
 
