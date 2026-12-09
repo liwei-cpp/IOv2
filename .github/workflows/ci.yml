@@ -42,7 +42,10 @@ jobs:
             cxx: clang++
 
     container:
-      image: ghcr.io/liwei-cpp/iov2-ci-gcc15:latest
+      # Pinned to the image release/1.0's CI last passed with (run 40979467392, 2026-10-30).
+      # :latest follows main's Dockerfile, which has since moved to Botan 3 and dropped
+      # Botan 2, the version this branch builds against.
+      image: ghcr.io/liwei-cpp/iov2-ci-gcc15@sha256:dbff54aa2661a8977fed72c3529f13706c8632bc817e9c9821343cbea89a7837
 
     env:
       # One representative per axis the library actually branches on, not a
@@ -194,7 +197,7 @@ jobs:
   thread-safety:
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/liwei-cpp/iov2-ci-gcc15:latest
+      image: ghcr.io/liwei-cpp/iov2-ci-gcc15@sha256:dbff54aa2661a8977fed72c3529f13706c8632bc817e9c9821343cbea89a7837
       # On a memory layout it cannot use, the TSan runtime re-execs itself after
       # personality(ADDR_NO_RANDOMIZE), which Docker's default seccomp profile
       # refuses; the exec'd exit-hook children then die in a TSan CHECK at random.
@@ -237,7 +240,7 @@ jobs:
   coverage:
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/liwei-cpp/iov2-ci-gcc15:latest
+      image: ghcr.io/liwei-cpp/iov2-ci-gcc15@sha256:dbff54aa2661a8977fed72c3529f13706c8632bc817e9c9821343cbea89a7837
     steps:
     - uses: actions/checkout@v6
 
@@ -319,7 +322,7 @@ jobs:
   install-paths:
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/liwei-cpp/iov2-ci-gcc15:latest
+      image: ghcr.io/liwei-cpp/iov2-ci-gcc15@sha256:dbff54aa2661a8977fed72c3529f13706c8632bc817e9c9821343cbea89a7837
     steps:
     - uses: actions/checkout@v6
 
@@ -493,7 +496,7 @@ jobs:
   clang-tidy:
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/liwei-cpp/iov2-ci-gcc15:latest
+      image: ghcr.io/liwei-cpp/iov2-ci-gcc15@sha256:dbff54aa2661a8977fed72c3529f13706c8632bc817e9c9821343cbea89a7837
     steps:
     - uses: actions/checkout@v6
 
