@@ -11,6 +11,7 @@
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <thread>
 #include <type_traits>
@@ -408,6 +409,59 @@ TEST(CopyableMutex, AForkLeavesTheParentsLockAlone)
     });
     EXPECT_TRUE(m.try_lock());
     m.unlock();
+#else
+    GTEST_SKIP() << "needs fork()";
+#endif
+}
+
+// A lock the child destroys without taking it, held by another thread at the fork while a
+// third waits in lock(): the child's copy still records both. Destroyed as it was, a libc++
+// shared_mutex or timed_mutex blocks forever in pthread_cond_destroy (glibc waits there for
+// the waiter, which the child does not have); the static destructors a child runs on exit()
+// come this way. libstdc++'s shared_mutex is a pthread rwlock and never blocked here.
+#if IOV2_TEST_LINUX_GLIBC || IOV2_TEST_MACOS
+namespace
+{
+    template <typename M, typename Lock, typename Unlock>
+    void check_destroyed_in_the_child(Lock lock, Unlock unlock)
+    {
+        std::optional<M> m(std::in_place);
+        std::thread waiter;
+        while_another_thread_holds(*m, lock, unlock, [&] {
+            waiter = std::thread([&] {
+                m->lock();
+                m->unlock();
+            });
+            // No way to see the waiter blocked; given too little time, the case passes anyway.
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            EXPECT_TRUE(child_gets_through([&] {
+                m.reset();
+                return true;
+            }));
+        });
+        waiter.join();
+    }
+}
+#endif
+
+TEST(CopyableMutex, ALockTheChildDestroysWithoutTakingItDoesNotBlock)
+{
+#if IOV2_TEST_LINUX_GLIBC || IOV2_TEST_MACOS
+    {
+        SCOPED_TRACE("std::shared_mutex, held shared");
+        check_destroyed_in_the_child<copyable_mutex<std::shared_mutex>>(
+            [](auto& x) { x.lock_shared(); }, [](auto& x) { x.unlock_shared(); });
+    }
+    {
+        SCOPED_TRACE("std::timed_mutex");
+        check_destroyed_in_the_child<copyable_mutex<std::timed_mutex>>(
+            [](auto& x) { x.lock(); }, [](auto& x) { x.unlock(); });
+    }
+    {
+        SCOPED_TRACE("std::mutex");
+        check_destroyed_in_the_child<copyable_mutex<std::mutex>>(
+            [](auto& x) { x.lock(); }, [](auto& x) { x.unlock(); });
+    }
 #else
     GTEST_SKIP() << "needs fork()";
 #endif

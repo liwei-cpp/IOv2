@@ -59,6 +59,13 @@
 
 #### 修复
 
+- `copyable_mutex` 在 fork 出的子进程里没加过锁就析构时不再永久阻塞。此前只有加锁时才把 fork 时
+  别的线程持有的锁原地重建，析构则直接销毁子进程从父进程复制来的旧状态：libc++ 的
+  `std::shared_mutex`、`std::timed_mutex` 内含条件变量，fork 时若有线程在等这把锁，glibc 的
+  `pthread_cond_destroy` 会一直等那个子进程里并不存在的等待者。多线程程序 fork 后 `exec` 失败、
+  子进程 `exit()` 时的静态析构即是这一形态。现在析构前先做与加锁相同的检查。libstdc++（其
+  `shared_mutex` 是 pthread 读写锁）、macOS 与库内的实例（只用 `std::mutex`、
+  `std::recursive_mutex`）都不曾受影响。
 - 自移动赋值（`x = std::move(x)`）不再改变 IOv2 的对象。此前 12 个类型的移动赋值是默认生成的，
   自移动经标准库容器的移动赋值清空状态：`prefix_tree` 在 libc++ 上整棵树被清空，并以大小 0 归还
   桶数组（[llvm/llvm-project#250386](https://github.com/llvm/llvm-project/issues/250386)）；
@@ -733,6 +740,15 @@ have no release line of their own.
 
 #### Fixed
 
+- A `copyable_mutex` that the child of a `fork()` destroys without having locked it no longer
+  blocks forever. Only locking rebuilt a lock another thread held at the fork; the destructor
+  destroyed the state the child had copied from its parent as it was. libc++'s
+  `std::shared_mutex` and `std::timed_mutex` hold condition variables, and if some thread was
+  waiting on the lock at the fork, glibc's `pthread_cond_destroy` waited for that waiter, which
+  the child does not have. The static destructors a child runs on `exit()` after a failed
+  `exec` in a multithreaded program came this way. The destructor now makes the same check as
+  a lock first. libstdc++ (whose `shared_mutex` is a pthread rwlock), macOS and the library's
+  own instances (`std::mutex` and `std::recursive_mutex` only) were never affected.
 - A self-move-assignment (`x = std::move(x)`) no longer changes an IOv2 object. The move
   assignment of 12 types was defaulted, and a self-move emptied their state through a
   standard library container's move assignment: on libc++ `prefix_tree` lost the whole tree
