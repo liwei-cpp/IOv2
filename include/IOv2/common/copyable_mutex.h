@@ -364,13 +364,8 @@ public:
     // is rebuilt first, as the first lock would; should that throw, it is destroyed as it is.
     ~copyable_mutex()
     {
-        try
-        {
-            refresh_after_fork();
-        }
-        catch (...)
-        {
-        }
+        try { refresh_after_fork(); }
+        catch (...) {} // NOLINT(bugprone-empty-catch)
     }
 
     void lock()     { refresh_after_fork(); m_mutex.lock(); }
