@@ -37,6 +37,14 @@
 #include <xlocale.h>
 #endif
 
+#if IOV2_TEST_WINDOWS
+#include <ctime>
+#include <cwchar>
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>   // WideCharToMultiByte, to narrow as the CRT does
+#endif
+
 using namespace IOv2;
 
 TEST(ClocaleWrapper, NothrowTraits)
@@ -739,6 +747,59 @@ TEST(ClocaleWrapperWindows, ASimpleNameSetForSomeCategoriesOnlyIsRefused)
     EXPECT_EQ(clocale_wrapper("English_United States.1252").ctype_name(), "English_United States.1252");
 #else
     GTEST_SKIP() << "the CRT's locale names";
+#endif
+}
+
+// No CRT function reports LC_TIME's code page, and LC_CTYPE, which the backend asks instead,
+// refuses code pages LC_TIME takes (Windows: 10001, 50220, 52936, 55000, 57006; Wine: 10001
+// only), so a composite name can give LC_TIME one. Its code page is the one the CRT reads
+// back, the one strftime narrows the time names with.
+TEST(ClocaleWrapperWindows, LcTimesCodePageIsTheOneTheCrtGoesBy)
+{
+#if IOV2_TEST_WINDOWS
+    int built = 0;
+    for (const unsigned int cp : {10001U, 50220U, 52936U, 55000U, 57006U})
+    {
+        SCOPED_TRACE(cp);
+        const std::string name = "LC_COLLATE=German_Germany.1252;LC_CTYPE=German_Germany.1252;"
+                                 "LC_MONETARY=German_Germany.1252;LC_NUMERIC=German_Germany.1252;"
+                                 "LC_TIME=German_Germany." + std::to_string(cp);
+        std::optional<clocale_wrapper> loc;
+        try
+        {
+            loc.emplace(name);
+        }
+        catch (const io_error&)
+        {
+            continue;   // LC_TIME refuses it too: Wine installs few code pages
+        }
+        ++built;
+        EXPECT_EQ(loc->handle()->ctype_cp, 1252U);
+        EXPECT_EQ(loc->handle()->time_cp, cp);
+
+        std::thread t([&] {
+            const clocale_user user(*loc);
+            std::tm march{};
+            march.tm_mon = 2;
+            march.tm_mday = 1;
+            march.tm_year = 126;
+            char narrow[64];
+            wchar_t wide[64];
+            const std::size_t n = std::strftime(narrow, sizeof narrow, "%B", &march);
+            const std::size_t w = std::wcsftime(wide, std::size(wide), L"%B", &march);
+            ASSERT_GT(w, 0U);
+            if (n == 0)
+                return;   // 52936 and 55000: the CRT's own strftime gives nothing
+            char by_time_cp[64];
+            const int m = WideCharToMultiByte(loc->handle()->time_cp, 0, wide, static_cast<int>(w),
+                                              by_time_cp, static_cast<int>(sizeof by_time_cp), nullptr, nullptr);
+            EXPECT_EQ(std::string(narrow, n), std::string(by_time_cp, m > 0 ? static_cast<std::size_t>(m) : 0));
+        });
+        t.join();
+    }
+    EXPECT_GT(built, 0);   // 10001 on Windows and on Wine
+#else
+    GTEST_SKIP() << "the CRT's composite locale names";
 #endif
 }
 

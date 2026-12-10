@@ -123,7 +123,8 @@ struct windows_clocale
     std::wstring time_bcp47;      // LC_TIME's, likewise
     unsigned int ctype_cp = 0;    // LC_CTYPE's code page; 0 for "C"
     unsigned int collate_cp = 0;  // LC_COLLATE's code page; 0 for "C"
-    unsigned int time_cp = 0;     // LC_TIME's code page; 0 for "C"
+    unsigned int time_cp = 0;     // LC_TIME's code page; 0 for "C". LC_CTYPE's for a name that
+                                  // LC_CTYPE refuses and whose read-back ends in no code page
 };
 
 using clocale_handle = windows_clocale*;
@@ -216,6 +217,36 @@ using windows_clocale_ptr = std::unique_ptr<windows_clocale, windows_clocale_del
 inline bool clocale_is_composite(std::wstring_view name) noexcept
 {
     return name.starts_with(L"LC_");
+}
+
+// The code page at the end of a name the CRT reads back for one category: "German_Germany.10001"
+// gives 10001, a ".utf8" or ".utf-8" ending 65001. Nothing for a name with none, such as a
+// BCP-47 one ("de-DE"), which has its locale's ANSI code page.
+inline std::optional<unsigned int> clocale_code_page_of(std::wstring_view name) noexcept
+{
+    const std::size_t dot = name.rfind(L'.');
+    if (dot == std::wstring_view::npos)
+        return std::nullopt;
+    const std::wstring_view tail = name.substr(dot + 1);
+    const auto is = [tail](std::wstring_view lower) {
+        return std::ranges::equal(tail, lower, [](wchar_t c, wchar_t l) {
+            return (c >= L'A' && c <= L'Z' ? static_cast<wchar_t>(c - L'A' + L'a') : c) == l;
+        });
+    };
+    if (is(L"utf8") || is(L"utf-8"))
+        return 65001U;
+    if (tail.empty() || tail.size() > 5)
+        return std::nullopt;
+    unsigned int cp = 0;
+    for (const wchar_t c : tail)
+    {
+        if (c < L'0' || c > L'9')
+            return std::nullopt;
+        cp = cp * 10 + static_cast<unsigned int>(c - L'0');
+    }
+    if (cp == 0 || cp > 65535U)
+        return std::nullopt;
+    return cp;
 }
 
 // Whether name, if it is a composite one ("LC_COLLATE=...;LC_CTYPE=..."), gives each of the
@@ -398,8 +429,13 @@ inline clocale_handle clocale_create(const char* name)
                 if (queried == nullptr)
                     throw std::bad_alloc();
                 const std::wstring time_name = queried;   // copied before setlocale reuses the buffer
-                res->time_cp = _wsetlocale(LC_CTYPE, time_name.c_str()) ? ___lc_codepage_func()
-                                                                        : res->ctype_cp;
+                // LC_CTYPE refuses code pages LC_TIME takes (10001, 50220, 52936, 55000, 57006, ...).
+                // The name read back ends in the code page the CRT went by, the one strftime
+                // narrows with; only a name without one gets LC_CTYPE's.
+                if (_wsetlocale(LC_CTYPE, time_name.c_str()))
+                    res->time_cp = ___lc_codepage_func();
+                else
+                    res->time_cp = clocale_code_page_of(time_name).value_or(res->ctype_cp);
             }
         }
     }
