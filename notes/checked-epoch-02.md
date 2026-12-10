@@ -978,3 +978,99 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 
     同时更正笔记里过时或不准的说法：条目 32（nothrow 只在 libstdc++ 新 ABI 等上成立）、条目 33 与 46（工作表已换成单链表）、
     条目 62（重复类别两次都改变该类别时 UCRT 崩溃）、条目 76（只在 Wine 下复现）。
+
+---
+
+## 第五轮（2026-12-09，基于 `fc7edb4a`）：`common/`
+
+六名审查员分文件并行，方法同第三轮，另按任务要求把各轮「未覆盖」当待办做；真机探针分支 `probe/r5-realmachine`（run 48446727399、
+48447167977，分支用完已删）。确认问题 5 条、存疑 5 条（D S-2 真机后转为无问题），报告在仓库根目录 `issues.md`，已处理的移入本节后即
+从报告中删去，全部处理完后报告随之删除。问题 1 见条目 91，修在 PR #629；问题 2 见条目 92，修在 PR #630。
+
+### 已修复
+
+91. **子进程里没加过锁就析构 `copyable_mutex`，libc++ 的 `shared_mutex`、`timed_mutex` 永久阻塞**（问题 1）：过期检查只在加锁的入口做，
+    析构是默认的，直接销毁子进程从父进程复制来的状态。fork 时一个线程持锁、另一个线程阻塞在 `lock()` 里，锁的内存里便记着读者计数、
+    "写者进场"标志与条件变量上的等待者；libc++ 的这两种锁内含 `condition_variable`，`~condition_variable` 调 glibc（2.25 起）的
+    `pthread_cond_destroy`，它要等登记的等待者离开，而那个线程不在子进程里，于是永远等下去，父进程的 `waitpid` 随之挂住。类注释举的
+    "fork 后 `exec` 失败、报错、`exit()`"正是触发形态（静态析构）。卡住时的栈：`pthread_cond_destroy` ← `~condition_variable` ←
+    `copyable_mutex<shared_mutex>::~copyable_mutex`。libstdc++ 的 `shared_mutex` 是 pthread 读写锁，销毁不等待；`std::mutex`、
+    `std::recursive_mutex` 没有条件变量，库内实例只用这两种，均不受影响；macOS 真机（macos-latest，Apple clang 21）六个场景都不挂，
+    只剩"销毁被持有的 mutex"的形式 UB。改为析构先调 `refresh_after_fork()`，过期就像第一次加锁那样原地重建再销毁；重建抛出时照旧销毁，
+    以 `catch (...) {} // NOLINT(bugprone-empty-catch)` 吞掉（第一版用多行空 catch，clang-tidy 两个作业以 `bugprone-empty-catch` 报错，
+    第二个提交照库内其余析构的写法改）。不在子进程里时只多快路径的三次读。类注释（中、英）补一句，CHANGELOG 修复一节记一条。用例
+    `CopyableMutex.ALockTheChildDestroysWithoutTakingItDoesNotBlock`：一个线程持锁、另一个线程等在 `lock()`（等 100 ms，看不到它已阻塞，
+    时间不够时用例照样通过）、fork、子进程析构，覆盖 `shared_mutex`（持读锁）、`timed_mutex`、`mutex`。本机 libc++ 23.1.6（glibc 2.44，
+    googletest 手工编译，`-DGTEST_HAS_CXXABI_H_=0`）上改前的头文件 `shared_mutex`、`timed_mutex` 两项失败、`mutex` 通过，改后 18 条全过，
+    ASan/UBSan 同；g++ 16、clang 23（libstdc++）`common` 的 4 个 ctest 目标通过。CI 没有 Linux + libc++ 作业，CI 上这条用例对改前的
+    头文件也通过，回归只在 Linux libc++ 构建里抓得到。
+
+92. **Windows：复合名的 LC_TIME 用了 LC_CTYPE 不接受的代码页时，`time_cp` 退成 `ctype_cp`，`timeio<char>` 按错的代码页窄化**（问题 2）：
+    UCRT 没有报 LC_TIME 代码页的 `___lc_*_func`，后端把 LC_CTYPE 临时设成 LC_TIME 的读回名再读 `___lc_codepage_func()`；LC_CTYPE 拒绝时
+    退回 `ctype_cp`。条目 61 列的 14 个 LC_CTYPE 不接受的代码页里，LC_TIME 接受一部分：真机（两种 Windows × `/MT`、`/MD`）上 10001、
+    50220、52936、55000、57006 都接受，Wine 只接受 10001。于是 `"LC_COLLATE=German_Germany.1252;…;LC_TIME=German_Germany.10001"` 通过复合名
+    检查（逐类别设置），`time_cp` 却是 1252，`timeio_backend.h` 的 `timeio_narrow` 按它窄化月名、星期名、AM/PM 与格式串，与 CRT 自己的
+    `strftime` 不同（真机 10001 下 CRT 给 `Marz`，即 `WideCharToMultiByte(10001)` 的结果，IOv2 给 `M\xE4rz`）。条目 61 当时把"读不回时退回
+    `ctype_cp`"归于 quc，这一触发没有记；构造函数文档只把派生信息出错归于 CRT 内部分配失败。改为 LC_CTYPE 拒绝时从读回名末尾取代码页
+    （新增 `clocale_code_page_of`：最后一个 `.` 之后全是数字且在 1–65535 内即取，`utf8`/`utf-8` 不分大小写取 65001，`noexcept`、不分配），
+    读回名不带代码页（BCP-47 名，用其默认 ANSI 代码页，LC_CTYPE 本就接受）才仍取 `ctype_cp`，写进 `time_cp` 的成员注释。读回名可信：
+    它是 CRT 按实际采用的代码页拼出的（Wine 下核过：`German` 读回 `German_Germany.1252`、`.10001` 读回
+    `Chinese (Simplified)_China.10001`、`de-DE` 原样），`strftime` 窄化用的也是这个代码页。`timeio_narrow` 以 `dwFlags = 0` 调
+    `WideCharToMultiByte`，对 50220、52936 这类要求标志为 0 的代码页也合法，转换失败返回空串（真机上 CRT 的 `strftime` 在 52936、55000 下
+    输出也为空）。考虑过而不用：读 UCRT 内部 `__crt_locale_data` 的 `lc_time_cp`（非公开布局），`GetLocaleInfoEx` 的默认 ANSI 代码页（无视
+    名字里显式的代码页）。方案阶段曾以为 quc 那种 CRT 读不回的名字也会因此取得代码页，Wine 下核实后端用的宽读回名 LC_CTYPE 本就接受，
+    与此无关，未写进注释与 CHANGELOG。用例 `ClocaleWrapperWindows.LcTimesCodePageIsTheOneTheCrtGoesBy`：LC_TIME 依次取上面五个代码页、
+    其余四类 `German_Germany.1252`，构造得出的断言 `time_cp == cp`，并在守卫里比较 CRT `strftime("%B")` 与按 `time_cp` 窄化的 `wcsftime`
+    结果（CRT 输出为空的 52936、55000 跳过这一项）；构造抛 `io_error` 的跳过，至少 10001 须构造得出。clang-cl + xwin `/MT` + Wine：改前的
+    头文件 `time_cp` 断言与 `strftime` 断言都失败，改后通过，`common` 套件 133 条通过（另 4 条为 Wine 的 `.utf8` 已知问题，改前同样）；
+    g++ 16、clang 23 上 129 条通过；clang-tidy 23 以 xwin 头文件按 CI 的检查项查这个头文件无报告（放进一个空 catch 作阳性对照，报出）。
+    其余四个代码页只在 CI 的 Windows 作业（真机）上覆盖。CHANGELOG 修复一节记一条。
+
+---
+
+## 本清单未覆盖的范围
+
+第五轮（2026-12-09，基于 `fc7edb4a`，报告在仓库根目录 `issues.md`）结束时留下的待办，供下一轮接手；做完的项从这里删去。
+第二轮、第三轮「未覆盖」小节里的旧项仍有效，第五轮对它们的推进见 `issues.md`「待办线索处理情况」。
+
+**需真机**（第五轮的真机探针已全部跑过，见 `issues.md`「真机结果」；下面是由此新生的项）
+
+- `issues.md` 问题 5（UCRT 对某些名字以无效参数终止进程）的确切边界：同样"点后 16 个字符"，`de-DE.`、`Ewe_Togo.`、`Lao_Laos.`、`lqo.`
+  开头终止，`German_Germany.`、`Z.` 开头与全数字代码页不终止，取决于语言部分走的解析路径。修复若按"点后 ≥16 一律拒绝"做，只需在真机上
+  确认 15 个字符的各族名字都不终止；若想更精确，需有 UCRT 源码的环境核对（推测为 16 宽字符的代码页缓冲区）。还没扫过的：语言、国家
+  部分本身很长（第五轮只试了 63–100 个字符的 `a…_Germany`、`German_b…`，Wine 上拒绝，真机上未终止）、多个 `.`、`@` 修饰符、非 ASCII。
+  Wine 不复现，探针只能上真机（`.review/tmp/R5/shape.cpp` 为起点）。
+- 条目 92 只试了 10001、50220、52936、55000、57006 五个代码页：条目 61 列的其余九个（50221、50222、50225、50227、50229、55001–55004）
+  LC_TIME 是否接受、接受时 `time_cp` 与 CRT 是否一致未查（修法不依赖具体代码页，解析的是读回名）。52936、55000 下 CRT 的 `strftime`
+  输出为空，IOv2 按 `WideCharToMultiByte` 得到非空的字节，两者在这里并不一致，属 CRT 自身的行为，未深究。
+- MSVC STL 上 `stamp_input_iterator` 的 ichannel 特化自移动只在 `/MTd` 调试迭代器下跑过，真机可加 `/fsanitize=address` 复跑
+  `.review/tmp/B/p1_move.cpp`。
+
+**本机可做、未做**
+
+- CI 没有 Linux + libc++ 的作业：条目 91 的用例只在那种构建里对改前的代码失败（libstdc++ 与 macOS 上都不挂），CI 上锁不住回归。
+  是否加作业（Debian/Ubuntu 的 `libc++-dev` + `clang++ -stdlib=libc++`，至少跑 `test_common`）待维护者决定。
+- 条目 80 的"channel 版 `max_match` 第一次压回成功、第二次抛出时报告位仍为真"仍只是读码：抛出后调用方迭代器副本的 `saw_eof`/哨兵比较
+  没有实测，要在 io 层流级提取上注入。
+- `clocale_widen_name` 以 `MB_ERR_INVALID_CHARS` 调 `MultiByteToWideChar`，而 57002–57005、57007–57011（及 50220–50229 中 LC_CTYPE
+  接受的）代码页要求 dwFlags 为 0：这些代码页能否作线程 LC_CTYPE 未查（Wine 未装）；若能，该线程里非 ASCII 名字会因
+  `ERROR_INVALID_FLAGS` 抛 `io_error`。
+- UCRT 复合名差分 fuzz 只覆盖"语言_国家.代码页,修饰符"加 BCP-47 后缀、长度 <131；多个 `.`、多个 `,`、`@` 修饰符等形状可在真机版里扩展。
+- MSVC `/MT` release 下，`8657834a^` 头文件的 NaN 键探针（`.review/tmp/C/p3b_nan_old.cpp`）与当前头文件的重入探针（`p4_reenter.cpp`）在
+  Wine 下挂起而非崩溃，原因未查；若存疑 C S-2、C S-3 被采纳，可用 `/MTd` 或真机看清症状。
+- 共享库模式：真正构建 `libiov2.so` 后核对 `sing_temp<…>` 单例与 `copyable_mutex_fork_state` 的符号可见性；第五轮只用相同编译开关编出的
+  插件代证。
+- gVisor 等沙箱对 `MADV_WIPEONFORK` 的支持：若"接受但子进程不清零"且又拒绝 `madvise(-1)`，子进程会被当成父进程（退回条目 71 修前的行为）；
+  本机无环境。
+
+**方法提示**
+
+- 本机未装 libc++：第五轮 `dnf download` 了 Fedora 45 的 libcxx/libcxxabi 23.1.6 解包使用（`.review/tmp/A/libcxx/root/`，编译封装
+  `.review/tmp/A/cxx.sh`）；链接须用 RPATH（`-Wl,--disable-new-dtags`），RUNPATH 不传给 libc++.so 对 libc++abi 的依赖。
+- clang-cl + xwin 单文件编译要 `/winsysroot ~/.cache/xwin`，单给 `/imsvc` 找不到 `<concepts>`（`.review/tmp/A/clcl.sh`）。修前对照编译时，
+  旧头文件的 `/I` 必须排在仓库 include 之前。
+- Wine 与真机在 UCRT 名字解析上可以不同：问题 5 的终止形状 Wine 上一个都不复现（同一份静态 UCRT 代码，Wine 的 kernel32 更早拒绝），
+  涉及"CRT 对某名字是否终止"的结论必须上真机，Wine fuzz 的 0 崩溃不能当作真机无问题。
+- Wine 11 的 NLS 已把 quc 的英文名写作 `Kʼicheʼ`，"CRT 报出读不回的窄名字"在本机 `/MT` + Wine 就能复现（`.review/tmp/D/p6_quc.cpp`）；
+  quc 作用户缺省仍只能在真机上用 `Set-Culture` 造。
+- `.review/` 不受版本控制，下一轮开始前若已清理，探针按 `issues.md` 与本节的描述重写。

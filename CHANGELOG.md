@@ -59,6 +59,11 @@
 
 #### 修复
 
+- Windows 上，复合 locale 名的 `LC_TIME` 若用了 `LC_CTYPE` 不接受的代码页（如
+  `"LC_TIME=German_Germany.10001;…"`；真机上 10001、50220、52936、55000、57006 等），`timeio<char>`
+  不再按 `LC_CTYPE` 的代码页窄化月名、星期名与格式串。UCRT 不报 `LC_TIME` 的代码页，后端借
+  `LC_CTYPE` 去量，`LC_CTYPE` 拒绝时便退回它自己的代码页，与 CRT 自己的 `strftime` 输出的字节不同。
+  现在改取 CRT 读回的 `LC_TIME` 名字末尾的代码页，只有读回名不带代码页时才仍取 `LC_CTYPE` 的。
 - `copyable_mutex` 在 fork 出的子进程里没加过锁就析构时不再永久阻塞。此前只有加锁时才把 fork 时
   别的线程持有的锁原地重建，析构则直接销毁子进程从父进程复制来的旧状态：libc++ 的
   `std::shared_mutex`、`std::timed_mutex` 内含条件变量，fork 时若有线程在等这把锁，glibc 的
@@ -740,6 +745,14 @@ have no release line of their own.
 
 #### Fixed
 
+- On Windows, when a composite locale name gives `LC_TIME` a code page that `LC_CTYPE` refuses
+  (`"LC_TIME=German_Germany.10001;…"`; on Windows 10001, 50220, 52936, 55000, 57006 and others),
+  `timeio<char>` no longer narrows month and day names and formats with `LC_CTYPE`'s code page.
+  The UCRT reports no code page for `LC_TIME`, so the backend measures it through `LC_CTYPE`,
+  and when `LC_CTYPE` refused the name it fell back to `LC_CTYPE`'s own: the bytes differed
+  from what the CRT's own `strftime` gives. The code page now comes from the end of the name
+  the CRT reads back for `LC_TIME`; only a read-back name without a code page still takes
+  `LC_CTYPE`'s.
 - A `copyable_mutex` that the child of a `fork()` destroys without having locked it no longer
   blocks forever. Only locking rebuilt a lock another thread held at the fork; the destructor
   destroyed the state the child had copied from its parent as it was. libc++'s
