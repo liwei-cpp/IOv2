@@ -261,7 +261,9 @@ namespace IOv2
  * **跨 `fork()` 可用**（POSIX）：`fork()` 只把调用它的线程带进子进程，别的线程持有的锁在
  * 子进程里永远不会释放——裸用 `std::mutex` 时，子进程一加锁就永久阻塞，例如多线程程序
  * fork 后 `exec` 失败、往 `cerr` 报错。本类在子进程里第一次加锁时把这样的锁原地重建成未加锁
- * 状态，此后照常使用；在比 IOv2 更早登记的 `pthread_atfork` 子进程回调里加锁也是如此（只有一种
+ * 状态，此后照常使用；子进程里没加过锁就析构时也先重建（否则 fork 时有线程在等的 libc++
+ * `std::shared_mutex`、`std::timed_mutex` 析构时会永久等待已不存在的线程，例如子进程 `exit()`
+ * 时的静态析构）；在比 IOv2 更早登记的 `pthread_atfork` 子进程回调里加锁也是如此（只有一种
  * 例外：Linux 内核早于 4.14、fork 进另一个 PID 命名空间、子进程号又恰与父进程相同时，这样的回调
  * 里加锁不受保护）。这一切靠程序启动时登记的 `pthread_atfork` 回调；登记失败时本类不报错，此后
  * fork 出的子进程里与裸用 `TMutex` 相同。glibc 只在内存不足时登记失败；macOS 的登记表有上限
@@ -310,7 +312,11 @@ namespace IOv2
  * so a lock another thread held is never released there -- with a bare `std::mutex` the
  * child blocks forever on its first lock, say when a multithreaded program forks, `exec`
  * fails, and the child reports it on `cerr`. This class rebuilds such a lock, unlocked, in
- * place on the child's first lock, and it is used as usual from then on; so it is, too, when
+ * place on the child's first lock, and it is used as usual from then on; one the child
+ * destroys without locking is rebuilt first as well (a libc++ `std::shared_mutex` or
+ * `std::timed_mutex` some thread was waiting on at the fork would otherwise wait forever, as
+ * it is destroyed, for a thread that did not come along -- in the static destructors the
+ * child runs on `exit()`, say); so it is, too, when
  * the lock is taken in a `pthread_atfork` child handler registered before IOv2's (with one
  * exception: on a Linux kernel older than 4.14, a fork into another PID namespace that gives
  * the child its parent's process id leaves a lock in such a handler unprotected). All this
@@ -352,7 +358,20 @@ public:
     copyable_mutex(copyable_mutex&&) noexcept : copyable_mutex() {}
     copyable_mutex& operator=(copyable_mutex&&) noexcept { return *this; }
 
-    ~copyable_mutex() = default;
+    // A child of fork() may destroy a lock it never took, still held or waited on by threads
+    // that did not come along; destroying that as it is can block forever (libc++'s
+    // shared_mutex and timed_mutex wait in pthread_cond_destroy for waiters that are gone). It
+    // is rebuilt first, as the first lock would; should that throw, it is destroyed as it is.
+    ~copyable_mutex()
+    {
+        try
+        {
+            refresh_after_fork();
+        }
+        catch (...)
+        {
+        }
+    }
 
     void lock()     { refresh_after_fork(); m_mutex.lock(); }
     void unlock()   { m_mutex.unlock(); }
