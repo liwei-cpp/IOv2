@@ -311,13 +311,19 @@ private:
     // them. Reserved while empty, the map never rehashes again: an insert follows its eviction,
     // so the map holds at most Capacity items, and its buckets only grow, or move with the items.
     // A clear() or a copy added later must keep that. The comparison is taken as the map takes it,
-    // through std::equal_to, whose conversion of the result to bool may throw on its own.
+    // through std::equal_to, whose conversion of the result to bool may throw on its own. That
+    // conversion is a copy-initialization (`return a == b;`, the MSVC STL's _Fake_copy_init<bool>),
+    // where an explicit operator bool does not count, so a result with a nothrow explicit one and
+    // a throwing implicit one (to int, say) throws there. Both conversions are asked, and either
+    // that may throw reserves.
     // A cache past reserve_limit grows its map as it fills; roll_back_insert() covers it.
     void reserve_if_hash_may_throw()
     {
+        using eq_result = decltype(std::declval<const TK&>() == std::declval<const TK&>());
         if constexpr (Capacity <= reserve_limit &&
                       (!std::is_nothrow_invocable_v<const typename map_type::hasher&, const TK&> ||
-                       !noexcept(static_cast<bool>(std::declval<const TK&>() == std::declval<const TK&>()))))
+                       !noexcept(static_cast<bool>(std::declval<const TK&>() == std::declval<const TK&>())) ||
+                       !std::is_nothrow_convertible_v<eq_result, bool>))
         {
             if (m_cache_map.empty())
                 m_cache_map.reserve(Capacity);

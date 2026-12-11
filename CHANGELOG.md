@@ -59,6 +59,10 @@
 
 #### 修复
 
+- MSVC STL 上，键的 `==` 返回的类型若有不抛的 `explicit operator bool` 和一个可能抛出的隐式转换（如 `operator int`），
+  `lru_cache` 不再把比较判为不抛。判断原先按 `static_cast<bool>` 的直接初始化，explicit 的那个胜出；`std::equal_to`
+  却按 `return a == b;` 的复制初始化转换，走隐式那个，在哈希表扩容中抛出时清空整个缓存，违反 Capacity ≤ 65536 时不会
+  清空的承诺。现在两种转换都查，任一可能抛出就预留哈希桶。
 - Windows 上，复合 locale 名的 `LC_TIME` 若用了 `LC_CTYPE` 不接受的代码页（如
   `"LC_TIME=German_Germany.10001;…"`；真机上 10001、50220、52936、55000、57006 等），`timeio<char>`
   不再按 `LC_CTYPE` 的代码页窄化月名、星期名与格式串。UCRT 不报 `LC_TIME` 的代码页，后端借
@@ -745,6 +749,13 @@ have no release line of their own.
 
 #### Fixed
 
+- On the MSVC STL, `lru_cache` no longer takes a key's comparison for nothrow when its `==`
+  yields a type with a nothrow `explicit operator bool` and an implicit conversion that may
+  throw (`operator int`, say). It asked `static_cast<bool>`, a direct-initialization, where the
+  explicit one wins; `std::equal_to` converts by copy-initialization (`return a == b;`), which
+  takes the implicit one, and a throw there while the map grew emptied the whole cache, against
+  the promise that a Capacity up to 65536 never does. Both conversions are asked now, and
+  either that may throw reserves the buckets.
 - On Windows, when a composite locale name gives `LC_TIME` a code page that `LC_CTYPE` refuses
   (`"LC_TIME=German_Germany.10001;…"`; on Windows 10001, 50220, 52936, 55000, 57006 and others),
   `timeio<char>` no longer narrows month and day names and formats with `LC_CTYPE`'s code page.

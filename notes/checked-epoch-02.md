@@ -673,8 +673,10 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     （在真 Windows 的提交上限下复核问题 1）随之不再需要，已删去。
 69. **noexcept 判断不含 `==` 结果到 `bool` 的转换**（问题 11）：`std::equality_comparable` 只要求 `a == b` boolean-testable。
     `==` 本身 noexcept、返回类类型、其转换可能抛出时，条目 54 的条件判为不抛、不预留；MSVC STL 的 rehash 经 `std::equal_to`
-    比较，转换在里面抛出即清表，条目 54 的症状重现。条件改为 `noexcept(static_cast<bool>(a == b))`，与 MSVC 的
-    `_Nothrow_compare` 同口径，返回 `bool` 的 `==` 结果不变。libstdc++、libc++ 的 rehash 不调 `==`，不受影响。用例
+    比较，转换在里面抛出即清表，条目 54 的症状重现。条件改为 `noexcept(static_cast<bool>(a == b))`，返回 `bool` 的 `==`
+    结果不变。（第五轮更正：原写"与 MSVC 的 `_Nothrow_compare` 同口径"不对。`static_cast` 是直接初始化，explicit 的
+    `operator bool` 也算；MSVC 的 `equal_to` 是 `return a == b;`，noexcept 条件为 `_Fake_copy_init<bool>`，即复制初始化，
+    explicit 的不算。两者在"explicit 的不抛、隐式的会抛"的结果类型上分歧，见条目 94。）libstdc++、libc++ 的 rehash 不调 `==`，不受影响。用例
     `LruCacheFaultInjection.AConversionThrowingInARehashLosesNoKey`（新键类型 `ConvThrowingKey`，其余同条目 54 的两条）。xwin
     `/MT`（Wine）下改前的头文件失败、改后通过；g++、clang 改前改后都通过。cl.exe 前端后在真机上复核，见本轮「真机核实」。
 70. **MSVC STL：驱逐时 `==` 抛出即 `std::terminate`，回滚执行不到**（问题 2）：v2.0.0 起就有。MSVC STL 的
@@ -985,7 +987,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 
 六名审查员分文件并行，方法同第三轮，另按任务要求把各轮「未覆盖」当待办做；真机探针分支 `probe/r5-realmachine`（run 48446727399、
 48447167977，分支用完已删）。确认问题 5 条、存疑 5 条（D S-2 真机后转为无问题），报告在仓库根目录 `issues.md`，已处理的移入本节后即
-从报告中删去，全部处理完后报告随之删除。问题 1 见条目 91，修在 PR #629；问题 2 见条目 92，修在 PR #630。
+从报告中删去，全部处理完后报告随之删除。问题 1 见条目 91，修在 PR #629；问题 2 见条目 92，修在 PR #630；问题 3 见条目 94，修在 PR #632。
 
 ### 已修复
 
@@ -1025,6 +1027,23 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     头文件 `time_cp` 断言与 `strftime` 断言都失败，改后通过，`common` 套件 133 条通过（另 4 条为 Wine 的 `.utf8` 已知问题，改前同样）；
     g++ 16、clang 23 上 129 条通过；clang-tidy 23 以 xwin 头文件按 CI 的检查项查这个头文件无报告（放进一个空 catch 作阳性对照，报出）。
     其余四个代码页只在 CI 的 Windows 作业（真机）上覆盖。CHANGELOG 修复一节记一条。
+
+94. **`lru_cache` 的 noexcept 判断用直接初始化，MSVC STL 的 `std::equal_to` 用复制初始化**（问题 3）：条目 69 的条件
+    `noexcept(static_cast<bool>(a == b))` 是直接初始化，explicit 的 `operator bool` 参与并胜出；MSVC 的 `equal_to::operator()` 是
+    `return _Left == _Right;`，noexcept 条件为 `noexcept(_Fake_copy_init<bool>(_Left == _Right))`，复制初始化，只看非 explicit 的
+    转换。`==` 的结果类型有 `explicit operator bool() noexcept` 与一个可能抛出的隐式转换（如 `operator int()`，再经 int→bool）时，
+    缓存判为不抛、不预留，MSVC 的 rehash 走隐式那条，抛出即清表，`try_put` @note"Capacity ≤ 65536 不会清空"的承诺落空；这种类型
+    满足 `std::equality_comparable`（boolean-testable 只要求能隐式转成 `bool`）。库内两个实例（`std::string`、`msg_key`）的 `==`
+    返回 `bool`，触发不了。条件里再加一项 `!std::is_nothrow_convertible_v<decltype(a == b), bool>`（即复制初始化），两项都不抛才不
+    预留；`static_cast` 一项保留，任一条转换路径可能抛都预留（代价只是最多几百 KiB 的桶，且仅当比较可能抛）。审查员的修复版用只声明
+    的 `static bool as_bool(bool) noexcept` 判 `noexcept(as_bool(a == b))`，意思相同，改用标准库现成的特性。注释补写两种初始化的分别。
+    用例 `LruCacheFaultInjection.AnImplicitConversionThrowingInARehashLosesNoKey`（新键类型 `ImplicitConvThrowingKey`：`explicit
+    operator bool` 不抛、`operator int` 按次数抛，复用 `put_ninth_key_failing_each_call`；另以 `static_assert` 钉住两种转换在此分歧）。
+    clang-cl + xwin `/MT`（MSVC STL）+ Wine：改前的头文件这条失败、其余 22 条 `LruCache` 通过，改后 23 条全过，`common` 134 条通过（另
+    4 条为 Wine 的 `.utf8` 已知问题）；g++ 16、clang 23 上改前改后都通过（rehash 不调 `==`），`common` 130 条。clang-tidy 23 对
+    `lru_cache.h` 只报 :307 `std::size_t{1} << 16` 的 `bugprone-signed-bitwise`，main 上原样存在，CI 的 clang-tidy 作业不报。
+    真机（第五轮 run 48446727399）：审查员的修复版在 cl 19.52、19.44 × `/MT`、`/MD` 上改前 `runs-losing-keys=28`、改后 0。CHANGELOG
+    修复一节记一条。
 
 ---
 
