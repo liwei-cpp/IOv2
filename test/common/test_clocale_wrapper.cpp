@@ -821,6 +821,49 @@ TEST(ClocaleWrapperWindows, ANameNotStartingWithLcIsASimpleOne)
 #endif
 }
 
+// Only a name shaped as the CRT's own names are reaches the CRT: on Windows, not on Wine, the
+// UCRT ends the process for some others, such as 16 characters or more after the '.' behind
+// "de-DE" or "Ewe_Togo", a modifier counted. Here such names throw, or lose the modifier.
+TEST(ClocaleWrapperWindows, ANameShapedUnlikeTheCrtsOwnIsRefused)
+{
+#if IOV2_TEST_WINDOWS
+    const std::string composite = "LC_COLLATE=C;LC_CTYPE=C;LC_MONETARY=C;LC_NUMERIC=C;LC_TIME=";
+    for (const std::string& name : {"de-DE." + std::string(16, 'Z'), "Ewe_Togo." + std::string(16, 'Z'),
+                                    std::string("Lao_Laos.mfSqx0(LXJPOgiCrH0RK"),
+                                    std::string("QYt.NPnovrroTI9YLWqAtMvo~F_Liberia"),
+                                    std::string("German_Germany.123456"), std::string("German_Germany.0"),
+                                    std::string("German_Germany.65536"), std::string("German_Germany."),
+                                    std::string("German;Germany.1252"), std::string("German_Ger_many"),
+                                    std::string(65, 'a') + "_Germany.1252", "German_" + std::string(65, 'b'),
+                                    composite + "de-DE." + std::string(16, 'Z')})
+    {
+        SCOPED_TRACE(name);
+        EXPECT_THROW((void)clocale_wrapper(name), io_error);
+    }
+
+    // The modifier stays away from the CRT, whatever follows the ',': with it the first two
+    // end the process on Windows.
+    for (const std::string& name : {"Ewe_Togo.1252," + std::string(12, 'x'), "de-DE.utf8," + std::string(11, 'x')})
+    {
+        SCOPED_TRACE(name);
+        try
+        {
+            (void)clocale_wrapper(name);
+        }
+        catch (const io_error&)
+        {
+        }
+    }
+    EXPECT_EQ(clocale_wrapper("German_Germany.1252," + std::string(60, 'x')).ctype_name(), "German_Germany.1252");
+    EXPECT_EQ(clocale_wrapper("de-DE,x").ctype_name(), "de-DE");   // the CRT refuses it with the modifier
+    EXPECT_EQ(clocale_wrapper(composite + "German_Germany.1252," + std::string(20, 'x')).ctype_name(), "C");
+    EXPECT_NO_THROW((void)clocale_wrapper(".1252"));
+    EXPECT_NO_THROW((void)clocale_wrapper(".ACP"));
+#else
+    GTEST_SKIP() << "the CRT's locale names";
+#endif
+}
+
 // setlocale takes a category's name of any length when "," starts a modifier it ignores, but
 // the CRT's parser of composite names ends the process on a value of 131 characters or more.
 // The wrapper sets a composite name a category at a time and keeps the name the CRT reports.

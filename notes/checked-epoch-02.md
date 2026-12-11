@@ -985,7 +985,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 
 六名审查员分文件并行，方法同第三轮，另按任务要求把各轮「未覆盖」当待办做；真机探针分支 `probe/r5-realmachine`（run 48446727399、
 48447167977，分支用完已删）。确认问题 5 条、存疑 5 条（D S-2 真机后转为无问题），报告在仓库根目录 `issues.md`，已处理的移入本节后即
-从报告中删去，全部处理完后报告随之删除。问题 1 见条目 91，修在 PR #629；问题 2 见条目 92，修在 PR #630。
+从报告中删去，全部处理完后报告随之删除。问题 1 见条目 91，修在 PR #629；问题 2 见条目 92，修在 PR #630；问题 5 见条目 93，修在 PR #631。
 
 ### 已修复
 
@@ -1026,6 +1026,36 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     g++ 16、clang 23 上 129 条通过；clang-tidy 23 以 xwin 头文件按 CI 的检查项查这个头文件无报告（放进一个空 catch 作阳性对照，报出）。
     其余四个代码页只在 CI 的 Windows 作业（真机）上覆盖。CHANGELOG 修复一节记一条。
 
+93. **Windows：UCRT 对某些 locale 名以无效参数终止进程，IOv2 原样交给它**（问题 5）：真机上（Server 2022、2025，`/MT`、`/MD`；Wine
+    不复现，第二至四轮的 Wine fuzz 因此都没发现）UCRT 对一类名字不返回 NULL，而是 0xC0000409 终止进程，`try/catch` 拦不住：语言部分为
+    `de-DE`、`Ewe_Togo`、`Lao_Laos`、`lqo` 等时，点号之后（修饰符计在内）达 16 个字符即终止、15 个拒绝；`German_Germany.` 开头的同样
+    长度不终止。名字只从 `clocale_create`（简单名的 `_wsetlocale(LC_ALL, …)`、复合名经 `clocale_composite_name_ok` 逐类别设置）与
+    `clocale_readable_ctype_name` 的 `reads_back(given)` 进 CRT，此前只有条目 40、42、62 针对具体形态的拒绝。这已是"CRT 对用户给的名字
+    终止进程"的第四种形态（条目 40 非法字节、42 复合名长值、62 重复类别），每次照崩溃形态加一条拒绝，没有终点，形态又随语言部分的解析
+    路径而变，Wine 上还看不见。改为白名单：只把与 CRT 自己的名字同一形状的名字交给它（新增 `clocale_simple_name_core`，`noexcept`、
+    不分配，返回去掉修饰符的部分）：`""`、`"C"`、`语言[_国家][.代码页]`、`.代码页`；代码页 1–5 位数字（1–65535）或 `ACP`、`OCP`、
+    `utf8`、`utf-8`（ASCII 大小写无关，`utf8` 判断与条目 92 的 `clocale_code_page_of` 共用，比较提成 `clocale_ascii_iequals`）；语言、
+    国家各 1–64 个字符，限 ASCII 字母数字、空格、`-()'&` 与 U+00A0 起（除代理项、U+FFFE、U+FFFF）。第一个 `,` 起是修饰符，丢弃：剥掉
+    后点号之后至多 5 个字符，问题 5 的形态不可能出现，规则里不需要 16 这个数。`clocale_create` 检查简单名，`clocale_composite_name_ok`
+    检查每个类别的名字，`clocale_readable_ctype_name` 对简单名只试去掉修饰符的部分、复合名不再试（不会是 LC_CTYPE 的名字）。条目 40、42、
+    62 的处理都保留：它们管字节与复合名层面。构造函数文档（中、英）补一条 note，CHANGELOG 修复一节记一条。
+    方案阶段的取舍：Win32 没有检查 CRT 名字的接口，`IsValidLocaleName` 只认 BCP-47 名（真机上 CRT 接受的 3378 / 3572 个名字它只认
+    880 / 936 个）；`_set_thread_local_invalid_parameter_handler`、`_set_invalid_parameter_handler` 装空处理函数，真机上问题 5 的三种
+    形态与条目 42 的长值复合名照样终止（UCRT 内部直接 fastfail，不经处理函数），否决。语法的依据是真机探针（`.review/tmp/R5/grammar/`；
+    run 48597027708、48598228065，48595958708 是枚举写错的第一版，`LOCALE_ALL | LOCALE_ALTERNATE_SORTS` 合在一次调用里只返回 15 个排序
+    变体，只有随机 fuzz 部分可用）：枚举 887 / 943 个 locale 及其排序变体，拼出 BCP-47、`.utf8`、英文与缩写"语言_国家"、带默认 ANSI
+    代码页的名字共 3421 / 3615 个，CRT 接受的全部合语法，CRT 读回名 2299 / 2459 个也全部合语法；最长的语言、国家部分都是 38 个字符；
+    每个配置在语法内 fuzz 10 万个名字 × `LC_ALL`、`LC_TIME`，0 终止。逗号：真机上 `German_Germany` 系的名字 `,` 后一律当修饰符丢弃
+    （`German_Germany,xx.1252` 也读回 `German_Germany.1252`），BCP-47 名与 `Ewe_Togo` 带修饰符则拒绝；`de-DE,x` 现在按 `de-DE` 接受，比 CRT
+    宽，是库"`,` 开始修饰符"约定（用例 `ANameNotStartingWithLcIsASimpleOne`）的直接结果，写进了文档。有一个读回名带逗号：某个被接受的名字
+    CRT 读回为 `English_St Helena, Ascension, Tristan da Cunha.1252`，而这个名字 CRT 自己拒绝（逗号被当作修饰符起点），属条目 40、61 的
+    "报出却读不回"一类，走 `clocale_readable_ctype_name` 的现有退路，语法只管用户给的名字。用例
+    `ClocaleWrapperWindows.ANameShapedUnlikeTheCrtsOwnIsRefused`：问题 5 的形态、非法代码页（6 位、0、65536、空）、非法字符、65 个字符的
+    部分、复合名里的终止形态抛 `io_error`；带修饰符的终止形态（`Ewe_Togo.1252,` 加 12 个 x 等）只求不终止；长修饰符、`de-DE,x`、复合名值带
+    修饰符、`.1252`、`.ACP` 照常构造。clang-cl + xwin `/MT` + Wine：改前的头文件这条用例失败，改后通过；69 个测试程序全跑，
+    除这条外失败集合与改前完全相同（Wine 既有的 locale 失败），语法没误拒任何现有用例的名字；g++ 16、clang 23 `common` 129 条通过；
+    clang-tidy 23 以 xwin 头文件按 CI 的检查项查两个头文件无报告。"不终止"只在 CI 的 Windows 作业（真机）上验证得到。
+
 ---
 
 ## 本清单未覆盖的范围
@@ -1035,10 +1065,10 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 
 **需真机**（第五轮的真机探针已全部跑过，见 `issues.md`「真机结果」；下面是由此新生的项）
 
-- `issues.md` 问题 5（UCRT 对某些名字以无效参数终止进程）的确切边界：同样"点后 16 个字符"，`de-DE.`、`Ewe_Togo.`、`Lao_Laos.`、`lqo.`
-  开头终止，`German_Germany.`、`Z.` 开头与全数字代码页不终止，取决于语言部分走的解析路径。修复若按"点后 ≥16 一律拒绝"做，只需在真机上
-  确认 15 个字符的各族名字都不终止；若想更精确，需有 UCRT 源码的环境核对（推测为 16 宽字符的代码页缓冲区）。还没扫过的：语言、国家
-  部分本身很长（第五轮只试了 63–100 个字符的 `a…_Germany`、`German_b…`，Wine 上拒绝，真机上未终止）、多个 `.`、`@` 修饰符、非 ASCII。
+- 条目 93 的白名单语法：真机 fuzz 只覆盖 `LC_ALL`、`LC_TIME` 两个入口与每配置 10 万个名字，`LC_COLLATE`、`LC_MONETARY`、`LC_NUMERIC`
+  单类别未单独 fuzz（复合名逐类别设置会走到它们）；语法内长度只加密了 1–3、14–17、62–64。读回名为
+  `English_St Helena, Ascension, Tristan da Cunha.1252` 的是哪个输入名、经 IOv2 构造后 `ctype_name()` 能否交回本类，未查（探针没打印输入名）。
+  UCRT 终止的确切机制（推测为 16 宽字符的代码页缓冲区）没有源码定不下来，修法已不依赖它。
   Wine 不复现，探针只能上真机（`.review/tmp/R5/shape.cpp` 为起点）。
 - 条目 92 只试了 10001、50220、52936、55000、57006 五个代码页：条目 61 列的其余九个（50221、50222、50225、50227、50229、55001–55004）
   LC_TIME 是否接受、接受时 `time_cp` 与 CRT 是否一致未查（修法不依赖具体代码页，解析的是读回名）。52936、55000 下 CRT 的 `strftime`
