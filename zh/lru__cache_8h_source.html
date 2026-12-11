@@ -1,0 +1,331 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "https://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh">
+<head>
+<meta http-equiv="Content-Type" content="text/xhtml;charset=UTF-8"/>
+<meta http-equiv="X-UA-Compatible" content="IE=11"/>
+<meta name="generator" content="Doxygen 1.14.0"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>IOv2: include/IOv2/common/lru_cache.h 源文件</title>
+<link href="tabs.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="jquery.js"></script>
+<script type="text/javascript" src="dynsections.js"></script>
+<script type="text/javascript" src="clipboard.js"></script>
+<link href="navtree.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="navtreedata.js"></script>
+<script type="text/javascript" src="navtree.js"></script>
+<script type="text/javascript" src="cookie.js"></script>
+<link href="search/search.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="search/searchdata.js"></script>
+<script type="text/javascript" src="search/search.js"></script>
+<link href="doxygen.css" rel="stylesheet" type="text/css" />
+</head>
+<body>
+<div id="top"><!-- do not remove this div, it is closed by doxygen! -->
+<div id="titlearea">
+<table cellspacing="0" cellpadding="0">
+ <tbody>
+ <tr id="projectrow">
+  <td id="projectalign">
+   <div id="projectname">IOv2
+   </div>
+  </td>
+ </tr>
+ </tbody>
+</table>
+</div>
+<!-- end header part -->
+<!-- 制作者 Doxygen 1.14.0 -->
+<script type="text/javascript">
+var searchBox = new SearchBox("searchBox", "search/",'.html');
+</script>
+<script type="text/javascript">
+$(function() { codefold.init(); });
+</script>
+<script type="text/javascript" src="menudata.js"></script>
+<script type="text/javascript" src="menu.js"></script>
+<script type="text/javascript">
+$(function() {
+  initMenu('',true,false,'search.php','搜索',true);
+  $(function() { init_search(); });
+});
+</script>
+<div id="main-nav"></div>
+</div><!-- top -->
+<div id="side-nav" class="ui-resizable side-nav-resizable">
+  <div id="nav-tree">
+    <div id="nav-tree-contents">
+      <div id="nav-sync" class="sync"></div>
+    </div>
+  </div>
+  <div id="splitbar" style="-moz-user-select:none;" 
+       class="ui-resizable-handle">
+  </div>
+</div>
+<script type="text/javascript">
+$(function(){initNavTree('lru__cache_8h_source.html','',''); });
+</script>
+<div id="container">
+<div id="doc-content">
+<!-- window showing the filter options -->
+<div id="MSearchSelectWindow"
+     onmouseover="return searchBox.OnSearchSelectShow()"
+     onmouseout="return searchBox.OnSearchSelectHide()"
+     onkeydown="return searchBox.OnSearchSelectKey(event)">
+</div>
+
+<!-- iframe showing the search results (closed by default) -->
+<div id="MSearchResultsWindow">
+<div id="MSearchResults">
+<div class="SRPage">
+<div id="SRIndex">
+<div id="SRResults"></div>
+<div class="SRStatus" id="Loading">载入中...</div>
+<div class="SRStatus" id="Searching">搜索中...</div>
+<div class="SRStatus" id="NoMatches">未找到</div>
+</div>
+</div>
+</div>
+</div>
+
+<div class="header">
+  <div class="headertitle"><div class="title">lru_cache.h</div></div>
+</div><!--header-->
+<div class="contents">
+<a href="lru__cache_8h.html">浏览该文件的文档.</a><div class="fragment"><div class="line"><a id="l00001" name="l00001"></a><span class="lineno">    1</span><span class="comment">// SPDX-FileCopyrightText: 2026 liwei &lt;liwei.cpp@gmail.com&gt;</span></div>
+<div class="line"><a id="l00002" name="l00002"></a><span class="lineno">    2</span><span class="comment">// SPDX-License-Identifier: MIT</span></div>
+<div class="line"><a id="l00003" name="l00003"></a><span class="lineno">    3</span></div>
+<div class="line"><a id="l00013" name="l00013"></a><span class="lineno">   13</span> </div>
+<div class="line"><a id="l00014" name="l00014"></a><span class="lineno">   14</span><span class="preprocessor">#pragma once</span></div>
+<div class="line"><a id="l00015" name="l00015"></a><span class="lineno">   15</span><span class="preprocessor">#include &lt;<a class="code" href="metafunctions_8h.html">IOv2/common/metafunctions.h</a>&gt;</span></div>
+<div class="line"><a id="l00016" name="l00016"></a><span class="lineno">   16</span> </div>
+<div class="line"><a id="l00017" name="l00017"></a><span class="lineno">   17</span><span class="preprocessor">#include &lt;concepts&gt;</span></div>
+<div class="line"><a id="l00018" name="l00018"></a><span class="lineno">   18</span><span class="preprocessor">#include &lt;cstddef&gt;</span></div>
+<div class="line"><a id="l00019" name="l00019"></a><span class="lineno">   19</span><span class="preprocessor">#include &lt;list&gt;</span></div>
+<div class="line"><a id="l00020" name="l00020"></a><span class="lineno">   20</span><span class="preprocessor">#include &lt;optional&gt;</span></div>
+<div class="line"><a id="l00021" name="l00021"></a><span class="lineno">   21</span><span class="preprocessor">#include &lt;type_traits&gt;</span></div>
+<div class="line"><a id="l00022" name="l00022"></a><span class="lineno">   22</span><span class="preprocessor">#include &lt;unordered_map&gt;</span></div>
+<div class="line"><a id="l00023" name="l00023"></a><span class="lineno">   23</span><span class="preprocessor">#include &lt;utility&gt;</span></div>
+<div class="line"><a id="l00024" name="l00024"></a><span class="lineno">   24</span> </div>
+<div class="line"><a id="l00025" name="l00025"></a><span class="lineno">   25</span><span class="keyword">namespace </span><a class="code hl_namespace" href="namespaceIOv2.html">IOv2</a></div>
+<div class="line"><a id="l00026" name="l00026"></a><span class="lineno">   26</span>{</div>
+<div class="line"><a id="l00074" name="l00074"></a><span class="lineno">   74</span><span class="keyword">template</span> &lt;unordered_key TK, std::copy_constructible TV, std::<span class="keywordtype">size_t</span> Capacity&gt;</div>
+<div class="line"><a id="l00075" name="l00075"></a><span class="lineno">   75</span>    <span class="keyword">requires</span> std::copy_constructible&lt;TK&gt;  <span class="comment">// Key is stored twice: in the list and as the map key</span></div>
+<div class="foldopen" id="foldopen00076" data-start="{" data-end="};">
+<div class="line"><a id="l00076" name="l00076"></a><span class="lineno"><a class="line" href="classIOv2_1_1lru__cache.html">   76</a></span><span class="keyword">class </span><a class="code hl_function" href="classIOv2_1_1lru__cache.html#a0cde1d96f448583c5e743285927d3af6">lru_cache</a></div>
+<div class="line"><a id="l00077" name="l00077"></a><span class="lineno">   77</span>{</div>
+<div class="line"><a id="l00078" name="l00078"></a><span class="lineno">   78</span>    <span class="keyword">static_assert</span>(Capacity &gt; 0, <span class="stringliteral">&quot;Capacity must be greater than 0&quot;</span>);</div>
+<div class="line"><a id="l00079" name="l00079"></a><span class="lineno">   79</span> </div>
+<div class="line"><a id="l00080" name="l00080"></a><span class="lineno">   80</span>    <span class="keyword">using </span>list_type = std::list&lt;std::pair&lt;TK, TV&gt;&gt;;</div>
+<div class="line"><a id="l00081" name="l00081"></a><span class="lineno">   81</span>    <span class="keyword">using </span>map_type  = std::unordered_map&lt;TK, typename list_type::iterator&gt;;</div>
+<div class="line"><a id="l00082" name="l00082"></a><span class="lineno">   82</span> </div>
+<div class="line"><a id="l00083" name="l00083"></a><span class="lineno">   83</span><span class="keyword">public</span>:</div>
+<div class="line"><a id="l00084" name="l00084"></a><span class="lineno"><a class="line" href="classIOv2_1_1lru__cache.html#a9c6bc101928fbbb22e0cce2aa1e863ed">   84</a></span>    <span class="keyword">using </span><a class="code hl_typedef" href="classIOv2_1_1lru__cache.html#a9c6bc101928fbbb22e0cce2aa1e863ed">key_param_type</a> = std::conditional_t&lt;is_small_type_v&lt;TK&gt;, TK, <span class="keyword">const</span> TK&amp;&gt;;</div>
+<div class="line"><a id="l00085" name="l00085"></a><span class="lineno"><a class="line" href="classIOv2_1_1lru__cache.html#a00929fe7dceba8a3d7faf2fc7399c6af">   85</a></span>    <span class="keyword">using </span><a class="code hl_typedef" href="classIOv2_1_1lru__cache.html#a00929fe7dceba8a3d7faf2fc7399c6af">val_param_type</a> = std::conditional_t&lt;is_small_type_v&lt;TV&gt;, TV, <span class="keyword">const</span> TV&amp;&gt;;</div>
+<div class="line"><a id="l00086" name="l00086"></a><span class="lineno"><a class="line" href="classIOv2_1_1lru__cache.html#a17538b11bf2ed9be154006d32a7a9764">   86</a></span>    <span class="keyword">using </span><a class="code hl_typedef" href="classIOv2_1_1lru__cache.html#a17538b11bf2ed9be154006d32a7a9764">return_type</a> = std::conditional_t&lt;is_small_type_v&lt;TV&gt;, std::optional&lt;TV&gt;, <span class="keyword">const</span> TV*&gt;;</div>
+<div class="line"><a id="l00087" name="l00087"></a><span class="lineno">   87</span> </div>
+<div class="line"><a id="l00088" name="l00088"></a><span class="lineno"><a class="line" href="classIOv2_1_1lru__cache.html#a0cde1d96f448583c5e743285927d3af6">   88</a></span>    <a class="code hl_function" href="classIOv2_1_1lru__cache.html#a0cde1d96f448583c5e743285927d3af6">lru_cache</a>() = <span class="keywordflow">default</span>;</div>
+<div class="line"><a id="l00089" name="l00089"></a><span class="lineno"><a class="line" href="classIOv2_1_1lru__cache.html#acef43e19b83dae43fab56eb247590838">   89</a></span>    <a class="code hl_function" href="classIOv2_1_1lru__cache.html#acef43e19b83dae43fab56eb247590838">lru_cache</a>(<span class="keyword">const</span> <a class="code hl_function" href="classIOv2_1_1lru__cache.html#a0cde1d96f448583c5e743285927d3af6">lru_cache</a>&amp;) = <span class="keyword">delete</span>;</div>
+<div class="line"><a id="l00090" name="l00090"></a><span class="lineno"><a class="line" href="classIOv2_1_1lru__cache.html#ab13fc135a87ff59706a3b84678d371fa">   90</a></span>    <a class="code hl_function" href="classIOv2_1_1lru__cache.html#a0cde1d96f448583c5e743285927d3af6">lru_cache</a>&amp; <a class="code hl_function" href="classIOv2_1_1lru__cache.html#ab13fc135a87ff59706a3b84678d371fa">operator=</a>(<span class="keyword">const</span> <a class="code hl_function" href="classIOv2_1_1lru__cache.html#a0cde1d96f448583c5e743285927d3af6">lru_cache</a>&amp;) = <span class="keyword">delete</span>;</div>
+<div class="line"><a id="l00091" name="l00091"></a><span class="lineno">   91</span>    <span class="comment">// The members are built empty before val is touched: MSVC STL allocates in their default</span></div>
+<div class="line"><a id="l00092" name="l00092"></a><span class="lineno">   92</span>    <span class="comment">// constructors, and a failure there leaves val intact. Swapping then allocates nothing and</span></div>
+<div class="line"><a id="l00093" name="l00093"></a><span class="lineno">   93</span>    <span class="comment">// keeps the map&#39;s iterators into the list valid.</span></div>
+<div class="foldopen" id="foldopen00094" data-start="{" data-end="}">
+<div class="line"><a id="l00094" name="l00094"></a><span class="lineno"><a class="line" href="classIOv2_1_1lru__cache.html#ab58cc53015e76abf2ac24263c5413a62">   94</a></span>    <a class="code hl_function" href="classIOv2_1_1lru__cache.html#ab58cc53015e76abf2ac24263c5413a62">lru_cache</a>(<a class="code hl_function" href="classIOv2_1_1lru__cache.html#a0cde1d96f448583c5e743285927d3af6">lru_cache</a>&amp;&amp; val)</div>
+<div class="line"><a id="l00095" name="l00095"></a><span class="lineno">   95</span>        <span class="keyword">noexcept</span>(std::is_nothrow_default_constructible_v&lt;list_type&gt; &amp;&amp;</div>
+<div class="line"><a id="l00096" name="l00096"></a><span class="lineno">   96</span>                 std::is_nothrow_default_constructible_v&lt;map_type&gt; &amp;&amp;</div>
+<div class="line"><a id="l00097" name="l00097"></a><span class="lineno">   97</span>                 std::is_nothrow_swappable_v&lt;list_type&gt; &amp;&amp;</div>
+<div class="line"><a id="l00098" name="l00098"></a><span class="lineno">   98</span>                 std::is_nothrow_swappable_v&lt;map_type&gt;)</div>
+<div class="line"><a id="l00099" name="l00099"></a><span class="lineno">   99</span>    {</div>
+<div class="line"><a id="l00100" name="l00100"></a><span class="lineno">  100</span>        m_cache_map.swap(val.m_cache_map);</div>
+<div class="line"><a id="l00101" name="l00101"></a><span class="lineno">  101</span>        m_cache_list.swap(val.m_cache_list);</div>
+<div class="line"><a id="l00102" name="l00102"></a><span class="lineno">  102</span>    }</div>
+</div>
+<div class="line"><a id="l00103" name="l00103"></a><span class="lineno">  103</span> </div>
+<div class="line"><a id="l00104" name="l00104"></a><span class="lineno">  104</span>    <span class="comment">// Defaulted, a self-move on libstdc++ would empty the list and keep the map&#39;s iterators.</span></div>
+<div class="foldopen" id="foldopen00105" data-start="{" data-end="}">
+<div class="line"><a id="l00105" name="l00105"></a><span class="lineno"><a class="line" href="classIOv2_1_1lru__cache.html#aefa11c3089a1c544abaeef6be2fa9dee">  105</a></span>    <a class="code hl_function" href="classIOv2_1_1lru__cache.html#a0cde1d96f448583c5e743285927d3af6">lru_cache</a>&amp; <a class="code hl_function" href="classIOv2_1_1lru__cache.html#aefa11c3089a1c544abaeef6be2fa9dee">operator=</a>(<a class="code hl_function" href="classIOv2_1_1lru__cache.html#a0cde1d96f448583c5e743285927d3af6">lru_cache</a>&amp;&amp; val)</div>
+<div class="line"><a id="l00106" name="l00106"></a><span class="lineno">  106</span>        <span class="keyword">noexcept</span>(std::is_nothrow_move_assignable_v&lt;list_type&gt; &amp;&amp;</div>
+<div class="line"><a id="l00107" name="l00107"></a><span class="lineno">  107</span>                 std::is_nothrow_move_assignable_v&lt;map_type&gt;)</div>
+<div class="line"><a id="l00108" name="l00108"></a><span class="lineno">  108</span>    {</div>
+<div class="line"><a id="l00109" name="l00109"></a><span class="lineno">  109</span>        <span class="keywordflow">if</span> (<span class="keyword">this</span> == &amp;val)</div>
+<div class="line"><a id="l00110" name="l00110"></a><span class="lineno">  110</span>            <span class="keywordflow">return</span> *<span class="keyword">this</span>;</div>
+<div class="line"><a id="l00111" name="l00111"></a><span class="lineno">  111</span>        m_cache_map = std::move(val.m_cache_map);</div>
+<div class="line"><a id="l00112" name="l00112"></a><span class="lineno">  112</span>        m_cache_list = std::move(val.m_cache_list);</div>
+<div class="line"><a id="l00113" name="l00113"></a><span class="lineno">  113</span>        <span class="keywordflow">return</span> *<span class="keyword">this</span>;</div>
+<div class="line"><a id="l00114" name="l00114"></a><span class="lineno">  114</span>    }</div>
+</div>
+<div class="line"><a id="l00115" name="l00115"></a><span class="lineno"><a class="line" href="classIOv2_1_1lru__cache.html#a5edc3d2e3980096d9bd56c673409275b">  115</a></span>    <a class="code hl_function" href="classIOv2_1_1lru__cache.html#a5edc3d2e3980096d9bd56c673409275b">~lru_cache</a>() = <span class="keywordflow">default</span>;</div>
+<div class="line"><a id="l00116" name="l00116"></a><span class="lineno">  116</span></div>
+<div class="foldopen" id="foldopen00159" data-start="{" data-end="}">
+<div class="line"><a id="l00159" name="l00159"></a><span class="lineno"><a class="line" href="classIOv2_1_1lru__cache.html#a40894702b8befe170d5d0cf0194c9254">  159</a></span>    [[nodiscard]] <a class="code hl_typedef" href="classIOv2_1_1lru__cache.html#a17538b11bf2ed9be154006d32a7a9764">return_type</a> <a class="code hl_function" href="classIOv2_1_1lru__cache.html#a40894702b8befe170d5d0cf0194c9254">get</a>(<a class="code hl_typedef" href="classIOv2_1_1lru__cache.html#a9c6bc101928fbbb22e0cce2aa1e863ed">key_param_type</a> key)</div>
+<div class="line"><a id="l00160" name="l00160"></a><span class="lineno">  160</span>    {</div>
+<div class="line"><a id="l00161" name="l00161"></a><span class="lineno">  161</span>        <span class="keyword">auto</span> m_it = m_cache_map.find(key);</div>
+<div class="line"><a id="l00162" name="l00162"></a><span class="lineno">  162</span>        <span class="keywordflow">if</span> (m_it == m_cache_map.end())</div>
+<div class="line"><a id="l00163" name="l00163"></a><span class="lineno">  163</span>        {</div>
+<div class="line"><a id="l00164" name="l00164"></a><span class="lineno">  164</span>            <span class="keywordflow">if</span> <span class="keyword">constexpr</span> (<a class="code hl_variable" href="namespaceIOv2.html#a09b31017574cb5471d2558481d0f4d7a">is_small_type_v&lt;TV&gt;</a>)</div>
+<div class="line"><a id="l00165" name="l00165"></a><span class="lineno">  165</span>            {</div>
+<div class="line"><a id="l00166" name="l00166"></a><span class="lineno">  166</span>                <span class="keywordflow">return</span> std::optional&lt;TV&gt;{};</div>
+<div class="line"><a id="l00167" name="l00167"></a><span class="lineno">  167</span>            }</div>
+<div class="line"><a id="l00168" name="l00168"></a><span class="lineno">  168</span>            <span class="keywordflow">else</span></div>
+<div class="line"><a id="l00169" name="l00169"></a><span class="lineno">  169</span>            {</div>
+<div class="line"><a id="l00170" name="l00170"></a><span class="lineno">  170</span>                <span class="keywordflow">return</span> <span class="keyword">nullptr</span>;</div>
+<div class="line"><a id="l00171" name="l00171"></a><span class="lineno">  171</span>            }</div>
+<div class="line"><a id="l00172" name="l00172"></a><span class="lineno">  172</span>        }</div>
+<div class="line"><a id="l00173" name="l00173"></a><span class="lineno">  173</span> </div>
+<div class="line"><a id="l00174" name="l00174"></a><span class="lineno">  174</span>        <span class="keyword">auto</span> l_it = m_it-&gt;second;</div>
+<div class="line"><a id="l00175" name="l00175"></a><span class="lineno">  175</span>        m_cache_list.splice(m_cache_list.begin(), m_cache_list, l_it);</div>
+<div class="line"><a id="l00176" name="l00176"></a><span class="lineno">  176</span> </div>
+<div class="line"><a id="l00177" name="l00177"></a><span class="lineno">  177</span>        <span class="keywordflow">if</span> <span class="keyword">constexpr</span> (<a class="code hl_variable" href="namespaceIOv2.html#a09b31017574cb5471d2558481d0f4d7a">is_small_type_v&lt;TV&gt;</a>)</div>
+<div class="line"><a id="l00178" name="l00178"></a><span class="lineno">  178</span>        {</div>
+<div class="line"><a id="l00179" name="l00179"></a><span class="lineno">  179</span>            <span class="keywordflow">return</span> m_it-&gt;second-&gt;second;</div>
+<div class="line"><a id="l00180" name="l00180"></a><span class="lineno">  180</span>        }</div>
+<div class="line"><a id="l00181" name="l00181"></a><span class="lineno">  181</span>        <span class="keywordflow">else</span></div>
+<div class="line"><a id="l00182" name="l00182"></a><span class="lineno">  182</span>        {</div>
+<div class="line"><a id="l00183" name="l00183"></a><span class="lineno">  183</span>            <span class="keywordflow">return</span> &amp;m_it-&gt;second-&gt;second;</div>
+<div class="line"><a id="l00184" name="l00184"></a><span class="lineno">  184</span>        }</div>
+<div class="line"><a id="l00185" name="l00185"></a><span class="lineno">  185</span>    }</div>
+</div>
+<div class="line"><a id="l00186" name="l00186"></a><span class="lineno">  186</span></div>
+<div class="foldopen" id="foldopen00220" data-start="{" data-end="}">
+<div class="line"><a id="l00220" name="l00220"></a><span class="lineno"><a class="line" href="classIOv2_1_1lru__cache.html#a557adfa41ac5b557d858774d8c69fe4f">  220</a></span>    [[nodiscard]] <span class="keywordtype">bool</span> <a class="code hl_function" href="classIOv2_1_1lru__cache.html#a557adfa41ac5b557d858774d8c69fe4f">try_put</a>(<a class="code hl_typedef" href="classIOv2_1_1lru__cache.html#a9c6bc101928fbbb22e0cce2aa1e863ed">key_param_type</a> key, <a class="code hl_typedef" href="classIOv2_1_1lru__cache.html#a00929fe7dceba8a3d7faf2fc7399c6af">val_param_type</a> value)</div>
+<div class="line"><a id="l00221" name="l00221"></a><span class="lineno">  221</span>    {</div>
+<div class="line"><a id="l00222" name="l00222"></a><span class="lineno">  222</span>        <span class="keyword">auto</span> m_it = m_cache_map.find(key);</div>
+<div class="line"><a id="l00223" name="l00223"></a><span class="lineno">  223</span> </div>
+<div class="line"><a id="l00224" name="l00224"></a><span class="lineno">  224</span>        <span class="keywordflow">if</span> (m_it != m_cache_map.end())</div>
+<div class="line"><a id="l00225" name="l00225"></a><span class="lineno">  225</span>        {</div>
+<div class="line"><a id="l00226" name="l00226"></a><span class="lineno">  226</span>            <span class="keyword">auto</span> l_it = m_it-&gt;second;</div>
+<div class="line"><a id="l00227" name="l00227"></a><span class="lineno">  227</span>            m_cache_list.splice(m_cache_list.begin(), m_cache_list, l_it);</div>
+<div class="line"><a id="l00228" name="l00228"></a><span class="lineno">  228</span>            <span class="keywordflow">return</span> <span class="keyword">false</span>;</div>
+<div class="line"><a id="l00229" name="l00229"></a><span class="lineno">  229</span>        }</div>
+<div class="line"><a id="l00230" name="l00230"></a><span class="lineno">  230</span> </div>
+<div class="line"><a id="l00231" name="l00231"></a><span class="lineno">  231</span>        reserve_if_hash_may_throw();</div>
+<div class="line"><a id="l00232" name="l00232"></a><span class="lineno">  232</span>        <span class="comment">// The new item is copied in first, as value may refer to the item about to be evicted;</span></div>
+<div class="line"><a id="l00233" name="l00233"></a><span class="lineno">  233</span>        <span class="comment">// the eviction comes inside the try, so a hash or == throwing there changes nothing.</span></div>
+<div class="line"><a id="l00234" name="l00234"></a><span class="lineno">  234</span>        m_cache_list.emplace_front(key, value);</div>
+<div class="line"><a id="l00235" name="l00235"></a><span class="lineno">  235</span>        <span class="keywordflow">try</span></div>
+<div class="line"><a id="l00236" name="l00236"></a><span class="lineno">  236</span>        {</div>
+<div class="line"><a id="l00237" name="l00237"></a><span class="lineno">  237</span>            <span class="keywordflow">if</span> (m_cache_list.size() &gt; Capacity)</div>
+<div class="line"><a id="l00238" name="l00238"></a><span class="lineno">  238</span>                evict_lru();</div>
+<div class="line"><a id="l00239" name="l00239"></a><span class="lineno">  239</span>            m_cache_map.insert({m_cache_list.front().first, m_cache_list.begin()});</div>
+<div class="line"><a id="l00240" name="l00240"></a><span class="lineno">  240</span>        }</div>
+<div class="line"><a id="l00241" name="l00241"></a><span class="lineno">  241</span>        <span class="keywordflow">catch</span> (...)</div>
+<div class="line"><a id="l00242" name="l00242"></a><span class="lineno">  242</span>        {</div>
+<div class="line"><a id="l00243" name="l00243"></a><span class="lineno">  243</span>            roll_back_insert();</div>
+<div class="line"><a id="l00244" name="l00244"></a><span class="lineno">  244</span>            <span class="keywordflow">throw</span>;</div>
+<div class="line"><a id="l00245" name="l00245"></a><span class="lineno">  245</span>        }</div>
+<div class="line"><a id="l00246" name="l00246"></a><span class="lineno">  246</span> </div>
+<div class="line"><a id="l00247" name="l00247"></a><span class="lineno">  247</span>        <span class="keywordflow">return</span> <span class="keyword">true</span>;</div>
+<div class="line"><a id="l00248" name="l00248"></a><span class="lineno">  248</span>    }</div>
+</div>
+<div class="line"><a id="l00249" name="l00249"></a><span class="lineno">  249</span></div>
+<div class="foldopen" id="foldopen00273" data-start="{" data-end="}">
+<div class="line"><a id="l00273" name="l00273"></a><span class="lineno"><a class="line" href="classIOv2_1_1lru__cache.html#a561bc4b108d5cd6452e2bbe9c8f417a3">  273</a></span>    <span class="keywordtype">void</span> <a class="code hl_function" href="classIOv2_1_1lru__cache.html#a561bc4b108d5cd6452e2bbe9c8f417a3">put</a>(<a class="code hl_typedef" href="classIOv2_1_1lru__cache.html#a9c6bc101928fbbb22e0cce2aa1e863ed">key_param_type</a> key, <a class="code hl_typedef" href="classIOv2_1_1lru__cache.html#a00929fe7dceba8a3d7faf2fc7399c6af">val_param_type</a> value)</div>
+<div class="line"><a id="l00274" name="l00274"></a><span class="lineno">  274</span>    {</div>
+<div class="line"><a id="l00275" name="l00275"></a><span class="lineno">  275</span>        <span class="keyword">auto</span> m_it = m_cache_map.find(key);</div>
+<div class="line"><a id="l00276" name="l00276"></a><span class="lineno">  276</span> </div>
+<div class="line"><a id="l00277" name="l00277"></a><span class="lineno">  277</span>        <span class="comment">// A small value comes by copy and is moved on; moving a const&amp; one still copies.</span></div>
+<div class="line"><a id="l00278" name="l00278"></a><span class="lineno">  278</span>        <span class="keywordflow">if</span> (m_it != m_cache_map.end())</div>
+<div class="line"><a id="l00279" name="l00279"></a><span class="lineno">  279</span>        {</div>
+<div class="line"><a id="l00280" name="l00280"></a><span class="lineno">  280</span>            <span class="keyword">auto</span> l_it = m_it-&gt;second;</div>
+<div class="line"><a id="l00281" name="l00281"></a><span class="lineno">  281</span>            l_it-&gt;second = std::move(value);</div>
+<div class="line"><a id="l00282" name="l00282"></a><span class="lineno">  282</span>            m_cache_list.splice(m_cache_list.begin(), m_cache_list, l_it);</div>
+<div class="line"><a id="l00283" name="l00283"></a><span class="lineno">  283</span>            <span class="keywordflow">return</span>;</div>
+<div class="line"><a id="l00284" name="l00284"></a><span class="lineno">  284</span>        }</div>
+<div class="line"><a id="l00285" name="l00285"></a><span class="lineno">  285</span> </div>
+<div class="line"><a id="l00286" name="l00286"></a><span class="lineno">  286</span>        reserve_if_hash_may_throw();</div>
+<div class="line"><a id="l00287" name="l00287"></a><span class="lineno">  287</span>        <span class="comment">// As in try_put: copied in first, evicted inside the try.</span></div>
+<div class="line"><a id="l00288" name="l00288"></a><span class="lineno">  288</span>        m_cache_list.emplace_front(key, std::move(value));</div>
+<div class="line"><a id="l00289" name="l00289"></a><span class="lineno">  289</span>        <span class="keywordflow">try</span></div>
+<div class="line"><a id="l00290" name="l00290"></a><span class="lineno">  290</span>        {</div>
+<div class="line"><a id="l00291" name="l00291"></a><span class="lineno">  291</span>            <span class="keywordflow">if</span> (m_cache_list.size() &gt; Capacity)</div>
+<div class="line"><a id="l00292" name="l00292"></a><span class="lineno">  292</span>                evict_lru();</div>
+<div class="line"><a id="l00293" name="l00293"></a><span class="lineno">  293</span>            m_cache_map.insert({m_cache_list.front().first, m_cache_list.begin()});</div>
+<div class="line"><a id="l00294" name="l00294"></a><span class="lineno">  294</span>        }</div>
+<div class="line"><a id="l00295" name="l00295"></a><span class="lineno">  295</span>        <span class="keywordflow">catch</span> (...)</div>
+<div class="line"><a id="l00296" name="l00296"></a><span class="lineno">  296</span>        {</div>
+<div class="line"><a id="l00297" name="l00297"></a><span class="lineno">  297</span>            roll_back_insert();</div>
+<div class="line"><a id="l00298" name="l00298"></a><span class="lineno">  298</span>            <span class="keywordflow">throw</span>;</div>
+<div class="line"><a id="l00299" name="l00299"></a><span class="lineno">  299</span>        }</div>
+<div class="line"><a id="l00300" name="l00300"></a><span class="lineno">  300</span>    }</div>
+</div>
+<div class="line"><a id="l00301" name="l00301"></a><span class="lineno">  301</span> </div>
+<div class="line"><a id="l00302" name="l00302"></a><span class="lineno">  302</span><span class="keyword">private</span>:</div>
+<div class="line"><a id="l00303" name="l00303"></a><span class="lineno">  303</span>    <span class="comment">// Up to this capacity, a cache whose hash or == may throw reserves its buckets up front, a</span></div>
+<div class="line"><a id="l00304" name="l00304"></a><span class="lineno">  304</span>    <span class="comment">// table of some hundreds of KiB at most. Past it, reserving would take memory in proportion to</span></div>
+<div class="line"><a id="l00305" name="l00305"></a><span class="lineno">  305</span>    <span class="comment">// the capacity before anything is cached, or fail on every put; at SIZE_MAX, the standard</span></div>
+<div class="line"><a id="l00306" name="l00306"></a><span class="lineno">  306</span>    <span class="comment">// libraries&#39; reserve converts 2^64 to size_t, which is undefined.</span></div>
+<div class="line"><a id="l00307" name="l00307"></a><span class="lineno">  307</span>    <span class="keyword">static</span> <span class="keyword">constexpr</span> std::size_t reserve_limit = std::size_t{1} &lt;&lt; 16;</div>
+<div class="line"><a id="l00308" name="l00308"></a><span class="lineno">  308</span> </div>
+<div class="line"><a id="l00309" name="l00309"></a><span class="lineno">  309</span>    <span class="comment">// Called before an insert changes anything. The MSVC STL&#39;s rehash hashes and compares every</span></div>
+<div class="line"><a id="l00310" name="l00310"></a><span class="lineno">  310</span>    <span class="comment">// key again, and clears the whole map should either throw; an empty map rehashes without</span></div>
+<div class="line"><a id="l00311" name="l00311"></a><span class="lineno">  311</span>    <span class="comment">// them. Reserved while empty, the map never rehashes again: an insert follows its eviction,</span></div>
+<div class="line"><a id="l00312" name="l00312"></a><span class="lineno">  312</span>    <span class="comment">// so the map holds at most Capacity items, and its buckets only grow, or move with the items.</span></div>
+<div class="line"><a id="l00313" name="l00313"></a><span class="lineno">  313</span>    <span class="comment">// A clear() or a copy added later must keep that. The comparison is taken as the map takes it,</span></div>
+<div class="line"><a id="l00314" name="l00314"></a><span class="lineno">  314</span>    <span class="comment">// through std::equal_to, whose conversion of the result to bool may throw on its own.</span></div>
+<div class="line"><a id="l00315" name="l00315"></a><span class="lineno">  315</span>    <span class="comment">// A cache past reserve_limit grows its map as it fills; roll_back_insert() covers it.</span></div>
+<div class="line"><a id="l00316" name="l00316"></a><span class="lineno">  316</span>    <span class="keywordtype">void</span> reserve_if_hash_may_throw()</div>
+<div class="line"><a id="l00317" name="l00317"></a><span class="lineno">  317</span>    {</div>
+<div class="line"><a id="l00318" name="l00318"></a><span class="lineno">  318</span>        <span class="keywordflow">if</span> <span class="keyword">constexpr</span> (Capacity &lt;= reserve_limit &amp;&amp;</div>
+<div class="line"><a id="l00319" name="l00319"></a><span class="lineno">  319</span>                      (!std::is_nothrow_invocable_v&lt;const typename map_type::hasher&amp;, const TK&amp;&gt; ||</div>
+<div class="line"><a id="l00320" name="l00320"></a><span class="lineno">  320</span>                       !<span class="keyword">noexcept</span>(<span class="keyword">static_cast&lt;</span><span class="keywordtype">bool</span><span class="keyword">&gt;</span>(std::declval&lt;const TK&amp;&gt;() == std::declval&lt;const TK&amp;&gt;()))))</div>
+<div class="line"><a id="l00321" name="l00321"></a><span class="lineno">  321</span>        {</div>
+<div class="line"><a id="l00322" name="l00322"></a><span class="lineno">  322</span>            <span class="keywordflow">if</span> (m_cache_map.empty())</div>
+<div class="line"><a id="l00323" name="l00323"></a><span class="lineno">  323</span>                m_cache_map.reserve(Capacity);</div>
+<div class="line"><a id="l00324" name="l00324"></a><span class="lineno">  324</span>        }</div>
+<div class="line"><a id="l00325" name="l00325"></a><span class="lineno">  325</span>    }</div>
+<div class="line"><a id="l00326" name="l00326"></a><span class="lineno">  326</span> </div>
+<div class="line"><a id="l00327" name="l00327"></a><span class="lineno">  327</span>    <span class="comment">// Drops the least recently used item, which is always in the map. It is found first and erased</span></div>
+<div class="line"><a id="l00328" name="l00328"></a><span class="lineno">  328</span>    <span class="comment">// by iterator: the MSVC STL&#39;s erase by key on a map of unique keys is noexcept whenever the</span></div>
+<div class="line"><a id="l00329" name="l00329"></a><span class="lineno">  329</span>    <span class="comment">// hash is, though it calls == as well, so an == throwing there would end the process. find()</span></div>
+<div class="line"><a id="l00330" name="l00330"></a><span class="lineno">  330</span>    <span class="comment">// lets the exception through to the rollback, with nothing changed; erase by iterator calls</span></div>
+<div class="line"><a id="l00331" name="l00331"></a><span class="lineno">  331</span>    <span class="comment">// no ==, and the MSVC STL hashes there before it changes anything.</span></div>
+<div class="line"><a id="l00332" name="l00332"></a><span class="lineno">  332</span>    <span class="keywordtype">void</span> evict_lru()</div>
+<div class="line"><a id="l00333" name="l00333"></a><span class="lineno">  333</span>    {</div>
+<div class="line"><a id="l00334" name="l00334"></a><span class="lineno">  334</span>        m_cache_map.erase(m_cache_map.find(m_cache_list.back().first));</div>
+<div class="line"><a id="l00335" name="l00335"></a><span class="lineno">  335</span>        m_cache_list.pop_back();</div>
+<div class="line"><a id="l00336" name="l00336"></a><span class="lineno">  336</span>    }</div>
+<div class="line"><a id="l00337" name="l00337"></a><span class="lineno">  337</span> </div>
+<div class="line"><a id="l00338" name="l00338"></a><span class="lineno">  338</span>    <span class="comment">// Takes the new item back off the list. Should the insert have rehashed the map and the MSVC</span></div>
+<div class="line"><a id="l00339" name="l00339"></a><span class="lineno">  339</span>    <span class="comment">// STL cleared it, the list is cleared too: the cache loses what it held, but no node is left</span></div>
+<div class="line"><a id="l00340" name="l00340"></a><span class="lineno">  340</span>    <span class="comment">// without its map entry, to be put again as a duplicate or evicted in place of a live entry.</span></div>
+<div class="line"><a id="l00341" name="l00341"></a><span class="lineno">  341</span>    <span class="comment">// An eviction or insert that throws otherwise leaves the map matching the list once the new</span></div>
+<div class="line"><a id="l00342" name="l00342"></a><span class="lineno">  342</span>    <span class="comment">// item is off it.</span></div>
+<div class="line"><a id="l00343" name="l00343"></a><span class="lineno">  343</span>    <span class="keywordtype">void</span> roll_back_insert() noexcept</div>
+<div class="line"><a id="l00344" name="l00344"></a><span class="lineno">  344</span>    {</div>
+<div class="line"><a id="l00345" name="l00345"></a><span class="lineno">  345</span>        m_cache_list.pop_front();</div>
+<div class="line"><a id="l00346" name="l00346"></a><span class="lineno">  346</span>        <span class="keywordflow">if</span> (m_cache_map.size() != m_cache_list.size())</div>
+<div class="line"><a id="l00347" name="l00347"></a><span class="lineno">  347</span>            m_cache_list.clear();</div>
+<div class="line"><a id="l00348" name="l00348"></a><span class="lineno">  348</span>    }</div>
+<div class="line"><a id="l00349" name="l00349"></a><span class="lineno">  349</span> </div>
+<div class="line"><a id="l00350" name="l00350"></a><span class="lineno">  350</span>    list_type m_cache_list;</div>
+<div class="line"><a id="l00351" name="l00351"></a><span class="lineno">  351</span>    map_type m_cache_map;</div>
+<div class="line"><a id="l00352" name="l00352"></a><span class="lineno">  352</span>};</div>
+</div>
+<div class="line"><a id="l00353" name="l00353"></a><span class="lineno">  353</span>}</div>
+<div class="ttc" id="aclassIOv2_1_1lru__cache_html_a00929fe7dceba8a3d7faf2fc7399c6af"><div class="ttname"><a href="classIOv2_1_1lru__cache.html#a00929fe7dceba8a3d7faf2fc7399c6af">IOv2::lru_cache::val_param_type</a></div><div class="ttdeci">std::conditional_t&lt; is_small_type_v&lt; TV &gt;, TV, const TV &amp; &gt; val_param_type</div><div class="ttdef"><b>定义</b> lru_cache.h:85</div></div>
+<div class="ttc" id="aclassIOv2_1_1lru__cache_html_a0cde1d96f448583c5e743285927d3af6"><div class="ttname"><a href="classIOv2_1_1lru__cache.html#a0cde1d96f448583c5e743285927d3af6">IOv2::lru_cache::lru_cache</a></div><div class="ttdeci">lru_cache()=default</div></div>
+<div class="ttc" id="aclassIOv2_1_1lru__cache_html_a17538b11bf2ed9be154006d32a7a9764"><div class="ttname"><a href="classIOv2_1_1lru__cache.html#a17538b11bf2ed9be154006d32a7a9764">IOv2::lru_cache::return_type</a></div><div class="ttdeci">std::conditional_t&lt; is_small_type_v&lt; TV &gt;, std::optional&lt; TV &gt;, const TV * &gt; return_type</div><div class="ttdef"><b>定义</b> lru_cache.h:86</div></div>
+<div class="ttc" id="aclassIOv2_1_1lru__cache_html_a40894702b8befe170d5d0cf0194c9254"><div class="ttname"><a href="classIOv2_1_1lru__cache.html#a40894702b8befe170d5d0cf0194c9254">IOv2::lru_cache::get</a></div><div class="ttdeci">return_type get(key_param_type key)</div><div class="ttdef"><b>定义</b> lru_cache.h:159</div></div>
+<div class="ttc" id="aclassIOv2_1_1lru__cache_html_a557adfa41ac5b557d858774d8c69fe4f"><div class="ttname"><a href="classIOv2_1_1lru__cache.html#a557adfa41ac5b557d858774d8c69fe4f">IOv2::lru_cache::try_put</a></div><div class="ttdeci">bool try_put(key_param_type key, val_param_type value)</div><div class="ttdef"><b>定义</b> lru_cache.h:220</div></div>
+<div class="ttc" id="aclassIOv2_1_1lru__cache_html_a561bc4b108d5cd6452e2bbe9c8f417a3"><div class="ttname"><a href="classIOv2_1_1lru__cache.html#a561bc4b108d5cd6452e2bbe9c8f417a3">IOv2::lru_cache::put</a></div><div class="ttdeci">void put(key_param_type key, val_param_type value)</div><div class="ttdef"><b>定义</b> lru_cache.h:273</div></div>
+<div class="ttc" id="aclassIOv2_1_1lru__cache_html_a5edc3d2e3980096d9bd56c673409275b"><div class="ttname"><a href="classIOv2_1_1lru__cache.html#a5edc3d2e3980096d9bd56c673409275b">IOv2::lru_cache::~lru_cache</a></div><div class="ttdeci">~lru_cache()=default</div></div>
+<div class="ttc" id="aclassIOv2_1_1lru__cache_html_a9c6bc101928fbbb22e0cce2aa1e863ed"><div class="ttname"><a href="classIOv2_1_1lru__cache.html#a9c6bc101928fbbb22e0cce2aa1e863ed">IOv2::lru_cache::key_param_type</a></div><div class="ttdeci">std::conditional_t&lt; is_small_type_v&lt; TK &gt;, TK, const TK &amp; &gt; key_param_type</div><div class="ttdef"><b>定义</b> lru_cache.h:84</div></div>
+<div class="ttc" id="aclassIOv2_1_1lru__cache_html_ab13fc135a87ff59706a3b84678d371fa"><div class="ttname"><a href="classIOv2_1_1lru__cache.html#ab13fc135a87ff59706a3b84678d371fa">IOv2::lru_cache::operator=</a></div><div class="ttdeci">lru_cache &amp; operator=(const lru_cache &amp;)=delete</div></div>
+<div class="ttc" id="aclassIOv2_1_1lru__cache_html_ab58cc53015e76abf2ac24263c5413a62"><div class="ttname"><a href="classIOv2_1_1lru__cache.html#ab58cc53015e76abf2ac24263c5413a62">IOv2::lru_cache::lru_cache</a></div><div class="ttdeci">lru_cache(lru_cache &amp;&amp;val) noexcept(std::is_nothrow_default_constructible_v&lt; list_type &gt; &amp;&amp;std::is_nothrow_default_constructible_v&lt; map_type &gt; &amp;&amp;std::is_nothrow_swappable_v&lt; list_type &gt; &amp;&amp;std::is_nothrow_swappable_v&lt; map_type &gt;)</div><div class="ttdef"><b>定义</b> lru_cache.h:94</div></div>
+<div class="ttc" id="aclassIOv2_1_1lru__cache_html_acef43e19b83dae43fab56eb247590838"><div class="ttname"><a href="classIOv2_1_1lru__cache.html#acef43e19b83dae43fab56eb247590838">IOv2::lru_cache::lru_cache</a></div><div class="ttdeci">lru_cache(const lru_cache &amp;)=delete</div></div>
+<div class="ttc" id="aclassIOv2_1_1lru__cache_html_aefa11c3089a1c544abaeef6be2fa9dee"><div class="ttname"><a href="classIOv2_1_1lru__cache.html#aefa11c3089a1c544abaeef6be2fa9dee">IOv2::lru_cache::operator=</a></div><div class="ttdeci">lru_cache &amp; operator=(lru_cache &amp;&amp;val) noexcept(std::is_nothrow_move_assignable_v&lt; list_type &gt; &amp;&amp;std::is_nothrow_move_assignable_v&lt; map_type &gt;)</div><div class="ttdef"><b>定义</b> lru_cache.h:105</div></div>
+<div class="ttc" id="ametafunctions_8h_html"><div class="ttname"><a href="metafunctions_8h.html">metafunctions.h</a></div></div>
+<div class="ttc" id="anamespaceIOv2_html"><div class="ttname"><a href="namespaceIOv2.html">IOv2</a></div><div class="ttdef"><b>定义</b> clocale_wrapper.h:22</div></div>
+<div class="ttc" id="anamespaceIOv2_html_a09b31017574cb5471d2558481d0f4d7a"><div class="ttname"><a href="namespaceIOv2.html#a09b31017574cb5471d2558481d0f4d7a">IOv2::is_small_type_v</a></div><div class="ttdeci">constexpr bool is_small_type_v</div><div class="ttdef"><b>定义</b> metafunctions.h:84</div></div>
+</div><!-- fragment --></div><!-- contents -->
+</div><!-- doc-content -->
+</div><!-- container -->
+<!-- start footer part -->
+<div id="nav-path" class="navpath"><!-- id is needed for treeview function! -->
+  <ul>
+    <li class="navelem"><a href="dir_d44c64559bbebec7f509842c48db8b23.html">include</a></li><li class="navelem"><a href="dir_1157f564aec2b3a7d6bde4eba89ab805.html">IOv2</a></li><li class="navelem"><a href="dir_98a4c929f2469063f0704c3ffa090255.html">common</a></li><li class="navelem"><a href="lru__cache_8h.html">lru_cache.h</a></li>
+    <li class="footer">制作者 <a href="https://www.doxygen.org/index.html"><img class="footer" src="doxygen.svg" width="104" height="31" alt="doxygen"/></a> 1.14.0 </li>
+  </ul>
+</div>
+</body>
+</html>
