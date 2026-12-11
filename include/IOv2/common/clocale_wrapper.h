@@ -73,6 +73,12 @@ struct clocale_wrapper
      *       字符的名字，换一个代码页的线程就是另一个名字。在该代码页下不合法的字节序列（如在 `.utf8`
      *       线程里以 1252 拼写的 `"Norwegian Bokmål_Norway.1252"`）抛 `io_error`；CRT 自己会把它当作
      *       无效参数而终止进程。
+     * @note Windows 上只有 CRT 自己的名字那种形状的名字才交给 CRT，其余抛 `io_error`：`""`、`"C"`，
+     *       或 `语言[_国家][.代码页]`、`.代码页`，其中代码页为 1–5 位数字（1–65535）或 `ACP`、`OCP`、
+     *       `utf8`、`utf-8`（ASCII 大小写无关），语言、国家各 1–64 个字符，限 ASCII 字母数字、空格、
+     *       `-()'&` 与 U+00A0 起的字符。第一个 `,` 起是修饰符，不交给 CRT（`"de-DE,x"` 因此按
+     *       `"de-DE"` 接受，CRT 自己拒绝它）。复合名字里每个类别的名字同样检查。CRT 对某些别的形状
+     *       不是拒绝而是终止进程，如 `"de-DE."` 后跟 16 个字母，且无效参数处理函数拦不住。
      * @endif
      *
      * @lang{EN}
@@ -123,6 +129,15 @@ struct clocale_wrapper
      *       (`"Norwegian Bokmål_Norway.1252"` spelled in code page 1252, on a `.utf8` thread)
      *       throws `io_error`; the CRT itself would take it for an invalid parameter and end the
      *       process.
+     * @note On Windows only a name shaped as the CRT's own names are reaches the CRT; any other
+     *       throws `io_error`. That is `""`, `"C"`, `language[_country][.code_page]` or
+     *       `.code_page`, a code page being 1 to 5 digits (1 to 65535) or `ACP`, `OCP`, `utf8`,
+     *       `utf-8` (ASCII case ignored), a language or a country 1 to 64 characters among ASCII
+     *       letters and digits, space, `-()'&` and those from U+00A0 on. A modifier, from the
+     *       first `,` on, is not handed to the CRT (so `"de-DE,x"` is taken as `"de-DE"`, which the
+     *       CRT itself refuses). Each category's name in a composite name is checked the same way.
+     *       Some other shapes the CRT does not refuse but ends the process for, `"de-DE."` and 16
+     *       letters say, and an invalid parameter handler does not stop it.
      * @endif
      */
     explicit clocale_wrapper(const std::string& name)

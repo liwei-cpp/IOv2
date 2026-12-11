@@ -219,6 +219,14 @@ inline bool clocale_is_composite(std::wstring_view name) noexcept
     return name.starts_with(L"LC_");
 }
 
+// Whether s is lower, ASCII case ignored; lower is in lower case.
+inline bool clocale_ascii_iequals(std::wstring_view s, std::wstring_view lower) noexcept
+{
+    return std::ranges::equal(s, lower, [](wchar_t c, wchar_t l) {
+        return (c >= L'A' && c <= L'Z' ? static_cast<wchar_t>(c - L'A' + L'a') : c) == l;
+    });
+}
+
 // The code page at the end of a name the CRT reads back for one category: "German_Germany.10001"
 // gives 10001, a ".utf8" or ".utf-8" ending 65001. Nothing for a name with none, such as a
 // BCP-47 one ("de-DE"), which has its locale's ANSI code page.
@@ -228,12 +236,7 @@ inline std::optional<unsigned int> clocale_code_page_of(std::wstring_view name) 
     if (dot == std::wstring_view::npos)
         return std::nullopt;
     const std::wstring_view tail = name.substr(dot + 1);
-    const auto is = [tail](std::wstring_view lower) {
-        return std::ranges::equal(tail, lower, [](wchar_t c, wchar_t l) {
-            return (c >= L'A' && c <= L'Z' ? static_cast<wchar_t>(c - L'A' + L'a') : c) == l;
-        });
-    };
-    if (is(L"utf8") || is(L"utf-8"))
+    if (clocale_ascii_iequals(tail, L"utf8") || clocale_ascii_iequals(tail, L"utf-8"))
         return 65001U;
     if (tail.empty() || tail.size() > 5)
         return std::nullopt;
@@ -249,11 +252,58 @@ inline std::optional<unsigned int> clocale_code_page_of(std::wstring_view name) 
     return cp;
 }
 
+// The part of a simple name the CRT is handed: name without the modifier its first ',' starts,
+// if what is left has the shape of the names the CRT itself knows; nothing otherwise. "" and
+// "C" are their own. The shape is language[_country][.code_page], or .code_page alone: a code
+// page 1 to 5 digits naming 1 to 65535, or ACP, OCP, utf8, utf-8 (ASCII case ignored); a
+// language or a country 1 to 64 characters among ASCII letters and digits, space, - ( ) ' &,
+// and anything from U+00A0 on but surrogates, U+FFFE and U+FFFF.
+//
+// A list of what is allowed, not of what is not: the UCRT parses a name only when handed it to
+// set, and it ends the process (0xC0000409, an invalid parameter) for some names instead of
+// refusing them. On Windows, not on Wine, it does so for 16 characters or more after the '.',
+// a modifier counted, behind languages such as "de-DE", "Ewe_Togo" or "Lao_Laos"; an invalid
+// parameter handler does not stop it. Without the modifier a code page has 5 characters at
+// most. Windows' own names have this shape: those of its 887 to 943 locales (Server 2022 and
+// 2025) and of their alternate sorts, as BCP-47 names and as English or abbreviated
+// "language_country" ones, with or without a code page, and the names the CRT reads them back
+// as; no part is longer than 38 characters.
+inline std::optional<std::wstring_view> clocale_simple_name_core(std::wstring_view name) noexcept
+{
+    if (name.empty() || name == L"C")
+        return name;
+    name = name.substr(0, name.find(L','));
+    std::wstring_view base = name;
+    if (const std::size_t dot = name.rfind(L'.'); dot != std::wstring_view::npos)
+    {
+        const std::wstring_view code_page = name.substr(dot + 1);
+        if (!clocale_ascii_iequals(code_page, L"acp") && !clocale_ascii_iequals(code_page, L"ocp")
+            && !clocale_code_page_of(name))
+            return std::nullopt;
+        base = name.substr(0, dot);
+        if (base.empty())
+            return name;   // ".1252", ".utf8"
+    }
+    const auto part_ok = [](std::wstring_view part) {
+        return !part.empty() && part.size() <= 64 && std::ranges::all_of(part, [](wchar_t c) {
+            return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9')
+                   || c == L' ' || c == L'-' || c == L'(' || c == L')' || c == L'\'' || c == L'&'
+                   || (c >= 0xA0 && (c < 0xD800 || c > 0xDFFF) && c != 0xFFFE && c != 0xFFFF);
+        });
+    };
+    const std::size_t underscore = base.find(L'_');
+    if (!part_ok(base.substr(0, underscore))
+        || (underscore != std::wstring_view::npos && !part_ok(base.substr(underscore + 1))))
+        return std::nullopt;
+    return name;
+}
+
 // Whether name, if it is a composite one ("LC_COLLATE=...;LC_CTYPE=..."), gives each of the
 // five categories once, each a name the CRT knows. setlocale(LC_ALL, ...) takes a composite
 // name as soon as one category is known, and leaves the missing and unknown ones as the
-// thread had them. Run in per-thread mode; changes the thread's locale, and when a composite
-// name passes, leaves the thread in it, every category set.
+// thread had them. Each category is handed its name's clocale_simple_name_core, a name
+// without one failing the check. Run in per-thread mode; changes the thread's locale, and when
+// a composite name passes, leaves the thread in it, every category set.
 inline bool clocale_composite_name_ok(std::wstring_view name)
 {
     if (!clocale_is_composite(name))
@@ -274,7 +324,8 @@ inline bool clocale_composite_name_ok(std::wstring_view name)
             ++i;
         if (i == categories.size() || seen[i])
             return false;
-        if (!_wsetlocale(categories[i].second, std::wstring(part.substr(eq + 1)).c_str()))
+        const std::optional<std::wstring_view> core = clocale_simple_name_core(part.substr(eq + 1));
+        if (!core || !_wsetlocale(categories[i].second, std::wstring(*core).c_str()))
             return false;
         seen[i] = true;
         if (end == std::wstring_view::npos)
@@ -318,8 +369,9 @@ inline std::optional<std::wstring> clocale_widen_name(const std::string& name)
 }
 
 // LC_CTYPE's name spelled so the CRT takes it back, for ctype_name(): the narrow name the CRT
-// reports, when that reads back as the same locale; or else the name the caller gave (newer
-// Windows reports quc as "K'iche'_Guatemala.1252"); or else, as for "", the BCP-47 name
+// reports, when that reads back as the same locale; or else the simple name the caller gave,
+// without its modifier, as clocale_simple_name_core hands it to the CRT (newer Windows reports
+// quc as "K'iche'_Guatemala.1252"); or else, as for "", the BCP-47 name
 // ("quc-Latn-GT"), which the CRT gives the locale's ANSI code page, or UTF-8 with ".utf8".
 // Failing all three, the narrow name. Only ASCII names count: the CRT widens a narrow name with
 // the calling thread's code page, so "Norwegian Bokmål_Norway" spelled in one code page names
@@ -364,8 +416,13 @@ inline std::string clocale_readable_ctype_name(const char* given)
     };
     if (reads_back(reported))
         return reported;
-    if (reads_back(given))
-        return given;
+    if (const std::string_view given_name = given; !given_name.starts_with("LC_"))
+    {
+        // Byte for byte the wide core: an ASCII name, as reads_back only takes, widens so.
+        const std::string core(given_name.substr(0, given_name.find(',')));
+        if (reads_back(core))
+            return core;
+    }
     std::string from_bcp47;
     for (const wchar_t c : bcp47)
         from_bcp47 += static_cast<char>(c);   // BCP-47 names are ASCII
@@ -377,15 +434,24 @@ inline std::string clocale_readable_ctype_name(const char* given)
 // A locale with all categories from name; null if the CRT rejects it, if name is a composite
 // name leaving a category out or giving one the CRT does not know, if the CRT sets a simple
 // name for some categories only (LC_CTYPE refuses code pages such as 10001 or 50220 that the
-// other categories take, and an allocation failing partway leaves the rest as they were), or
-// if the calling thread's code page does not allow its bytes. The name is widened once, as the
-// CRT would widen it here, and used wide from then on. Throws only std::bad_alloc, among others
-// when the calling thread, in per-thread mode, cannot be put back in full.
+// other categories take, and an allocation failing partway leaves the rest as they were), if
+// the calling thread's code page does not allow its bytes, or if a simple name, or a category's
+// name in a composite one, has a shape the CRT's own names do not (see
+// clocale_simple_name_core). The name is widened once, as the CRT would widen it here, and used
+// wide from then on. Throws only std::bad_alloc, among others when the calling thread, in
+// per-thread mode, cannot be put back in full.
 inline clocale_handle clocale_create(const char* name)
 {
     windows_clocale_ptr res(std::make_unique<windows_clocale>().release());
     const std::optional<std::wstring> wide = clocale_widen_name(name);
     if (!wide)
+        return nullptr;
+    const bool composite = clocale_is_composite(*wide);
+    // A simple name reaches the CRT without its modifier, and only in a shape the CRT's own
+    // names have; clocale_composite_name_ok does the same for each category's name.
+    const std::optional<std::wstring_view> core = composite ? std::optional<std::wstring_view>(*wide)
+                                                            : clocale_simple_name_core(*wide);
+    if (!core)
         return nullptr;
     const clocale_saved old = clocale_enter_thread_mode();
     try
@@ -393,9 +459,9 @@ inline clocale_handle clocale_create(const char* name)
         // A composite name is set by the check, a category at a time, and never handed to the
         // CRT's parser of composite names: it ends the process on a value of 131 characters or
         // more, which setlocale takes for a category alone. The name read back is the CRT's own.
-        const bool composite = clocale_is_composite(*wide);
         const wchar_t* all = nullptr;
-        if (clocale_composite_name_ok(*wide) && (composite || _wsetlocale(LC_ALL, wide->c_str())))
+        if (clocale_composite_name_ok(*wide)
+            && (composite || _wsetlocale(LC_ALL, std::wstring(*core).c_str())))
         {
             // Set, so a query giving null failed to allocate, as in clocale_enter_thread_mode.
             all = _wsetlocale(LC_ALL, nullptr);

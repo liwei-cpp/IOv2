@@ -59,6 +59,14 @@
 
 #### 修复
 
+- Windows 上，`clocale_wrapper` 不再把会让 UCRT 终止进程的 locale 名交给它。真机上（Wine 不复现）UCRT 对某些名字
+  不是拒绝，而是以无效参数终止进程（0xC0000409），装无效参数处理函数也拦不住：如 `"de-DE."`、`"Ewe_Togo."` 后点号
+  之后达 16 个字符（修饰符计在内，如 `"Ewe_Togo.1252,xxxxxxxxxxxx"`）。现在只把与 CRT 自己的名字同一形状的名字交给它：
+  `""`、`"C"`、`语言[_国家][.代码页]`、`.代码页`，代码页为 1–5 位数字（1–65535）或 `ACP`、`OCP`、`utf8`、`utf-8`，
+  语言、国家各 1–64 个字符（ASCII 字母数字、空格、`-()'&` 与 U+00A0 起的字符）；复合名里每个类别的名字同样检查。
+  其余名字抛 `io_error`。第一个 `,` 起的修饰符不再交给 CRT，于是 `"de-DE,x"` 按 `"de-DE"` 接受（CRT 自己拒绝它）。
+  Windows 自带的名字都是这一形状：Server 2022、2025 上 887–943 个 locale 及其排序变体，以 BCP-47 名、英文与缩写的
+  "语言_国家"名，带或不带代码页，连同 CRT 读回的名字，都照旧接受。
 - Windows 上，复合 locale 名的 `LC_TIME` 若用了 `LC_CTYPE` 不接受的代码页（如
   `"LC_TIME=German_Germany.10001;…"`；真机上 10001、50220、52936、55000、57006 等），`timeio<char>`
   不再按 `LC_CTYPE` 的代码页窄化月名、星期名与格式串。UCRT 不报 `LC_TIME` 的代码页，后端借
@@ -745,6 +753,20 @@ have no release line of their own.
 
 #### Fixed
 
+- On Windows, `clocale_wrapper` no longer hands the UCRT locale names it ends the process for.
+  On Windows (not on Wine) the UCRT does not refuse some names but ends the process with an
+  invalid parameter (0xC0000409), which an invalid parameter handler does not stop: 16
+  characters or more after the `.` behind `"de-DE"` or `"Ewe_Togo"`, say, a modifier counted
+  (`"Ewe_Togo.1252,xxxxxxxxxxxx"`). Only a name shaped as the CRT's own names are reaches it
+  now: `""`, `"C"`, `language[_country][.code_page]` or `.code_page`, a code page being 1 to 5
+  digits (1 to 65535) or `ACP`, `OCP`, `utf8`, `utf-8`, a language or a country 1 to 64
+  characters (ASCII letters and digits, space, `-()'&` and those from U+00A0 on); each
+  category's name in a composite name is checked the same way. Any other name throws
+  `io_error`. A modifier, from the first `,` on, is no longer handed to the CRT, so `"de-DE,x"`
+  is taken as `"de-DE"` (the CRT itself refuses it). Windows' own names all have this shape:
+  those of the 887 to 943 locales of Server 2022 and 2025 and of their alternate sorts, as
+  BCP-47 names and as English and abbreviated "language_country" ones, with or without a code
+  page, and the names the CRT reads them back as, are all taken as before.
 - On Windows, when a composite locale name gives `LC_TIME` a code page that `LC_CTYPE` refuses
   (`"LC_TIME=German_Germany.10001;…"`; on Windows 10001, 50220, 52936, 55000, 57006 and others),
   `timeio<char>` no longer narrows month and day names and formats with `LC_CTYPE`'s code page.
