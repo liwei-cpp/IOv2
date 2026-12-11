@@ -93,6 +93,33 @@ namespace
         result operator==(const ConvThrowingKey& other) const noexcept { return {val == other.val}; }
         result operator!=(const ConvThrowingKey& other) const noexcept { return {val != other.val}; }
     };
+
+    // Fault injection: == is noexcept and yields a class with a nothrow explicit operator bool,
+    // which static_cast<bool> picks, and an implicit conversion to int that throws on the
+    // throw_at-th call, which a copy-initialization of bool goes through, as std::equal_to's
+    // return does. Hashing puts every key in one bucket, as for EqThrowingKey.
+    struct ImplicitConvThrowingKey
+    {
+        int val;
+        static inline int conv_count = 0;
+        static inline int throw_at = -1;
+
+        struct result
+        {
+            bool v;
+            explicit operator bool() const noexcept { return v; }
+            operator int() const
+            {
+                if (throw_at != -1 && ++conv_count >= throw_at)
+                    throw std::runtime_error("Simulated implicit conversion failure");
+                return v ? 1 : 0;
+            }
+            bool operator!() const noexcept { return !v; }
+        };
+
+        result operator==(const ImplicitConvThrowingKey& other) const noexcept { return {val == other.val}; }
+        result operator!=(const ImplicitConvThrowingKey& other) const noexcept { return {val != other.val}; }
+    };
 }
 
 template <>
@@ -125,7 +152,18 @@ struct std::hash<ConvThrowingKey>
     std::size_t operator()(const ConvThrowingKey&) const noexcept { return 0; }
 };
 
+template <>
+struct std::hash<ImplicitConvThrowingKey>
+{
+    std::size_t operator()(const ImplicitConvThrowingKey&) const noexcept { return 0; }
+};
+
 static_assert(IOv2::unordered_key<ConvThrowingKey>);
+static_assert(IOv2::unordered_key<ImplicitConvThrowingKey>);
+// The two conversions a cache has to ask about part ways here.
+static_assert(noexcept(static_cast<bool>(std::declval<const ImplicitConvThrowingKey&>() ==
+                                         std::declval<const ImplicitConvThrowingKey&>())));
+static_assert(!std::is_nothrow_convertible_v<ImplicitConvThrowingKey::result, bool>);
 
 TEST(LruCache, Basic)
 {
@@ -349,8 +387,8 @@ TEST(LruCache, MoveAssignmentOverAFilledCacheLeavesBothUsable)
 class LruCacheFaultInjection : public ::testing::Test
 {
 protected:
-    void SetUp() override { arm(-1); arm_hash(-1); arm_eq(-1); arm_conv(-1); }
-    void TearDown() override { arm(-1); arm_hash(-1); arm_eq(-1); arm_conv(-1); }
+    void SetUp() override { arm(-1); arm_hash(-1); arm_eq(-1); arm_conv(-1); arm_implicit_conv(-1); }
+    void TearDown() override { arm(-1); arm_hash(-1); arm_eq(-1); arm_conv(-1); arm_implicit_conv(-1); }
 
     static void arm(int throw_at)
     {
@@ -376,6 +414,12 @@ protected:
         ConvThrowingKey::throw_at = throw_at;
     }
 
+    static void arm_implicit_conv(int throw_at)
+    {
+        ImplicitConvThrowingKey::conv_count = 0;
+        ImplicitConvThrowingKey::throw_at = throw_at;
+    }
+
     // A cache of 16 holds keys 1-8, and putting key 9 fails at its n-th hash (or ==) for
     // n = 1, 2, ... until the put goes through. A failed put must leave 1-8 in and 9 out, and the
     // cache must then fill up to 16 without losing a key. With moved_from, the cache is one a
@@ -388,8 +432,10 @@ protected:
                 arm_hash(throw_at);
             else if constexpr (std::is_same_v<Key, EqThrowingKey>)
                 arm_eq(throw_at);
-            else
+            else if constexpr (std::is_same_v<Key, ConvThrowingKey>)
                 arm_conv(throw_at);
+            else
+                arm_implicit_conv(throw_at);
         };
 
         bool went_through = false;
@@ -548,6 +594,17 @@ TEST_F(LruCacheFaultInjection, AConversionThrowingInARehashLosesNoKey)
     for (const bool use_put : {true, false})
         for (const bool moved_from : {false, true})
             put_ninth_key_failing_each_call<ConvThrowingKey>(use_put, moved_from);
+}
+
+// std::equal_to returns a == b as bool, a copy-initialization: an explicit operator bool does not
+// count there, and a result that has a nothrow one besides a throwing conversion to int throws in
+// the MSVC STL's rehash. The reservation used to ask static_cast<bool>, which picks the explicit
+// one, and left this key out.
+TEST_F(LruCacheFaultInjection, AnImplicitConversionThrowingInARehashLosesNoKey)
+{
+    for (const bool use_put : {true, false})
+        for (const bool moved_from : {false, true})
+            put_ninth_key_failing_each_call<ImplicitConvThrowingKey>(use_put, moved_from);
 }
 
 // A cache whose hash may throw used to reserve its whole capacity on its first put. Too large a
