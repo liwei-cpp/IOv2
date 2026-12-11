@@ -59,6 +59,10 @@
 
 #### 修复
 
+- MSVC STL 上，键的 `==` 返回的类型若有不抛的 `explicit operator bool` 和一个可能抛出的隐式转换（如 `operator int`），
+  `lru_cache` 不再把比较判为不抛。判断原先按 `static_cast<bool>` 的直接初始化，explicit 的那个胜出；`std::equal_to`
+  却按 `return a == b;` 的复制初始化转换，走隐式那个，在哈希表扩容中抛出时清空整个缓存，违反 Capacity ≤ 65536 时不会
+  清空的承诺。现在两种转换都查，任一可能抛出就预留哈希桶。
 - Windows 上，`clocale_wrapper` 不再把会让 UCRT 终止进程的 locale 名交给它。真机上（Wine 不复现）UCRT 对某些名字
   不是拒绝，而是以无效参数终止进程（0xC0000409），装无效参数处理函数也拦不住：如 `"de-DE."`、`"Ewe_Togo."` 后点号
   之后达 16 个字符（修饰符计在内，如 `"Ewe_Togo.1252,xxxxxxxxxxxx"`）。现在只把与 CRT 自己的名字同一形状的名字交给它：
@@ -753,6 +757,13 @@ have no release line of their own.
 
 #### Fixed
 
+- On the MSVC STL, `lru_cache` no longer takes a key's comparison for nothrow when its `==`
+  yields a type with a nothrow `explicit operator bool` and an implicit conversion that may
+  throw (`operator int`, say). It asked `static_cast<bool>`, a direct-initialization, where the
+  explicit one wins; `std::equal_to` converts by copy-initialization (`return a == b;`), which
+  takes the implicit one, and a throw there while the map grew emptied the whole cache, against
+  the promise that a Capacity up to 65536 never does. Both conversions are asked now, and
+  either that may throw reserves the buckets.
 - On Windows, `clocale_wrapper` no longer hands the UCRT locale names it ends the process for.
   On Windows (not on Wine) the UCRT does not refuse some names but ends the process with an
   invalid parameter (0xC0000409), which an invalid parameter handler does not stop: 16
