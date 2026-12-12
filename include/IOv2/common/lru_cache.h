@@ -315,13 +315,17 @@ private:
     // conversion is a copy-initialization (`return a == b;`, the MSVC STL's _Fake_copy_init<bool>),
     // where an explicit operator bool does not count, so a result with a nothrow explicit one and
     // a throwing implicit one (to int, say) throws there. Both conversions are asked, and either
-    // that may throw reserves.
+    // that may throw reserves. The hash likewise: unordered_key lets it return a type that only
+    // converts to size_t, and the MSVC STL converts it in the rehash, so that conversion is asked
+    // as well as the call.
     // A cache past reserve_limit grows its map as it fills; roll_back_insert() covers it.
     void reserve_if_hash_may_throw()
     {
+        using hasher    = typename map_type::hasher;
         using eq_result = decltype(std::declval<const TK&>() == std::declval<const TK&>());
         if constexpr (Capacity <= reserve_limit &&
-                      (!std::is_nothrow_invocable_v<const typename map_type::hasher&, const TK&> ||
+                      (!std::is_nothrow_invocable_v<const hasher&, const TK&> ||
+                       !std::is_nothrow_convertible_v<std::invoke_result_t<const hasher&, const TK&>, std::size_t> ||
                        !noexcept(static_cast<bool>(std::declval<const TK&>() == std::declval<const TK&>())) ||
                        !std::is_nothrow_convertible_v<eq_result, bool>))
         {

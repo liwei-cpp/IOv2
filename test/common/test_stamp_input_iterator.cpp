@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <iterator>
 #include <list>
@@ -107,6 +108,77 @@ namespace
     };
     static_assert(std::random_access_iterator<legacy_ra_iter>);
     static_assert(!std::three_way_comparable<legacy_ra_iter>);
+
+    // Random access to C++17, whose a[n] need only convert to the reference, and bidirectional
+    // to C++20, whose j[n] has to be the reference itself.
+    struct cpp17_only_ra_iter
+    {
+        using value_type        = char;
+        using difference_type   = std::ptrdiff_t;
+        using pointer           = const char*;
+        using reference         = const char&;
+        using iterator_category = std::random_access_iterator_tag;
+
+        const char* p = nullptr;
+
+        reference operator*() const { return *p; }
+        pointer operator->() const { return p; }
+        value_type operator[](difference_type n) const { return p[n]; }
+        cpp17_only_ra_iter& operator++() { ++p; return *this; }
+        cpp17_only_ra_iter operator++(int) { cpp17_only_ra_iter tmp = *this; ++p; return tmp; }
+        cpp17_only_ra_iter& operator--() { --p; return *this; }
+        cpp17_only_ra_iter operator--(int) { cpp17_only_ra_iter tmp = *this; --p; return tmp; }
+        cpp17_only_ra_iter& operator+=(difference_type n) { p += n; return *this; }
+        cpp17_only_ra_iter& operator-=(difference_type n) { p -= n; return *this; }
+        friend cpp17_only_ra_iter operator+(cpp17_only_ra_iter a, difference_type n) { return a += n; }
+        friend cpp17_only_ra_iter operator+(difference_type n, cpp17_only_ra_iter a) { return a += n; }
+        friend cpp17_only_ra_iter operator-(cpp17_only_ra_iter a, difference_type n) { return a -= n; }
+        friend difference_type operator-(cpp17_only_ra_iter a, cpp17_only_ra_iter b) { return a.p - b.p; }
+        friend bool operator==(cpp17_only_ra_iter a, cpp17_only_ra_iter b) { return a.p == b.p; }
+        friend auto operator<=>(cpp17_only_ra_iter a, cpp17_only_ra_iter b) { return a.p <=> b.p; }
+    };
+    static_assert(std::bidirectional_iterator<cpp17_only_ra_iter>);
+    static_assert(!std::random_access_iterator<cpp17_only_ra_iter>);
+
+    // A bidirectional iterator whose copy throws while armed and which has no move of its own,
+    // so moving it copies.
+    struct throwing_copy_iter
+    {
+        using value_type        = char;
+        using difference_type   = std::ptrdiff_t;
+        using iterator_category = std::bidirectional_iterator_tag;
+        using reference         = const char&;
+        using pointer           = const char*;
+
+        static inline bool armed = false;
+        const char* p = nullptr;
+
+        throwing_copy_iter() = default;
+        explicit throwing_copy_iter(const char* q) : p(q) {}
+        throwing_copy_iter(const throwing_copy_iter& o) : p(o.p)
+        {
+            if (armed)
+                throw std::runtime_error("copy");
+        }
+        throwing_copy_iter& operator=(const throwing_copy_iter& o)
+        {
+            if (armed)
+                throw std::runtime_error("copy");
+            p = o.p;
+            return *this;
+        }
+        ~throwing_copy_iter() = default;
+
+        const char& operator*() const { return *p; }
+        throwing_copy_iter& operator++() { ++p; return *this; }
+        throwing_copy_iter operator++(int) { throwing_copy_iter tmp = *this; ++p; return tmp; }
+        throwing_copy_iter& operator--() { --p; return *this; }
+        throwing_copy_iter operator--(int) { throwing_copy_iter tmp = *this; --p; return tmp; }
+        bool operator==(const throwing_copy_iter& o) const { return p == o.p; }
+    };
+    static_assert(std::bidirectional_iterator<throwing_copy_iter>);
+    static_assert(!std::is_nothrow_move_constructible_v<throwing_copy_iter>);
+    static_assert(!std::is_nothrow_move_assignable_v<throwing_copy_iter>);
 
     template <typename T>
     concept post_decrementable = requires (T i) { i--; };
@@ -462,6 +534,76 @@ TEST(StampInputIterator, ARandomAccessIteratorWithoutThreeWayComparisonIsOrdered
     using pointer_stamp = IOv2::stamp_input_iterator<const char*>;
     static_assert(std::three_way_comparable<pointer_stamp>);
     EXPECT_TRUE(pointer_stamp(str.data()) <=> pointer_stamp(str.data() + 1) < 0);
+}
+
+// An iterator random access to C++17 and bidirectional to C++20 was wrapped as random access by
+// its category, while the wrapper's random-access operations go by the C++20 concept: the
+// standard algorithms dispatching on the category -- std::distance, std::advance, std::next,
+// std::lower_bound -- called a - or a += it lacks, and did not compile. Its category is
+// bidirectional now, as its concept is.
+TEST(StampInputIterator, AnIteratorRandomAccessToCpp17AloneIsBidirectionalWrapped)
+{
+    using stamp_t = IOv2::stamp_input_iterator<cpp17_only_ra_iter>;
+    static_assert(std::is_same_v<stamp_t::iterator_category, std::bidirectional_iterator_tag>);
+    static_assert(std::is_same_v<stamp_t::iterator_concept, std::bidirectional_iterator_tag>);
+    static_assert(std::bidirectional_iterator<stamp_t>);
+
+    // Where both say random access, or C++17 says less, the wrapped iterator's category stays.
+    static_assert(std::is_same_v<IOv2::stamp_input_iterator<legacy_ra_iter>::iterator_category,
+                                 std::random_access_iterator_tag>);
+    static_assert(std::is_same_v<IOv2::stamp_input_iterator<const char*>::iterator_category,
+                                 std::iterator_traits<const char*>::iterator_category>);
+    static_assert(std::is_same_v<IOv2::stamp_input_iterator<bounded_iter>::iterator_category,
+                                 std::bidirectional_iterator_tag>);
+
+    // What the C++17 category promises, the iterator itself does.
+    const std::string str = "abc";
+    const cpp17_only_ra_iter raw{str.data()};
+    EXPECT_EQ((raw + 2)[0], 'c');
+    EXPECT_EQ(*(1 + raw), 'b');
+    EXPECT_EQ(*((raw + 3) - 1), 'c');
+    EXPECT_EQ((raw + 3) - raw, 3);
+    EXPECT_TRUE(raw < raw + 1);
+
+    const stamp_t b(cpp17_only_ra_iter{str.data()});
+    const stamp_t e(cpp17_only_ra_iter{str.data() + str.size()});
+    EXPECT_EQ(std::distance(b, e), 3);
+    EXPECT_EQ(std::ranges::distance(b, e), 3);
+    EXPECT_EQ(*std::next(b, 2), 'c');
+    stamp_t it = b;
+    std::advance(it, 1);
+    EXPECT_EQ(*it, 'b');
+    EXPECT_EQ(*std::lower_bound(b, e, 'b'), 'b');
+    it.rollback();
+    EXPECT_TRUE(it == b);
+}
+
+// The moves were noexcept whatever the wrapped iterator's were: one whose move may throw ended
+// the process instead of handing the exception on, and std::vector and the like took the move
+// for safe. They are noexcept as far as the wrapped iterator's are now.
+TEST(StampInputIterator, AWrappedIteratorsThrowingMoveIsHandedOn)
+{
+    using stamp_t = IOv2::stamp_input_iterator<throwing_copy_iter>;
+    static_assert(!std::is_nothrow_move_constructible_v<stamp_t>);
+    static_assert(!std::is_nothrow_move_assignable_v<stamp_t>);
+    static_assert(std::is_nothrow_move_constructible_v<IOv2::stamp_input_iterator<std::vector<int>::iterator>>);
+    static_assert(std::is_nothrow_move_assignable_v<IOv2::stamp_input_iterator<std::vector<int>::iterator>>);
+    static_assert(std::is_nothrow_move_constructible_v<IOv2::stamp_input_iterator<const char*>>);
+
+    const std::string str = "abc";
+    stamp_t a(throwing_copy_iter{str.data()});
+    ++a;
+    stamp_t b(throwing_copy_iter{str.data()});
+
+    throwing_copy_iter::armed = true;
+    EXPECT_THROW({ stamp_t c(std::move(a)); }, std::runtime_error);
+    EXPECT_THROW(b = std::move(a), std::runtime_error);
+    throwing_copy_iter::armed = false;
+
+    // Neither move took place: a keeps its position and its step.
+    EXPECT_EQ(*a, 'b');
+    a.rollback();
+    EXPECT_EQ(*a, 'a');
 }
 
 // A single-pass iterator that can step back -- steppable_back, not bidirectional -- had no

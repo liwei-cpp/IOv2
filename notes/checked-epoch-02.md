@@ -990,6 +990,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 48447167977，分支用完已删）。确认问题 5 条、存疑 5 条（D S-2 真机后转为无问题），报告在仓库根目录 `issues.md`，已处理的移入本节后即
 从报告中删去，全部处理完后报告随之删除。问题 1 见条目 91，修在 PR #629；问题 2 见条目 92，修在 PR #630；问题 5 见条目 93，修在 PR #631；
 问题 3 见条目 94，修在 PR #632；问题 4 见条目 95，修在 PR #633。
+存疑 B S-1、B S-2 见条目 96，C S-1 见条目 97，三者修在 PR #634。
 
 ### 已修复
 
@@ -1098,6 +1099,44 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     `test_common_fork_unload`、`test_common`（129 条；TSan 下 PID 命名空间一条照旧跳过）通过；clang-cl + xwin 编译通过、Wine 下
     `CopyableMutex*` 11 条通过；共享库模式 `iov2_objects.cpp` 语法检查通过；clang-tidy 23 按 CI 的检查项查改动的头文件无报告（第一版
     `rest` 用 C 数组，报 `modernize-avoid-c-arrays`）。
+96. **`stamp_input_iterator` 双向特化：C++17 类别与 C++20 运算不符；移动无条件 `noexcept`**（存疑 B S-1、B S-2）：
+    - B S-1：`iterator_category` 照抄被包装者的 traits，而 `[]`、`+=`、`-=`、`+`、`-`、排序都以 C++20 的 `random_access_iterator`
+      约束。被包装者按 C++17 是随机访问、按 C++20 只是双向时（C++17 的 `a[n]` 只要能转成 reference，C++20 要求 `j[n]` 就是
+      `iter_reference_t`；`operator-` 返回别的整数类型也是这样），包装器声明随机访问却没有这些运算，`std::distance`、`advance`、
+      `next`、`lower_bound` 等按类别分派的算法编译失败（libc++ 上连 `std::ranges::distance` 也失败，它的非 sized 分支走
+      `std::__distance`）。硬错误，不是静默错误；库内的使用者都走不到。早于 2333a367（条目 87）就有。改为这种情况取
+      `bidirectional_iterator_tag`，与 `iterator_concept` 一致；C++17 类别比随机访问弱时（如按值返回的视图迭代器报 input）照旧照抄，
+      条目 87 的用例不受影响。审查员另提的方案是照 `std::reverse_iterator` 按 C++17 类别也提供随机访问运算，没采用：两套约束并存，
+      `iterator_concept` 与运算又要再对一遍。
+    - B S-2：移动构造、移动赋值自首次提交（4c336f0e）起写死 `noexcept`，被包装者的移动（没有移动时是拷贝）会抛时
+      `std::terminate`，`try/catch` 拦不住，`is_nothrow_move_constructible` 谎报为真。改为
+      `noexcept(std::is_nothrow_move_constructible_v<TIter>)`、`noexcept(std::is_nothrow_move_assignable_v<TIter>)`。两函数都先移动
+      `m_internal`、后动 `m_pos`，抛出时两边的步数都没变。steppable_back 特化的移动是隐式生成的，本来就随成员；ichannel 特化的
+      成员移动都不抛（审查 B OK-1），保持无条件。
+    - 用例：`StampInputIterator.AnIteratorRandomAccessToCpp17AloneIsBidirectionalWrapped`（新类型 `cpp17_only_ra_iter`：
+      `operator[]` 返回 `value_type`；断言类别、概念，`std::distance`、`ranges::distance`、`next`、`advance`、`lower_bound` 的结果，
+      并以 `legacy_ra_iter`、`const char*`、`bounded_iter` 确认原有类别不变；原始迭代器的随机访问运算在用例里直接用一遍，否则 clang
+      以 `-Wunneeded-internal-declaration` 报错），`StampInputIterator.AWrappedIteratorsThrowingMoveIsHandedOn`（新类型
+      `throwing_copy_iter`：拷贝在 `armed` 时抛、无移动；断言 `noexcept` 跟随被包装者，移动构造、移动赋值都把异常交出，之后源的
+      位置与步数不变）。改前的头文件这两条在静态断言处编译失败（审查探针 `.review/tmp/B/p2b_category.cpp`、`p3_misc.cpp` (c) 记了
+      去掉断言后的编译错误与 `terminate`）；改后 g++ 16、clang 23、clang ASan/UBSan 下 `StampInputIterator` 20 条通过，clang-cl +
+      xwin + Wine 下 20 条通过（MSVC STL 的算法同样按类别分派）；g++ 16 全量 ctest 69 个测试程序通过（条目 97 的改动之前；
+      clang 的全量交给 CI）。clang-tidy 23 按 CI 的检查项查头文件，只报 ichannel 特化 `stamp_input_iterator(std::default_sentinel_t)` 非 explicit，main 上原样存在、有意如此（审查 B OK-3）。
+97. **MSVC STL：`lru_cache` 的预留判断不含 hash 结果到 `size_t` 的转换**（存疑 C S-1）：与条目 94 同构，在 hash 一侧。`unordered_key`
+    只要求 `std::hash<T>{}(v)` 可转换为 `size_t`，`reserve_if_hash_may_throw` 只问 `is_nothrow_invocable_v<hasher, TK>`；MSVC 的
+    `_Hashval` 在 rehash 里做 `static_cast<size_t>`，调用 `noexcept`、转换会抛的 hash 因此不预留，转换抛出即清表（审查探针
+    `.review/tmp/C/p2_hashconv.cpp`，Wine `/MT`：`0 of 8 left`）。标准要求 `std::hash` 特化返回 `size_t`（Cpp17Hash），这种类型本属调用方
+    违约，所以列存疑；但 IOv2 自己的概念放进了它。三个方案：条件补一项、把 `unordered_key` 收紧为 `std::same_as<std::size_t>`、只写文档。
+    选了补一项：`!std::is_nothrow_convertible_v<std::invoke_result_t<const hasher&, const TK&>, std::size_t>`，与条目 94 对称；收紧概念要动
+    `prefix_tree` 也在用的公开约束。三个标准库实测（同一探针 + 新用例）：MSVC STL 改前清表、改后不丢键；libc++ 改前改后都不丢键（异常照常
+    交出）；libstdc++ 改前改后都 `terminate`：hash 调用 `noexcept` 时它不缓存 hash 值，插入节点时在 `noexcept` 的
+    `_M_bucket_index(const __node_value_type&)`（GCC 16 `hashtable.h:815`）里重算邻居的桶号，转换在那里抛出，与 `lru_cache` 无关，
+    正是标准要求 `size_t` 的缘故。用例 `LruCacheFaultInjection.AHashConversionThrowingInARehashLosesNoKey`（新键类型 `HashConvThrowingKey`：
+    hash `noexcept`、返回 `hash_value`，其 `operator size_t` 按次数抛；复用 `put_ninth_key_failing_each_call`；夹具的复位收成
+    `disarm_all()`），libstdc++ 上 `GTEST_SKIP`；三条 `static_assert` 在各平台上确认这种类型合 `unordered_key`、调用不抛、转换可能抛。
+    clang-cl + xwin `/MT` + Wine：改前的头文件只这条失败、其余 23 条 `LruCache` 通过，改后 `LruCache` 与 `StampInputIterator` 44 条全过；
+    g++ 16、clang 23 ASan/UBSan 下 `common` 132 条通过、1 条跳过。clang-tidy 23 查 `lru_cache.h` 只报 :307 的 `bugprone-signed-bitwise`，
+    同条目 94，main 上原样存在。
 
 ---
 

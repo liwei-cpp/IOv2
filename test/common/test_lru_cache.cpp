@@ -120,6 +120,29 @@ namespace
         result operator==(const ImplicitConvThrowingKey& other) const noexcept { return {val == other.val}; }
         result operator!=(const ImplicitConvThrowingKey& other) const noexcept { return {val != other.val}; }
     };
+
+    // Fault injection: hashing is noexcept, but yields a class whose conversion to size_t throws
+    // on the throw_at-th call. unordered_key admits it, while std::hash's own requirements want
+    // size_t itself.
+    struct HashConvThrowingKey
+    {
+        int val;
+        static inline int conv_count = 0;
+        static inline int throw_at = -1;
+
+        struct hash_value
+        {
+            std::size_t v;
+            operator std::size_t() const
+            {
+                if (throw_at != -1 && ++conv_count >= throw_at)
+                    throw std::runtime_error("Simulated hash conversion failure");
+                return v;
+            }
+        };
+
+        bool operator==(const HashConvThrowingKey&) const = default;
+    };
 }
 
 template <>
@@ -158,8 +181,21 @@ struct std::hash<ImplicitConvThrowingKey>
     std::size_t operator()(const ImplicitConvThrowingKey&) const noexcept { return 0; }
 };
 
+template <>
+struct std::hash<HashConvThrowingKey>
+{
+    HashConvThrowingKey::hash_value operator()(const HashConvThrowingKey& k) const noexcept
+    {
+        return {hash<int>{}(k.val)};
+    }
+};
+
 static_assert(IOv2::unordered_key<ConvThrowingKey>);
 static_assert(IOv2::unordered_key<ImplicitConvThrowingKey>);
+static_assert(IOv2::unordered_key<HashConvThrowingKey>);
+// The call is nothrow; the conversion a map makes of its result is not.
+static_assert(std::is_nothrow_invocable_v<const std::hash<HashConvThrowingKey>&, const HashConvThrowingKey&>);
+static_assert(!std::is_nothrow_convertible_v<HashConvThrowingKey::hash_value, std::size_t>);
 // The two conversions a cache has to ask about part ways here.
 static_assert(noexcept(static_cast<bool>(std::declval<const ImplicitConvThrowingKey&>() ==
                                          std::declval<const ImplicitConvThrowingKey&>())));
@@ -387,8 +423,18 @@ TEST(LruCache, MoveAssignmentOverAFilledCacheLeavesBothUsable)
 class LruCacheFaultInjection : public ::testing::Test
 {
 protected:
-    void SetUp() override { arm(-1); arm_hash(-1); arm_eq(-1); arm_conv(-1); arm_implicit_conv(-1); }
-    void TearDown() override { arm(-1); arm_hash(-1); arm_eq(-1); arm_conv(-1); arm_implicit_conv(-1); }
+    void SetUp() override { disarm_all(); }
+    void TearDown() override { disarm_all(); }
+
+    static void disarm_all()
+    {
+        arm(-1);
+        arm_hash(-1);
+        arm_eq(-1);
+        arm_conv(-1);
+        arm_implicit_conv(-1);
+        arm_hash_conv(-1);
+    }
 
     static void arm(int throw_at)
     {
@@ -420,6 +466,12 @@ protected:
         ImplicitConvThrowingKey::throw_at = throw_at;
     }
 
+    static void arm_hash_conv(int throw_at)
+    {
+        HashConvThrowingKey::conv_count = 0;
+        HashConvThrowingKey::throw_at = throw_at;
+    }
+
     // A cache of 16 holds keys 1-8, and putting key 9 fails at its n-th hash (or ==) for
     // n = 1, 2, ... until the put goes through. A failed put must leave 1-8 in and 9 out, and the
     // cache must then fill up to 16 without losing a key. With moved_from, the cache is one a
@@ -434,8 +486,10 @@ protected:
                 arm_eq(throw_at);
             else if constexpr (std::is_same_v<Key, ConvThrowingKey>)
                 arm_conv(throw_at);
-            else
+            else if constexpr (std::is_same_v<Key, ImplicitConvThrowingKey>)
                 arm_implicit_conv(throw_at);
+            else
+                arm_hash_conv(throw_at);
         };
 
         bool went_through = false;
@@ -605,6 +659,22 @@ TEST_F(LruCacheFaultInjection, AnImplicitConversionThrowingInARehashLosesNoKey)
     for (const bool use_put : {true, false})
         for (const bool moved_from : {false, true})
             put_ninth_key_failing_each_call<ImplicitConvThrowingKey>(use_put, moved_from);
+}
+
+// unordered_key lets the hash return a type that only converts to size_t, and the MSVC STL's
+// rehash converts it. The reservation used to ask the call alone, nothrow here, and left this
+// key out: a conversion throwing in the rehash emptied the cache. libstdc++ takes such a hash
+// for nothrow too, caches no hash codes, and converts again in a noexcept function as it links
+// a node in: the process ends there, whatever the cache does.
+TEST_F(LruCacheFaultInjection, AHashConversionThrowingInARehashLosesNoKey)
+{
+#if defined(__GLIBCXX__)
+    GTEST_SKIP() << "libstdc++ ends the process when this conversion throws";
+#else
+    for (const bool use_put : {true, false})
+        for (const bool moved_from : {false, true})
+            put_ninth_key_failing_each_call<HashConvThrowingKey>(use_put, moved_from);
+#endif
 }
 
 // A cache whose hash may throw used to reserve its whole capacity on its first put. Too large a

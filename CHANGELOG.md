@@ -59,6 +59,17 @@
 
 #### 修复
 
+- `stamp_input_iterator` 包装双向迭代器时：
+  - 被包装的迭代器按 C++17 是随机访问、按 C++20 只是双向的（如 `operator[]` 返回值而不是引用），
+    包装后的 `iterator_category` 不再是 `random_access_iterator_tag`，改为 `bidirectional_iterator_tag`。
+    包装器的随机访问运算按 C++20 概念提供，此前 `std::distance`、`std::advance`、`std::next`、
+    `std::lower_bound` 等按类别分派的算法因此编译不过。
+  - 移动构造与移动赋值的 `noexcept` 随被包装迭代器的移动而定。此前无条件 `noexcept`，被包装迭代器的
+    移动抛出时进程终止，`std::vector` 等也会误以为移动不抛。
+- MSVC STL 上，键的 `std::hash` 返回的不是 `size_t`、而是能转换成它的类型时（`unordered_key` 允许，
+  `std::hash` 本身的要求不允许），这一转换若可能抛出，`lru_cache` 也预留哈希桶。此前只看调用本身是否
+  不抛，转换在哈希表扩容中抛出时清空整个缓存。libstdc++ 上这样的转换抛出时由标准库终止进程，与
+  `lru_cache` 无关。
 - Linux 上，header-only 模式下插件有自己的一份 `copyable_mutex` fork 记录时（以
   `-fvisibility=hidden` 编译，或 clang 编、主程序不含 IOv2），插件卸载后不再留下一页内存。
   `copyable_mutex` 第一次 fork 时用的标记页此前另行 `mmap`，卸载时无人交还，插件每载入一次、
@@ -763,6 +774,22 @@ have no release line of their own.
 
 #### Fixed
 
+- `stamp_input_iterator` wrapping a bidirectional iterator:
+  - for an iterator random access to C++17 and only bidirectional to C++20 (an `operator[]`
+    returning a value rather than a reference, say), `iterator_category` is now
+    `bidirectional_iterator_tag`, not `random_access_iterator_tag`. The wrapper offers its
+    random-access operations by the C++20 concept, so `std::distance`, `std::advance`,
+    `std::next`, `std::lower_bound` and the other algorithms dispatching on the category did
+    not compile.
+  - the move constructor and move assignment are `noexcept` as far as the wrapped iterator's
+    moves are. They were `noexcept` regardless, so a throwing move of the wrapped iterator
+    ended the process, and `std::vector` and the like took the move for safe.
+- On the MSVC STL, `lru_cache` reserves its buckets as well for a key whose `std::hash` returns
+  a type that converts to `size_t` rather than `size_t` itself (which `unordered_key` admits
+  and `std::hash`'s own requirements do not), when that conversion may throw. It asked whether
+  the call may throw alone, and the conversion throwing while the map grew emptied the whole
+  cache. On libstdc++ such a conversion throwing ends the process in the standard library,
+  whatever the cache does.
 - On Linux, in header-only mode, a plugin with a `copyable_mutex` fork record of its own (built
   with `-fvisibility=hidden`, or by clang for a program without IOv2) no longer leaves a page of
   memory behind when it is unloaded. The mark page `copyable_mutex` uses from the first fork on
