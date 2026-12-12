@@ -11,3 +11,16 @@ extern "C" __attribute__((visibility("default"))) int iov2_test_plugin_fork_watc
 {
     return IOv2::detail::copyable_mutex_fork_watch;
 }
+
+// The fork record the plugin uses: its own, unless the dynamic linker bound it to another
+// module's.
+extern "C" __attribute__((visibility("default"))) const void* iov2_test_plugin_fork_state()
+{
+    return &IOv2::detail::copyable_mutex_fork_state;
+}
+
+// The fork mark in that record, made now if it was not yet; null where there is none.
+extern "C" __attribute__((visibility("default"))) const void* iov2_test_plugin_fork_mark()
+{
+    return IOv2::detail::copyable_mutex_fork_mark();
+}

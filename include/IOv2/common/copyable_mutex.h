@@ -30,12 +30,16 @@ namespace IOv2::detail
  *
  * `forking` 是已过 IOv2 的 prepare 回调、尚未到 parent 回调的 `fork()` 数。子进程里 `forking`
  * 是 fork 那一刻的值，不为零，直到子进程回调把代数加一并清零；`forking` 不为零时，靠 `mark`
- * 认出自己是这样的子进程。`mark` 指向第一次 fork 时建立的标记页（见
+ * 认出自己是这样的子进程。`mark` 指向第一次 fork 时在 `mark_storage` 里建立的标记页（见
  * `platform/fork_backend.h` 的 `make_fork_mark`）：prepare 回调写 1，内核在子进程里把它清零，
  * 子进程回调再写回 1。没有这种页时（Linux 4.14 以前、非 Linux，或建立失败，此后 `no_mark`
  * 为真）退回比较进程号：`forker` 是执行 prepare 回调的进程号，进程号与它不同即是子进程。
  * 进程号可能与父进程相同（fork 进另一个 PID 命名空间时，例如 1 号进程 `unshare` 后 fork），
  * 所以有标记页时不用它。
+ *
+ * 标记页就在本记录里，不另行 `mmap`：header-only 模式下插件可能有自己的一份记录，插件卸载时
+ * 页随记录一起解除映射，不留下来。glibc 先注销插件的 fork 回调、再解除它的映射，回调不会碰到
+ * 已解除映射的页。
  * @endif
  *
  * @lang{EN}
@@ -45,13 +49,19 @@ namespace IOv2::detail
  * `forking` counts the `fork()`s past IOv2's prepare handler and not yet at its parent
  * handler. A child holds `forking` as it was at the fork, nonzero, until the child handler
  * bumps the generation and clears it; while `forking` is nonzero, `mark` tells the child it is
- * such a child. `mark` points into the mark page made at the first fork (see `make_fork_mark`
- * in `platform/fork_backend.h`): the prepare handler writes 1, the kernel clears it in the
- * child, and the child handler writes 1 back. Where there is no such page (Linux before 4.14,
- * other systems, or a failure to make it, after which `no_mark` is true), the process id is
- * compared instead: `forker` is the process that ran the prepare handler, and an id other than
- * it means a child. A child's id may equal its parent's (forking into another PID namespace,
- * as when process 1 calls `unshare` and forks), so the id is not used where there is a page.
+ * such a child. `mark` points into the mark page made in `mark_storage` at the first fork (see
+ * `make_fork_mark` in `platform/fork_backend.h`): the prepare handler writes 1, the kernel
+ * clears it in the child, and the child handler writes 1 back. Where there is no such page
+ * (Linux before 4.14, other systems, or a failure to make it, after which `no_mark` is true),
+ * the process id is compared instead: `forker` is the process that ran the prepare handler,
+ * and an id other than it means a child. A child's id may equal its parent's (forking into
+ * another PID namespace, as when process 1 calls `unshare` and forks), so the id is not used
+ * where there is a page.
+ *
+ * The mark page is part of this record, not mmap()ed apart: in header-only mode a plugin may
+ * have a record of its own, and when it is unloaded the page is unmapped with the record rather
+ * than left behind. glibc drops the plugin's fork handlers before it unmaps the plugin, so no
+ * handler reaches an unmapped page.
  * @endif
  */
 struct fork_state
@@ -62,6 +72,7 @@ struct fork_state
     std::mutex            refresh;
     std::atomic<std::atomic<unsigned char>*> mark{nullptr};
     std::atomic<bool>     no_mark{false};
+    fork_mark_storage     mark_storage;
 };
 
 #if defined(IOV2_SHARED)
@@ -74,13 +85,13 @@ inline constinit fork_state copyable_mutex_fork_state;
 /**
  * @lang{ZH}
  * 取标记页里的标记，第一次调用时建立。建立失败就记下 `no_mark`，此后不再尝试，返回空指针。
- * 两个线程同时第一次 fork 时各建一页，留下先登记的那页，另一页交还。
+ * 两个线程同时第一次 fork 时建立的是同一页，得到同一个标记。
  * @endif
  *
  * @lang{EN}
  * The mark in the mark page, made on the first call. A failure to make it sets `no_mark`, after
  * which no attempt is made and a null pointer is returned. Two threads forking for the first
- * time at once make a page each; the one recorded first stays and the other is given back.
+ * time at once make the same page, and get the same mark.
  * @endif
  */
 inline std::atomic<unsigned char>* copyable_mutex_fork_mark() noexcept
@@ -89,16 +100,14 @@ inline std::atomic<unsigned char>* copyable_mutex_fork_mark() noexcept
     auto* mark = state.mark.load(std::memory_order_acquire);
     if (mark != nullptr || state.no_mark.load(std::memory_order_relaxed))
         return mark;
-    void* page = make_fork_mark();
-    if (page == nullptr)
+    mark = make_fork_mark(state.mark_storage);
+    if (mark == nullptr)
     {
         state.no_mark.store(true, std::memory_order_relaxed);
         return nullptr;
     }
-    auto* made = std::construct_at(static_cast<std::atomic<unsigned char>*>(page), static_cast<unsigned char>(1));
-    if (state.mark.compare_exchange_strong(mark, made, std::memory_order_acq_rel, std::memory_order_acquire))
-        return made;
-    drop_fork_mark(page);
+    mark->store(1, std::memory_order_relaxed);
+    state.mark.store(mark, std::memory_order_release);
     return mark;
 }
 
@@ -215,7 +224,8 @@ inline void copyable_mutex_catch_up_fork() noexcept
  * 共享库模式下各模块各登记一次。这无害：prepare 与 parent 回调成对增减 `forking`，子进程里
  * 第一个执行的子进程回调做完事后清零，其余的什么都不做；包含 IOv2 头文件的模块载入后不可
  * 卸载（见 `iov2_export.h`），登记的回调地址一直有效。header-only 模式下，macOS 上登记回调的
- * 模块同样不可卸载，由后端钉住；Linux 上模块照常卸载，glibc 同时注销它的回调。
+ * 模块同样不可卸载，由后端钉住；Linux 上模块照常卸载，glibc 同时注销它的回调，它的 fork 记录
+ * 连同标记页随模块解除映射。
  * @endif
  *
  * @lang{EN}
@@ -228,7 +238,8 @@ inline void copyable_mutex_catch_up_fork() noexcept
  * does the work and clears it, the rest doing nothing; a module that includes IOv2 headers
  * cannot be unloaded (see `iov2_export.h`), so the registered handlers stay mapped. In
  * header-only mode a module registering the handlers cannot be unloaded on macOS either, the
- * backend pinning it; on Linux it unloads as usual, and glibc drops its handlers.
+ * backend pinning it; on Linux it unloads as usual, glibc drops its handlers, and its fork
+ * record goes with it, the mark page included.
  * @endif
  */
 inline const int copyable_mutex_fork_watch = register_fork_handlers(

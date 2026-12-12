@@ -14,6 +14,8 @@
 
 #pragma once
 
+#include <atomic>
+
 namespace IOv2::detail
 {
 // constexpr, so the caller's variable is constant-initialized rather than given a dynamic
@@ -23,7 +25,7 @@ constexpr int register_fork_handlers(void (*)(), void (*)(), void (*)()) noexcep
 // Never asked: with no fork(), the count of forks under way stays zero.
 constexpr long current_process_id() noexcept { return 0; }
 
-// Never called, for the same reason.
-constexpr void* make_fork_mark() noexcept { return nullptr; }
-constexpr void drop_fork_mark(void*) noexcept {}
+// Never called, for the same reason; no storage for a mark page.
+struct fork_mark_storage {};
+constexpr std::atomic<unsigned char>* make_fork_mark(fork_mark_storage&) noexcept { return nullptr; }
 }

@@ -59,6 +59,12 @@
 
 #### 修复
 
+- Linux 上，header-only 模式下插件有自己的一份 `copyable_mutex` fork 记录时（以
+  `-fvisibility=hidden` 编译，或 clang 编、主程序不含 IOv2），插件卸载后不再留下一页内存。
+  `copyable_mutex` 第一次 fork 时用的标记页此前另行 `mmap`，卸载时无人交还，插件每载入一次、
+  其间 fork 过，就多留一页。现在标记页是 fork 记录里整页对齐的零初始化成员，随模块一起解除映射。
+  记录因此在 x86 上大 4 KiB，在其他架构上大 64 KiB（Linux 在那里的最大页），在模块的 `.bss` 里，
+  不用的页不占物理内存。
 - MSVC STL 上，键的 `==` 返回的类型若有不抛的 `explicit operator bool` 和一个可能抛出的隐式转换（如 `operator int`），
   `lru_cache` 不再把比较判为不抛。判断原先按 `static_cast<bool>` 的直接初始化，explicit 的那个胜出；`std::equal_to`
   却按 `return a == b;` 的复制初始化转换，走隐式那个，在哈希表扩容中抛出时清空整个缓存，违反 Capacity ≤ 65536 时不会
@@ -757,6 +763,14 @@ have no release line of their own.
 
 #### Fixed
 
+- On Linux, in header-only mode, a plugin with a `copyable_mutex` fork record of its own (built
+  with `-fvisibility=hidden`, or by clang for a program without IOv2) no longer leaves a page of
+  memory behind when it is unloaded. The mark page `copyable_mutex` uses from the first fork on
+  was mmap()ed apart, and nothing gave it back on unloading: a page for every time the plugin was
+  loaded and the process forked meanwhile. It is now a page-aligned, zero-initialized member of
+  the fork record, unmapped with the module. The record grows by 4 KiB on x86 and by 64 KiB
+  elsewhere (Linux's largest page there), in the module's `.bss`, where pages unused take no
+  physical memory.
 - On the MSVC STL, `lru_cache` no longer takes a key's comparison for nothrow when its `==`
   yields a type with a nothrow `explicit operator bool` and an implicit conversion that may
   throw (`operator int`, say). It asked `static_cast<bool>`, a direct-initialization, where the
