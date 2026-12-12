@@ -125,14 +125,16 @@ struct stamp_input_iterator<TIter>
     stamp_input_iterator(const stamp_input_iterator&) = default;
     stamp_input_iterator& operator=(const stamp_input_iterator&) = default;
 
-    stamp_input_iterator(stamp_input_iterator&& val) noexcept
+    // nothrow as far as the wrapped iterator's move is: one that may throw would otherwise end
+    // the process, and std::vector and the like would take the move for safe.
+    stamp_input_iterator(stamp_input_iterator&& val) noexcept(std::is_nothrow_move_constructible_v<TIter>)
         : m_internal(std::move(val.m_internal))
         , m_pos(val.m_pos)
     {
         val.m_pos = 0;
     }
 
-    stamp_input_iterator& operator=(stamp_input_iterator&& val) noexcept
+    stamp_input_iterator& operator=(stamp_input_iterator&& val) noexcept(std::is_nothrow_move_assignable_v<TIter>)
     {
         if (this != &val)
         {
@@ -148,12 +150,20 @@ struct stamp_input_iterator<TIter>
     // iterator_concept by the C++20 concept this specialization is constrained on: a view
     // iterator returning by value reports input as its C++17 category, and with that alone the
     // wrapper would be no bidirectional iterator itself (%EY and step_back would treat it as
-    // single-pass). The C++17 category is still the wrapped iterator's own.
+    // single-pass). The C++17 category is still the wrapped iterator's own, but for one that
+    // C++17 takes for random access and C++20 does not (an operator[] returning another type
+    // than the reference, say): the wrapper's random-access operations go by the C++20 concept,
+    // so it is bidirectional there, or std::distance, std::advance and the like, dispatching on
+    // the category, would call operations it lacks.
     using value_type        = std::iter_value_t<TIter>;
     using difference_type   = std::iter_difference_t<TIter>;
     using pointer           = typename std::iterator_traits<TIter>::pointer;
     using reference         = std::iter_reference_t<TIter>;
-    using iterator_category = typename std::iterator_traits<TIter>::iterator_category;
+    using iterator_category = std::conditional_t<
+        !std::random_access_iterator<TIter> &&
+            std::derived_from<typename std::iterator_traits<TIter>::iterator_category, std::random_access_iterator_tag>,
+        std::bidirectional_iterator_tag,
+        typename std::iterator_traits<TIter>::iterator_category>;
     using iterator_concept  = std::conditional_t<std::random_access_iterator<TIter>,
                                                  std::random_access_iterator_tag,
                                                  std::bidirectional_iterator_tag>;
