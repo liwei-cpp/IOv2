@@ -987,10 +987,27 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 ## 第五轮（2026-12-09，基于 `fc7edb4a`）：`common/`
 
 六名审查员分文件并行，方法同第三轮，另按任务要求把各轮「未覆盖」当待办做；真机探针分支 `probe/r5-realmachine`（run 48446727399、
-48447167977，分支用完已删）。确认问题 5 条、存疑 5 条（D S-2 真机后转为无问题），报告在仓库根目录 `issues.md`，已处理的移入本节后即
-从报告中删去，全部处理完后报告随之删除。问题 1 见条目 91，修在 PR #629；问题 2 见条目 92，修在 PR #630；问题 5 见条目 93，修在 PR #631；
-问题 3 见条目 94，修在 PR #632；问题 4 见条目 95，修在 PR #633。
-存疑 B S-1、B S-2 见条目 96，C S-1 见条目 97，三者修在 PR #634。
+48447167977，分支用完已删）。确认问题 5 条、存疑 6 条（D S-2 真机后转为无问题）。报告（仓库根目录 `issues.md`）的各项已全部处理、
+移入本节，报告随之删除；各审查员的完整记录（调用链、编译命令、输出摘录）在 `.review/<代号>.md`，探针在 `.review/tmp/<代号>/`。
+问题 1 见条目 91，修在 PR #629；问题 2 见条目 92，修在 PR #630；问题 5 见条目 93，修在 PR #631；问题 3 见条目 94，修在 PR #632；
+问题 4 见条目 95，修在 PR #633。存疑 B S-1、B S-2 见条目 96，C S-1 见条目 97，三者修在 PR #634；C S-2、C S-3 见条目 98、99，修在
+PR #635；D S-2 见条目 103。验证后确认无问题的见条目 100–105，真机结果与对前几轮待办的推进见本节「真机核实」，与旧条目的出入见
+「与旧条目的出入」。
+
+| 代号 | 文件 | 结果 |
+|---|---|---|
+| A | `prefix_tree.h` | 确认 0、存疑 0 |
+| B | `stamp_input_iterator.h` | 确认 0、存疑 2（条目 96） |
+| C | `lru_cache.h`、`copyable_atomic.h` | 确认 1（条目 94）、存疑 3（条目 97–99） |
+| D | `clocale_wrapper.h` + `platform/{,posix/,windows/}clocale_backend.h` | 确认 1 + 真机新发现 1（条目 92、93）、存疑 1（真机后无问题） |
+| E | `copyable_mutex.h` + `platform/{,posix/,windows/}fork_backend.h` | 确认 2（条目 91、95） |
+| F | `sing_temp.h`、`metafunctions.h`、`defs.h`、`iochannel_defs.h`、`iov2_export.h` | 确认 0、存疑 0 |
+
+真机：windows-latest（Server 2025，cl 19.52）、windows-2022（cl 19.44）各 `/MT`、`/MD`，macos-latest（macOS 26.7.2，Apple clang 21）。
+范围沿调用链含 `platform/` 下的 clocale 与 fork 后端（`env_backend` 不被 `common/*.h` 引用，未看）。开始时笔记里还没有「## 本清单
+未覆盖的范围」一节（起这一作用的是第二、三轮末尾的「### 未覆盖」），本轮按那两节取待办，结束时在文件末尾新建该节。第四轮的基线
+`6114b0df` 在当前仓库已不存在；第四轮之后的 `e3d88ed8`（12 个类型的自移动赋值）笔记里没有条目，本轮 A、B 覆盖了它在 `common/` 的部分
+（条目 100、101，无问题）。
 
 ### 已修复
 
@@ -1137,15 +1154,179 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     clang-cl + xwin `/MT` + Wine：改前的头文件只这条失败、其余 23 条 `LruCache` 通过，改后 `LruCache` 与 `StampInputIterator` 44 条全过；
     g++ 16、clang 23 ASan/UBSan 下 `common` 132 条通过、1 条跳过。clang-tidy 23 查 `lru_cache.h` 只报 :307 的 `bugprone-signed-bitwise`，
     同条目 94，main 上原样存在。
+98. **`lru_cache` 缓存不等于自身的键，驱逐时 `erase(end())`**（存疑 C S-2）：`TK = double` 满足 `unordered_key`，`put(NaN, v)` 时
+    `find` 不中（NaN ≠ NaN），新项进链表、`insert` 也成功；等它被驱逐，`evict_lru` 的 `find` 返回 `end()`，随即 `erase(end())`。审查
+    探针 `.review/tmp/C/p3_nan.cpp`（容量 2：put NaN、1.0、2.0）：libstdc++、libc++ 的 UBSan 报空指针成员访问，MSVC `/MTd` 访问违例，
+    `/MT` release 碰巧不崩。`8657834a`（条目 70，驱逐改为先 `find` 再按迭代器删）之前按键删，对 NaN 什么也不删、不崩，但表里留下指向
+    已释放链表节点的项、无界增长（`p3b_nan_old.cpp`；MSVC `/MT` 下该程序在 Wine 里挂起，未查）。NaN 违反 `std::equality_comparable`
+    "`==` 是等价关系"的语义要求，所以列存疑；可 `std::unordered_map` 自己对 NaN 只是"存进去取不出来"，UB 是缓存"项必在表中"的假设
+    带来的，而 `double` 是概念明确放行的类型。考虑过的三个修法：只写文档（UB 留着）；`find` 得 `end()` 时跳过 `erase`（退回条目 70 之前的
+    无界增长）；驱逐时退回线性查找指向该节点的表项。最后定为在插入处拒绝：`put`、`try_put` 未命中、插入新项之前判 `!(key == key)`，
+    成立则不缓存（`put` 什么也不做，`try_put` 返回 false）。这样的项本来就既查不到也驱逐不掉，缓存允许不缓存；命中的路径不多一次比较，
+    插入新键多一次 `==`，在改动任何东西之前，抛出照常交出。不选抛异常：用 `double` 作键的调用方都得为 NaN 准备 `try/catch`。拦不住的
+    更偏的违约（哈希不确定、`==` 不对称）写进类说明，属调用方责任。用例 `LruCache.AKeyUnequalToItselfIsNotCached`（`lru_cache<double,
+    int, 2>`：`try_put(NaN)` 为假、`get(NaN)` 不中、NaN 不挤掉已有的键、此后驱逐照常）：改前的头文件在 clang ASan/UBSan 下 SEGV，改后通过。
+99. **`lru_cache` 被驱逐或被替换的值析构时重入同一缓存**（存疑 C S-3）：
+    - 驱逐：`put`/`try_put` 先 `emplace_front` 新项，再 `evict_lru`，再以 `front()` 登记进表，默认驱逐不动链表头。被驱逐的值在
+      `pop_back` 里析构；它若调用同一缓存的 `put(k2, …)`（值里持有的对象析构时回写缓存，库内的值是 `shared_ptr<abs_ft>`，正是这种
+      形态），k2 成了链表头并入表，外层的 `insert` 拿到 k2（已在表中，不插入），外层的新项留在链表里、不在表中，之后驱逐它同样
+      `erase(end())`；`roll_back_insert` 的 `pop_front` 在同样的重入后也会弹错项。审查探针 `.review/tmp/C/p4_reenter.cpp`：libstdc++、
+      libc++ UBSan 报错，MSVC `/MT` 在 Wine 下挂起（未查）。
+    - 替换（审查时没列，修 C S-3 时读出）：`put` 更新已有键原为 `l_it->second = std::move(value)` 再 `splice`；赋值释放旧值，旧值的
+      析构若 `put` 了别的键，可能把 `l_it` 这一项驱逐掉（容量为 1 时必然），随后的 `splice` 作用在已释放的节点上。
+    - 审查员的建议是插入前记下迭代器、以它登记与回滚，但那仍要求 `std::list::pop_back` 在析构元素途中被重入时不出错，标准不保证
+      （[reentrancy]）。改为推迟析构：`evict_lru` 把被驱逐的节点 `splice` 进一个局部链表（不分配、不抛、不析构），表里删掉它；局部链表
+      在 `put`/`try_put` 返回时、缓存已一致之后才析构。局部链表是 `std::optional<list_type>`，只在真要驱逐时 `emplace()`：MSVC STL 的
+      `list` 默认构造要分配哨兵节点，直接声明会让每次插入新键（多数不驱逐）多一次分配；`emplace()` 在 `evict_lru` 里、改动任何东西之前，
+      分配失败缓存原样不动。新项以 `emplace_front` 之后记下的迭代器登记、回滚时 `erase` 它，不再依赖链表头。替换改为
+      `TV held(std::move(value)); swap(l_it->second, held);` 再 `splice`，`held` 带着旧值在返回时析构；代价是大类型的值多一次拷贝构造与
+      三次移动（`std::swap`），库内的值都是 `shared_ptr`。类说明写明：被驱逐的项与替换下来的旧值析构时可以调用本缓存；键与值的拷贝、
+      哈希、`==` 不可以，缓存析构、移动赋值、插入失败回滚时析构的项也不可以（后两者仍在容器操作途中）。
+    - 用例 `LruCacheReentry.AnEvictedValueMayPutIntoTheCacheAsItIsDestroyed`（值为 `shared_ptr<reentry_guard>`，容量 2：放 1、2，再放 3
+      驱逐 1，1 的析构放 100，又驱逐 2；之后 3 与 100 都查得到，再放 4、5 两者依次被驱逐）与
+      `AReplacedValueMayPutIntoTheCacheAsItIsDestroyed`（容量 1：替换 1 的值，旧值析构放 100 驱逐 1）。改前的头文件前者在新放入的 3
+      查不到处失败，后者 ASan heap-use-after-free；改后通过。
+    - 条目 98、99 的验证：g++ 16、clang 23 ASan/UBSan 下 `LruCache` 26 条通过（libstdc++ 上条目 97 的一条跳过）、`common` 135 条通过；
+      clang-cl + xwin `/MT` + Wine 下 `LruCache` 27 条通过；clang-tidy 23 查 `lru_cache.h` 只报 `reserve_limit` 一行的
+      `bugprone-signed-bitwise`（同条目 94，行号随新增注释移到 :343）。
+
+### 确认无误
+
+以下行号以 `fc7edb4a` 为准；"三库"指 libstdc++（g++ 16）、libc++ 23.1.6、MSVC STL 14.44（clang-cl + xwin，Wine 11）。
+
+100. `prefix_tree`（A，探针在 `.review/tmp/A/`）：
+     - `e3d88ed8` 的 `node::operator=(node&&)`：自移动（1 次、连续 3 次、`std::swap(t, t)`）、移入非空目标、移动后的源再查找 / `add` /
+       被移动，`<char,int>`、`<wchar_t,std::string>` × 根有值 / 无值 / 空树（`move_probe.cpp`，自建 `operator new` 计数）；64 KB 栈的线程里
+       把 250 万节点的树经移动赋值换掉，拆树 0 次分配、不溢栈（073dbb46 的单链表拆树没被绕过）。noexcept 条件与成员一致；MSVC 上移动
+       赋值判 nothrow、移动构造判可抛，与 `:95` 的注释一致。三库 `bad=0`，ASan/UBSan/LSan 干净。`TValue` 的移动赋值在 `children` 已移入后
+       抛出：两树都可继续用、无泄漏，与改前的默认移动赋值同为基本保证，树仅库内使用，不报。阳性对照：`e3d88ed8~1` 的头文件在 libc++
+       上 5 处、libstdc++ 上 1 处 BAD。
+     - 两个 `max_match` 的边界（`match_probe.cpp` 的 `edges()`）：6 棵树（含空树、只有空键）× 15 个输入（含 `""`）× 5 种迭代器
+       （`string`、`list`、`counted_iterator` + `default_sentinel`、`ichannel_iterator`、`stamp<ichannel_iterator>`），对照"取最长前缀键"
+       的参考实现比对值、返回位置与通道里剩下的内容；`out` 先置非空，无匹配时须清成 nullopt。三库 `bad=0`。
+     - 压回途中抛出（`injected()`，条目 59、81、86 的 @note）：第 k 次分配抛 `bad_alloc`、k 扫到不再抛为止，(deep, keylen) = (300,1)、
+       (40,3)、(5,2) 及输入在长键中间结束的两组；两种形态都做（条目 59 只做过 channel 版）。抛出后剩余输入恒为原输入的连续后缀，读的
+       途中抛出停在抛出点，压回途中抛出丢的是开头已读的一段，与 @note 一致；stamp 形态与 channel 形态逐点相同。三库 `bad=0`、LSan 干净。
+     - `steppable_back` 版的随机访问回退在差值为 16 字节类型的迭代器上（`iota_probe.cpp`，`views::iota(97LL, 100LL)` 等）：
+       `-std=c++23`、`gnu++23`、libc++ 均正确。
+     - 读码：大类型值的结果指针指向节点内的值，树移动后指向根值的指针留在源对象里，移动后的有效性本无承诺，库内唯一大值树
+       `s_timezone_tree` 构造后不再移动；`out = node_ptr->val` 抛出时输入停在当前字符之前；`node::operator=` 的源是自己的后代时会悬空，
+       `node` 私有、公开接口造不出；向量构造的上界对位宽 ≥ 64 的 `TValue` 同样成立（条目 80 已实测窄类型）。
+101. `stamp_input_iterator`（B，探针在 `.review/tmp/B/`）：
+     - `e3d88ed8` 的 ichannel 特化移动赋值与移动构造（`p1_move.cpp`，9 组：自移动、同通道 / 跨通道移动赋值后的源、目标原有记录的去向、
+       `std::swap(a,a)`、`ranges::swap(a,a)`、跨通道 swap、移走的源再自移动并继续 `++`/`rollback()`、默认构造对象之间）：g++ 与 clang
+       （libstdc++）、clang + libc++ hardening 下 ASan/UBSan，MSVC `/MTd`（Wine），`bad=0`。两成员各自移动，`std::forward_list` 在
+       `std::allocator` 下的移动赋值三库都把源置空，移走的源 `rollback()` 不放回任何东西，不会把目标的字符重复压回；noexcept 无条件成立。
+       顺带：`rollback()` 0 条记录、连续两次、空记录 `--` 抛 `runtime_error` 且状态不变；在末尾解引用（解绑）后 rollback 抛 `cvt_error`，与类
+       注释第 1 点一致。
+     - `2333a367`（条目 87）的双向特化（`p2_bidi.cpp`）：14 种被包装者（指针、vector、deque、list、string、`vector<bool>`、`reverse_iterator`、
+       `move_iterator`、按值 transform、`iota<long long>`、`iota<__int128>|transform`、只有四个关系运算符的 C++17 迭代器）加一个
+       `traits::reference` 谎报的 `Lying`：概念、关联类型与 `operator*`/`operator[]` 的实际返回类型逐一一致，rollback（净步数为负、0 步、
+       连续、拷贝各自记账、走到末尾后）、随机访问运算、关系运算符的真值表、`<=>` 只在 `three_way_comparable` 时出现。三库 `bad=0`。
+       `Lying` 的包装 `reference` 为 `int`：改动前取 `traits::reference` 会返回悬垂引用，2333a367 顺带消除了。
+     - 条目 81 的 ichannel 特化 `stamp_input_iterator(std::default_sentinel_t)`（非 explicit）：与 `std::default_sentinel` 的比较选模板
+       哨兵比较，结果与显式转换一致；ichannel 的值初始化迭代器（通道为 nullptr）本身就是末尾，转换不是未定义行为。隐式转换还放行
+       `s = std::default_sentinel`（记录被丢弃），属赋值语义，库内没有这种写法。无害（`p3_misc.cpp` (a)）。
+     - 推导指引不会套出 `stamp<stamp<…>>`：四种写法、两种包装都推导为原类型，数组推导为 `stamp<int*>`（`p3_misc.cpp` (b)，三库）。
+102. `lru_cache`、`copyable_atomic`（C，探针在 `.review/tmp/C/`）：
+     - 一致性模糊（`p7_fuzz.cpp`，`#define private public` 读内部状态）：随机操作序列 × 第 k 次分配 / 哈希 / `==` / `==` 结果的转换 / 键拷贝 /
+       值拷贝抛出，容量 1、2、3、9、16、65537，每步核对 `map.size() == list.size() ≤ C`、每个节点的键在表中且指向该节点。libstdc++
+       96 万次操作、`throws=164052 emptied=0 fail=0`；MSVC 哈希可抛时 `emptied=902`，全部来自容量 65537（@note 的例外）；只有结果的隐式
+       转换可抛时，改前 `emptied(C≤65536)=390`、修复版 0（即条目 94 在随机序列下也复现，且只破坏 @note、不破坏一致性）；libc++ 0 清空。
+       模糊不含 NaN 与重入（条目 98、99）。
+     - 预留边界逐个容量（`p5_capscan.cpp`，数每次 put 的哈希调用次数，MSVC 的 rehash 会出现尖峰）：容量 1–200 与 2 的幂附近、65535、65536
+       预留后每次 put 的哈希调用 ≤ 4、没有一次 rehash；阳性对照 65537 确实 rehash。条目 54、68 读码核对的部分由此有了运行证据。
+     - 读码：MSVC 的移动赋值在 `std::allocator` 下走 `clear(); _Swap_val`，不分配、不 rehash，不破坏"表非空即已预留"；`get` 返回的指针
+       只在驱逐与 MSVC rehash 抛出后清表时失效，与 @warning、@note 一致；`key`、`value` 引用即将被驱逐的项时，新项在驱逐前已拷进链表。
+       `Capacity = 0` 由 static_assert 拒绝（`p8_cap0.cpp`）。
+     - `copyable_atomic`（`p6_atomic.cpp`）：40 字节、非 lock-free 的 T，自拷贝 / 自移动赋值、拷贝移动后两边保有原值、`compare_exchange_weak`
+       循环、一线程 20 万次 `store` 与另一线程 20 万次拷贝构造无撕裂；三库 `bad=0`，TSan 0 条。默认实参 `T{}` 抛出时异常在调用方求值、
+       不经 noexcept 构造函数，不 terminate。
+103. `clocale_wrapper` 与 clocale 后端（D，探针在 `.review/tmp/D/`）：
+     - 单类别 `_wsetlocale` 收到整条复合名（`clocale_readable_ctype_name` 的 `reads_back(given)`）：短复合名与 227 字符的长复合名交给
+       `LC_CTYPE`、`LC_TIME` 都返回 NULL、不终止（交给 `LC_ALL` 则 0xC0000409，条目 42），只会让候选失败、落到 BCP-47 一支（`p1_explore.cpp`，
+       Wine `/MT`）。条目 93 之后复合名已不再试这一步。
+     - glibc 名字边界与拷贝 / 移动（`p4_glibc.cpp`，g++、clang、libc++，ASan/UBSan/LSan）：`""` 成功；内嵌 NUL、10^6 字节、`C.UTF-8@×5000`、
+       路径、`.`、`..`、非 ASCII、非法 UTF-8 都抛 `io_error`；12 类齐全的复合名接受、缺类别的拒绝；自拷贝、自移动保持状态；被移走后各接口
+       抛 `io_error`，从被移走对象拷贝 / 移动得到被移走状态；嵌套守卫恢复正确。`bad=0`。
+     - Windows 名字边界、线程状态（`p5_win.cpp`，`/MT` + Wine）：32 个名字 × 三种调用线程（全局模式；per-thread 处于 `German_Germany.1252`；
+       per-thread 处于 LC_CTYPE=932 的混合 locale）。合法的构造、拷贝、守卫都成功，非法的都抛 `io_error`、不终止；每次构造（成功或失败）
+       之后调用线程的 LC_ALL 读回与模式都与之前逐字相同（4044c386 的恢复判据在正常路径上没有误报）；`Japanese_Japan.932` 经拷贝、移动后
+       三个代码页与名字一致。`bad=0`（`.utf8` 名字在 Wine 下失败属已知问题，未计入）。
+     - 存疑 D S-2（macOS `newlocale` 之前没有 `errno = 0`，`errno == ENOENT` 的判断可能读到旧值）：只有 Apple `newlocale` 存在"返回 NULL
+       不设 errno"的路径时才有后果。macOS 真机（run 48446727399，`.review/tmp/realmachine/D/mac_errno/`）：26 个名字（真实、只有 LC_CTYPE 的、
+       缺类别的、不存在的、含 `/`、`.`、`..`、长 31–5000 字节）在 errno 预置 0 时失败后都设了 errno（2 或 22），IOv2 两种预置下结果相同，
+       `bad=0`；没有找到这样的路径，转为无问题。`errno = 0` 仍可作零成本的加固，未做。
+     - POSIX 后端读码复核：macOS 的 `clocale_ctype_is_utf8` 在两次 `uselocale` 之间只调 `mbrtowc`；macOS 回退只对非空名字、只在 ENOENT 时走，
+       base 建好即释放（条目 63、82）；构造里 `clocale_ctype_name` 抛 `bad_alloc` 时先释放句柄，拷贝赋值先复制后释放，两个移动赋值都判自赋值。
+104. `copyable_mutex` 与 fork 后端（E，探针在 `.review/tmp/E/`；标记页一项针对条目 95 之前 `mmap` 建页的写法）：
+     - 标记页的三种退路与正常路径（`p1_fallback.cpp`，`-Wl,--wrap=mmap,--wrap=madvise` 注入：mmap 失败、madvise 接受一切（qemu-user 式，
+       被 `madvise(-1)` 识破）、`MADV_WIPEONFORK` 返回 EINVAL）：每种下别的线程持有普通锁、3 层递归锁、两个读者的 `shared_mutex` 时 fork，
+       子进程加锁不阻塞；早登记的子进程回调加一把被别的线程持有的锁成功；孙进程同样通过；父进程 3 线程加锁、2 线程各 fork 50 次，
+       代数 0、`forking` 归 0。g++、clang ASan/UBSan。阳性对照：`catch_up` 永不补做、标记判据取反两个突变都卡死。valgrind 下标记页同样
+       可用（valgrind 把 madvise 交给内核）；TSan（`die_after_fork=0`）下 prepare 写标记、`catch_up` 读标记、首次 fork 建页无数据竞争。
+     - 条目 84 的 Linux 一半（fork 失败时 parent 回调照常执行）由读码升级为实测（`p4_forkfail.cpp`，`RLIMIT_NPROC` 降到 1）：1000 次失败的
+       fork 后 `forking=0`、持有的锁没被"重建"、恢复后真 fork 的子进程能加锁；删去 parent 回调减一的突变 `forking=1002`。
+     - 绕过 atfork 回调的子进程（`p5_bypass.cpp`）：`posix_spawn`、`vfork` 不影响父进程；裸 `clone`（无 `CLONE_VM`）的子进程里标记为 0，
+       prepare 每次写 1，它 fork 时不把自己误判为子进程，孙进程又能认出自己；裸 clone 子进程自己 fork 时别的线程持有的锁仍会卡死，是
+       条目 51 记的契约外行为。
+     - 读码：拷贝 / 移动 / 自赋值与类注释的契约一致（`test_copyable_mutex.cpp` 已有用例覆盖）；早登记子进程回调自己起线程属契约外（子进程
+       在 exec 前只能调异步信号安全函数）；代数沿一条 fork 链要 2^32 层才回绕；Windows 后端的函数全是 `constexpr`、永不被调用。
+105. `sing_temp`、`metafunctions.h`、`defs.h`、`iochannel_defs.h`、`iov2_export.h`（F，探针在 `.review/tmp/F/`）：
+     - `sing_temp.h` 的 `init` 计数与退出逻辑：首个 `init` 构造、最后一个走钩子（`exchange` 保证一次）或析构置空；退出期间别的线程继续用
+       带钩子的单例、非主线程 `std::exit`、退出期间新来的 `init`，ASan/UBSan/TSan 都干净。库内 7 个使用者都登记了钩子。
+     - 五个静态数据成员的链接一致性（`readelf`）：header-only 默认编译 g++ 下全是 `STB_GNU_UNIQUE`、clang 下是弱对象，`-O2 -flto` 的 g++ 下
+       全是普通 GLOBAL，`-fvisibility-ms-compat` 下全是 LOCAL；任何配置下都不会一部分合并、一部分私有（条目 39 的分家已不存在）。
+     - 条目 51 的 Linux 一半补成可复跑的矩阵（`dl/run.sh`）：g++、clang × 6 组编译开关 × plain / ASan+UBSan × 钩子有无 × 主程序三种 ×
+       两个插件各 `RTLD_LOCAL`/`RTLD_GLOBAL`，共 528 例，plain 全过；20 例失败全是 `g++ -flto` + ASan（LTO 后符号不再 UNIQUE，ASan 把同一
+       地址的多次全局注册报成 ODR 违规；LSan 报带钩子单例在被卸载插件里"泄漏"，钩子语义即不析构），不是本库缺陷。
+     - `metafunctions.h` 全部元函数的边界类型（约 75 条 static_assert，三库与 `-fshort-wchar`）与注释一致；`defs.h` 的
+       `IOV2_HAS_CHRONO_TZDB` 在三库的取值与 tzdb 实际可用一致；`iov2_export.h` 的宏两种模式下一致。
+
+### 真机核实（2026-12-09，探针分支 `probe/r5-realmachine`）
+
+run 48446727399（第一批）、48447167977（问题 5 定形），分支用完已删、运行记录保留；探针在 `.review/tmp/realmachine/<代号>/`。
+
+- `B/`：cl 19.52、19.44 × `/MT`、`/MD`、`/MTd`、`/MDd` 编译通过、`bad=0`。第三轮"`stamp_input_iterator` 约束偏序在 cl.exe 上是否二义"
+  了结：不二义（本机阳性对照：去掉约束报二义、把 `iterator_concept` 固定为双向则断言失败）。
+- `C/`：问题 3（条目 94）在 cl.exe 上复现（28 次丢光），修复版 0 次。
+- `D/e42/`：两种 Windows × `/MT`、`/MD` `failures=0`；裸 CRT 复合名 131 字符终止、130 不终止；`2d4fc6e9^` 头文件 IOv2 的 ≥131 用例 6 例全部
+  0xC0000409，对照有效。第三轮条目 42（长值）的真机一半了结。
+- `D/b_fuzz/`：CRT 读回串经复合名解析器往返（IOv2 承重的性质）：Server 2025 4566 条、Server 2022 4287 条全部 `rt_ok comp_ok`；复合名拒绝的
+  只有空值（条目 42 已知）。第三轮"UCRT 复合名解析器的第二种形状"由此改成可运行的性质，了结；UCRT 源码逐一核对仍做不了（xwin 不带
+  源码）。但同一探针的单类别设置在真机上有 11–12 条终止进程，即问题 5（条目 93），不在复合名解析器里，在更前面。
+- `D/time_cp/`：问题 2（条目 92）确认，触发面比 Wine 宽。`D/mac_errno/`：D S-2 转为无问题（条目 103）。`E/`：macOS 上问题 1 不挂（条目 91）。
+- 前几轮待办的其余几项：第三轮 `defs.h:87`（LLVM 24）未到期，行号与内容未变；FreeBSD libthr 不在支持平台；第二轮 quc 窄复合名仍属设计
+  决定，Wine 11 已能复现"CRT 报出读不回的窄名字"（`.review/tmp/D/p6_quc.cpp`），CRT 自己也读不回，IOv2 干净地抛 `io_error`；第二轮
+  io / facet 层两项与宽字符接口不在本轮范围，仍有效。
+
+### 与旧条目的出入
+
+审查时核对了各条目引用的代码，多数一致；出入如下，按条目记，不改原文（行号会随代码漂移，以当前代码为准）。
+
+- 条目 69 说条件"与 MSVC 的 `_Nothrow_compare` 同口径"不准，已就地更正（见条目 94）。
+- 条目 80 的 `prefix_tree.h:474–482`（逐个 `putbackc`）现在在 `:494–502`，`:199`（`max` 加括号）现在在 `:218`；条目 86 的 channel 版
+  `max_match`（`:404`）现在 :404 是 `steppable_back` 版的回退循环，channel 版的 @note 在 `:421–424`（中）、`:439–444`（英）。条目 81 的
+  ichannel 特化 `stamp_input_iterator(std::default_sentinel_t)` 从 `:433` 移到 `:460`。
+- 条目 48、60 与第三轮「未覆盖」说的"第三特化"指 9e1a5c87 加入的 `steppable_back` 特化，它在当前文件里按出现次序是第二个，第三个是
+  ichannel 特化。
+- 条目 53 说节点大小 96 B → 104 B：`e3d88ed8` 只改了移动赋值、未增减成员，应无变化（未实测 sizeof）。
+- 条目 61 说"Wine 只装了 68 个代码页，只出 10001"：Wine 上 LC_TIME 也拒 50220、52936、55000、57006，与真机上"其余四类接受"不同，属 Wine
+  未装这些代码页，不矛盾。
+- 第二轮「未覆盖」的方法提示说 quc 用户缺省"只能在真机上用 `Set-Culture` 造"：用户缺省一项仍如此，但"CRT 报出读不回的窄名字"这一
+  场景在 Wine 11 上已能复现（Wine 的 NLS 把 quc 英文名写作 `Kʼicheʼ`，`.review/tmp/D/p1_explore.cpp`、`p6_quc.cpp`）。
+- 条目 44 说"prepare 记下 `getpid()`、进程号不同即子进程"，已由条目 71 改为"有标记页时看标记，否则看进程号"，条目 71 已写明。
+- 仓库只有 header-only 与共享库两种模式（`CMakeLists.txt` 只有 `IOV2_BUILD_SHARED`），没有静态库模式；审查简报里另有两处误述（把条目
+  78、79 当作 lru 的条目，lru 相关的是 12、17–19、31、52、54、68–70、85），审查员已自行纠正，不影响结论。
 
 ---
 
 ## 本清单未覆盖的范围
 
-第五轮（2026-12-09，基于 `fc7edb4a`，报告在仓库根目录 `issues.md`）结束时留下的待办，供下一轮接手；做完的项从这里删去。
-第二轮、第三轮「未覆盖」小节里的旧项仍有效，第五轮对它们的推进见 `issues.md`「待办线索处理情况」。
+第五轮（2026-12-09，基于 `fc7edb4a`）结束时留下的待办，供下一轮接手；做完的项从这里删去。
+第二轮、第三轮「未覆盖」小节里的旧项仍有效，第五轮对它们的推进见第五轮「真机核实」末项。
 
-**需真机**（第五轮的真机探针已全部跑过，见 `issues.md`「真机结果」；下面是由此新生的项）
+**需真机**（第五轮的真机探针已全部跑过，见第五轮「真机核实」；下面是由此新生的项）
 
 - 条目 93 的白名单语法：真机 fuzz 只覆盖 `LC_ALL`、`LC_TIME` 两个入口与每配置 10 万个名字，`LC_COLLATE`、`LC_MONETARY`、`LC_NUMERIC`
   单类别未单独 fuzz（复合名逐类别设置会走到它们）；语法内长度只加密了 1–3、14–17、62–64。读回名为
@@ -1171,8 +1352,6 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
   接受的）代码页要求 dwFlags 为 0：这些代码页能否作线程 LC_CTYPE 未查（Wine 未装）；若能，该线程里非 ASCII 名字会因
   `ERROR_INVALID_FLAGS` 抛 `io_error`。
 - UCRT 复合名差分 fuzz 只覆盖"语言_国家.代码页,修饰符"加 BCP-47 后缀、长度 <131；多个 `.`、多个 `,`、`@` 修饰符等形状可在真机版里扩展。
-- MSVC `/MT` release 下，`8657834a^` 头文件的 NaN 键探针（`.review/tmp/C/p3b_nan_old.cpp`）与当前头文件的重入探针（`p4_reenter.cpp`）在
-  Wine 下挂起而非崩溃，原因未查；若存疑 C S-2、C S-3 被采纳，可用 `/MTd` 或真机看清症状。
 - 共享库模式：真正构建 `libiov2.so` 后核对 `sing_temp<…>` 单例与 `copyable_mutex_fork_state` 的符号可见性；第五轮只用相同编译开关编出的
   插件代证。
 - gVisor 等沙箱对 `MADV_WIPEONFORK` 的支持：若"接受但子进程不清零"且又拒绝 `madvise(-1)`，子进程会被当成父进程（退回条目 71 修前的行为）；
@@ -1188,4 +1367,4 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
   涉及"CRT 对某名字是否终止"的结论必须上真机，Wine fuzz 的 0 崩溃不能当作真机无问题。
 - Wine 11 的 NLS 已把 quc 的英文名写作 `Kʼicheʼ`，"CRT 报出读不回的窄名字"在本机 `/MT` + Wine 就能复现（`.review/tmp/D/p6_quc.cpp`）；
   quc 作用户缺省仍只能在真机上用 `Set-Culture` 造。
-- `.review/` 不受版本控制，下一轮开始前若已清理，探针按 `issues.md` 与本节的描述重写。
+- `.review/` 不受版本控制，下一轮开始前若已清理，探针按第五轮各条目与本节的描述重写。

@@ -16,6 +16,7 @@
 
 #include <concepts>
 #include <cstddef>
+#include <iterator>
 #include <list>
 #include <optional>
 #include <type_traits>
@@ -36,6 +37,13 @@ namespace IOv2
  * @tparam Capacity 缓存的最大容量
  *
  * @note 此类不是线程安全的。
+ *
+ * @note 不等于自身的键（如 `double` 的 NaN）不缓存：`put()` 什么也不做，`try_put()` 返回 false。
+ *       这样的键存进去也查不到。键的 `==` 还须对其余的值是等价关系，哈希须与 `==` 一致。
+ *
+ * @note 被驱逐的项与 `put()` 替换下来的旧值，析构时可以调用本缓存的成员：它们在缓存恢复一致之后
+ *       才析构。键与值的拷贝、哈希、`==` 不得调用本缓存；缓存析构、移动赋值以及插入失败回滚时
+ *       析构的项也不得调用。
  *
  * @par 示例
  * @code
@@ -59,6 +67,15 @@ namespace IOv2
  * @tparam Capacity Maximum number of items to store
  *
  * @note This class is NOT thread-safe.
+ *
+ * @note A key unequal to itself (a `double` NaN, say) is not cached: `put()` does nothing and
+ *       `try_put()` returns false. Such a key could not be found once in. A key's `==` must be
+ *       an equivalence relation on the other values as well, and its hash agree with `==`.
+ *
+ * @note An evicted item, and an old value `put()` replaces, may call this cache's members as
+ *       they are destroyed: that comes once the cache is whole again. Copying a key or a value,
+ *       hashing and `==` may not call this cache, nor may an item destroyed as the cache is
+ *       destroyed or move-assigned, or as a failed insert is rolled back.
  *
  * @par Example
  * @code
@@ -193,7 +210,7 @@ public:
      *
      * @param key 键
      * @param value 值
-     * @return 如果插入了新项返回 true，如果键已存在返回 false
+     * @return 如果插入了新项返回 true；键已存在，或键不等于自身（不缓存，见类说明）时返回 false
      * @note 插入新项时若抛出异常（拷贝键或值、哈希、比较、分配内存），新项不会留在缓存里，缓存仍
      *       一致且不超过容量；缓存已满时，最久未使用的项可能已被驱逐。例外：在 MSVC STL 上，
      *       Capacity 大于 65536 且键的哈希或比较可能抛出时，哈希表扩容中途抛出会清空整个缓存
@@ -208,7 +225,8 @@ public:
      *
      * @param key The key
      * @param value The value
-     * @return true if a new item was inserted, false if the key already existed
+     * @return true if a new item was inserted; false if the key already existed, or is unequal
+     *         to itself (not cached; see the class)
      * @note If inserting a new item throws (copying the key or value, hashing, comparing,
      *       allocating), the item is not left in the cache, which stays consistent and within
      *       its capacity; when the cache was full, the least recently used item may have been
@@ -227,20 +245,27 @@ public:
             m_cache_list.splice(m_cache_list.begin(), m_cache_list, l_it);
             return false;
         }
+        // A key unequal to itself (a NaN) could never be found again, nor evicted: not cached.
+        if (!(key == key))
+            return false;
 
         reserve_if_hash_may_throw();
         // The new item is copied in first, as value may refer to the item about to be evicted;
         // the eviction comes inside the try, so a hash or == throwing there changes nothing.
+        // The evicted item is destroyed last, the cache whole again (see evict_lru); optional, as
+        // the MSVC STL allocates in a list's default constructor, and most puts evict nothing.
+        std::optional<list_type> evicted;
         m_cache_list.emplace_front(key, value);
+        const auto l_it = m_cache_list.begin();
         try
         {
             if (m_cache_list.size() > Capacity)
-                evict_lru();
-            m_cache_map.insert({m_cache_list.front().first, m_cache_list.begin()});
+                evict_lru(evicted);
+            m_cache_map.insert({l_it->first, l_it});
         }
         catch (...)
         {
-            roll_back_insert();
+            roll_back_insert(l_it);
             throw;
         }
 
@@ -277,24 +302,35 @@ public:
         // A small value comes by copy and is moved on; moving a const& one still copies.
         if (m_it != m_cache_map.end())
         {
+            // The old value is swapped out and destroyed on return, the item already moved to
+            // the front: its destructor may call this cache, and evict this very item. Assigned
+            // in place, it ran inside the assignment, and the splice after it could find the
+            // node gone.
             auto l_it = m_it->second;
-            l_it->second = std::move(value);
+            TV held(std::move(value));
+            using std::swap;
+            swap(l_it->second, held);
             m_cache_list.splice(m_cache_list.begin(), m_cache_list, l_it);
             return;
         }
+        // As in try_put: a key unequal to itself is not cached.
+        if (!(key == key))
+            return;
 
         reserve_if_hash_may_throw();
-        // As in try_put: copied in first, evicted inside the try.
+        // As in try_put: copied in first, evicted inside the try, destroyed last.
+        std::optional<list_type> evicted;
         m_cache_list.emplace_front(key, std::move(value));
+        const auto l_it = m_cache_list.begin();
         try
         {
             if (m_cache_list.size() > Capacity)
-                evict_lru();
-            m_cache_map.insert({m_cache_list.front().first, m_cache_list.begin()});
+                evict_lru(evicted);
+            m_cache_map.insert({l_it->first, l_it});
         }
         catch (...)
         {
-            roll_back_insert();
+            roll_back_insert(l_it);
             throw;
         }
     }
@@ -334,25 +370,32 @@ private:
         }
     }
 
-    // Drops the least recently used item, which is always in the map. It is found first and erased
-    // by iterator: the MSVC STL's erase by key on a map of unique keys is noexcept whenever the
-    // hash is, though it calls == as well, so an == throwing there would end the process. find()
-    // lets the exception through to the rollback, with nothing changed; erase by iterator calls
-    // no ==, and the MSVC STL hashes there before it changes anything.
-    void evict_lru()
+    // Takes the least recently used item out of the map and the list, into evicted, which the
+    // caller destroys once the cache is whole again: the item's destructor may call this cache,
+    // and would otherwise run inside pop_back(), between the eviction and the insert, which then
+    // found another item at the front. The item is always in the map, as put() and try_put()
+    // keep a key unequal to itself out. It is found first and erased by iterator: the MSVC STL's
+    // erase by key on a map of unique keys is noexcept whenever the hash is, though it calls ==
+    // as well, so an == throwing there would end the process. find() and the list evicted gets
+    // let an exception through to the rollback, with nothing changed; erase by iterator calls no
+    // ==, and the MSVC STL hashes there before it changes anything. The splice cannot throw.
+    void evict_lru(std::optional<list_type>& evicted)
     {
-        m_cache_map.erase(m_cache_map.find(m_cache_list.back().first));
-        m_cache_list.pop_back();
+        const auto victim = std::prev(m_cache_list.end());
+        const auto m_it = m_cache_map.find(victim->first);
+        evicted.emplace();
+        m_cache_map.erase(m_it);
+        evicted->splice(evicted->begin(), m_cache_list, victim);
     }
 
-    // Takes the new item back off the list. Should the insert have rehashed the map and the MSVC
-    // STL cleared it, the list is cleared too: the cache loses what it held, but no node is left
-    // without its map entry, to be put again as a duplicate or evicted in place of a live entry.
-    // An eviction or insert that throws otherwise leaves the map matching the list once the new
-    // item is off it.
-    void roll_back_insert() noexcept
+    // Takes the new item, at l_it, back off the list. Should the insert have rehashed the map and
+    // the MSVC STL cleared it, the list is cleared too: the cache loses what it held, but no node
+    // is left without its map entry, to be put again as a duplicate or evicted in place of a live
+    // entry. An eviction or insert that throws otherwise leaves the map matching the list once the
+    // new item is off it.
+    void roll_back_insert(typename list_type::iterator l_it) noexcept
     {
-        m_cache_list.pop_front();
+        m_cache_list.erase(l_it);
         if (m_cache_map.size() != m_cache_list.size())
             m_cache_list.clear();
     }
