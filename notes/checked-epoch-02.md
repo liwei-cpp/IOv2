@@ -989,7 +989,7 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
 六名审查员分文件并行，方法同第三轮，另按任务要求把各轮「未覆盖」当待办做；真机探针分支 `probe/r5-realmachine`（run 48446727399、
 48447167977，分支用完已删）。确认问题 5 条、存疑 5 条（D S-2 真机后转为无问题），报告在仓库根目录 `issues.md`，已处理的移入本节后即
 从报告中删去，全部处理完后报告随之删除。问题 1 见条目 91，修在 PR #629；问题 2 见条目 92，修在 PR #630；问题 5 见条目 93，修在 PR #631；
-问题 3 见条目 94，修在 PR #632。
+问题 3 见条目 94，修在 PR #632；问题 4 见条目 95，修在 PR #633。
 
 ### 已修复
 
@@ -1059,7 +1059,6 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     修饰符、`.1252`、`.ACP` 照常构造。clang-cl + xwin `/MT` + Wine：改前的头文件这条用例失败，改后通过；69 个测试程序全跑，
     除这条外失败集合与改前完全相同（Wine 既有的 locale 失败），语法没误拒任何现有用例的名字；g++ 16、clang 23 `common` 129 条通过；
     clang-tidy 23 以 xwin 头文件按 CI 的检查项查两个头文件无报告。"不终止"只在 CI 的 Windows 作业（真机）上验证得到。
-
 94. **`lru_cache` 的 noexcept 判断用直接初始化，MSVC STL 的 `std::equal_to` 用复制初始化**（问题 3）：条目 69 的条件
     `noexcept(static_cast<bool>(a == b))` 是直接初始化，explicit 的 `operator bool` 参与并胜出；MSVC 的 `equal_to::operator()` 是
     `return _Left == _Right;`，noexcept 条件为 `noexcept(_Fake_copy_init<bool>(_Left == _Right))`，复制初始化，只看非 explicit 的
@@ -1076,6 +1075,29 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
     `lru_cache.h` 只报 :307 `std::size_t{1} << 16` 的 `bugprone-signed-bitwise`，main 上原样存在，CI 的 clang-tidy 作业不报。
     真机（第五轮 run 48446727399）：审查员的修复版在 cl 19.52、19.44 × `/MT`、`/MD` 上改前 `runs-losing-keys=28`、改后 0。CHANGELOG
     修复一节记一条。
+95. **Linux：header-only 模式下插件卸载后 fork 标记页不交还**（问题 4）：`copyable_mutex_fork_mark` 第一次 fork 时 `mmap` 一页、加
+    `MADV_WIPEONFORK`，指针只存在 `fork_state::mark` 里，此外只有 CAS 落败时的 `drop_fork_mark` 交还。header-only 下插件的
+    `fork_state` 是 inline 变量：g++ 默认可见性发出 `STB_GNU_UNIQUE`，插件卸不掉，不漏；`-fvisibility=hidden`，或 clang 编（不发
+    GNU_UNIQUE）、主程序不含 IOv2 时，插件有自己的一份，`dlclose` 后记录随模块消失，那一页无人引用。插件每载入一次、其间 fork 过，
+    就留一页（审查探针 `.review/tmp/E/p3_*`：clang hidden 50 轮留 50 页）。共享库模式只有 `libiov2` 导出的一份，且模块被钉住；macOS
+    钉住模块、没有标记页；都不受影响。报告原先倾向只写文档，或在模块析构里交还，但 glibc 的 `dlclose` 先跑模块析构、再注销模块的
+    atfork 回调，窗口里别的线程 fork 时回调还会写这页，析构里不能 `munmap`。改为标记页不另行映射：`fork_state` 加成员
+    `fork_mark_storage mark_storage`，整页对齐、占满整页（x86 4096，其余 65536，即 Linux 在 arm64、ppc64 上的最大页），首字节是
+    `std::atomic<unsigned char>`，余下 `std::array` 补齐；`make_fork_mark(storage)` 对其第一页做原有的两步检查（`madvise(-1)` 须被拒，
+    `MADV_WIPEONFORK` 须成功），页大于存储时返回空。零初始化的整页对象在 `.bss`，起点在文件内容之后，加载器以匿名私有映射提供，正是
+    `MADV_WIPEONFORK` 要的；模块卸载时随段解除映射，又在回调注销之后，没有窗口。两个线程同时第一次 fork 时对同一页 `madvise`、存同一
+    个指针，CAS 与 `drop_fork_mark` 删去（Windows 后端同步改签名）。代价是 `fork_state` 大 4 KiB / 64 KiB，在 `.bss`，没碰过的页不占物理
+    内存；标记页在 fork 时只写首字节。前提的验证（探针 `.review/tmp/R5/p4/`，README 记了全表）：本机 x86_64、glibc、Linux 7.3，
+    g++ 16 与 clang 23 × 默认 / hidden 可见性、`-O0`、非 PIE、ASan、lld，主程序与插件里该页都是 `rw-p 00000000 00:00 0`、`madvise`
+    成功、子进程读到 0；50 轮载入—fork—卸载后 `mincore` 报该页已不映射。g++ 默认可见性插件卸不掉，照旧一页。退路：以非零初值把数组
+    挤进 `.data`（文件映射），内核返回 `EINVAL`，不会"接受却不清零"，代码记 `no_mark` 改比进程号；`-fno-zero-initialized-in-bss`
+    对 inline 变量不起作用，不是让它进 `.data` 的途径。用例 `ForkUnload.AnUnloadedPluginLeavesNoForkMarkPageBehind`：插件
+    （`test_plugin_fork_handler`，g++ 下 `-fno-gnu-unique`）新导出 `iov2_test_plugin_fork_state`、`iov2_test_plugin_fork_mark`，用例
+    先以 `dladdr` 确认记录与标记都在插件映像里，卸载后 `mincore` 须返回 `ENOMEM`；`MADV_WIPEONFORK` 不可用时跳过。改前的头文件这条
+    用例失败（标记不在任何模块里、卸载后仍映射），改后通过；g++ 16、clang 23 的 release 与 clang ASan/UBSan、TSan 下
+    `test_common_fork_unload`、`test_common`（129 条；TSan 下 PID 命名空间一条照旧跳过）通过；clang-cl + xwin 编译通过、Wine 下
+    `CopyableMutex*` 11 条通过；共享库模式 `iov2_objects.cpp` 语法检查通过；clang-tidy 23 按 CI 的检查项查改动的头文件无报告（第一版
+    `rest` 用 C 数组，报 `modernize-avoid-c-arrays`）。
 
 ---
 
@@ -1096,6 +1118,9 @@ macOS 的结论来自 Apple 开源代码（Libc、dyld、xnu）逐行核对与�
   输出为空，IOv2 按 `WideCharToMultiByte` 得到非空的字节，两者在这里并不一致，属 CRT 自身的行为，未深究。
 - MSVC STL 上 `stamp_input_iterator` 的 ichannel 特化自移动只在 `/MTd` 调试迭代器下跑过，真机可加 `/fsanitize=address` 复跑
   `.review/tmp/B/p1_move.cpp`。
+- 条目 95 的标记页只在 x86_64、glibc 上实测：arm64（64 KiB 存储、4K/16K/64K 页内核）、musl 的加载器、gold 链接、静态链接未试。
+  这些环境下 `madvise` 只要"成功即清零、否则报错"，代码都对；要核实的是 `.bss` 整页仍是匿名映射（不是则退回比进程号）。
+  CI 的 macOS 作业不走这条路径。可用 GitHub 的 arm64 Linux runner 跑 `.review/tmp/R5/p4/run.sh`。
 
 **本机可做、未做**
 

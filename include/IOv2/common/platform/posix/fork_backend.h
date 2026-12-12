@@ -5,11 +5,13 @@
  * @file fork_backend.h
  * @lang{ZH}
  * 登记 `fork()` 回调的 POSIX 后端：`pthread_atfork`，进程号取自 `getpid()`，fork 标记页在
- * Linux 上用 `MADV_WIPEONFORK`。macOS 上 header-only 模式下，先把回调所在的映像钉住。
+ * Linux 上是 fork 记录里整页对齐的成员，用 `MADV_WIPEONFORK`。macOS 上 header-only 模式下，
+ * 先把回调所在的映像钉住。
  * @endif
  * @lang{EN}
  * POSIX backend for registering `fork()` handlers: `pthread_atfork`, with the process id
- * from `getpid()` and, on Linux, a fork mark page from `MADV_WIPEONFORK`. On macOS in
+ * from `getpid()` and, on Linux, a fork mark page from `MADV_WIPEONFORK`, a page-aligned
+ * member of the fork record. On macOS in
  * header-only mode the images holding the handlers are pinned first.
  * @endif
  */
@@ -18,6 +20,8 @@
 
 #include <IOv2/common/iov2_export.h>
 
+#include <array>
+#include <atomic>
 #include <cstddef>
 
 #include <pthread.h>
@@ -137,35 +141,47 @@ inline long current_process_id() noexcept
     return static_cast<long>(::getpid());
 }
 
-// A page the kernel fills with zeros in the child of every fork (Linux 4.14 and later), or
-// null where there is none. Some emulators (qemu's user mode) accept any madvise() and do
-// nothing, so an advice no kernel knows has to be refused first, as BoringSSL checks it.
-inline void* make_fork_mark() noexcept
+#if defined(__linux__)
+// Storage for the fork mark, a member of the module's fork record: page-aligned and filling
+// whole pages, a page on x86 and the largest page Linux has elsewhere (64 KiB, on arm64 and
+// ppc64). Zero-initialized, it lies in .bss past the file's contents, which the loader maps
+// anonymous and private, as MADV_WIPEONFORK needs; it is unmapped with the module, so a plugin
+// unloaded leaves no page behind. The fork record's other members are on other pages, out of
+// the wipe's reach. The mark is an object from the start, so two threads making the page at
+// once construct nothing.
+#if defined(__x86_64__) || defined(__i386__)
+inline constexpr std::size_t fork_mark_storage_size = 4096;
+#else
+inline constexpr std::size_t fork_mark_storage_size = 65536;
+#endif
+struct alignas(fork_mark_storage_size) fork_mark_storage
+{
+    std::atomic<unsigned char> mark{0};
+    std::array<unsigned char, fork_mark_storage_size - sizeof(std::atomic<unsigned char>)> rest{};
+};
+#else
+struct fork_mark_storage {};   // no mark page: the process id is compared instead
+#endif
+
+// The mark in storage, its page made one the kernel fills with zeros in the child of every
+// fork (Linux 4.14 and later); null where there is none: no such advice, a page larger than
+// the storage, or storage that is not anonymous memory (the kernel refuses MADV_WIPEONFORK
+// there). Some emulators (qemu's user mode) accept any madvise() and do nothing, so an advice
+// no kernel knows has to be refused first, as BoringSSL checks it. Two threads may advise the
+// same page at once, to the same end.
+inline std::atomic<unsigned char>* make_fork_mark([[maybe_unused]] fork_mark_storage& storage) noexcept
 {
 #if defined(__linux__)
     const long page_size = ::sysconf(_SC_PAGESIZE);
-    if (page_size <= 0)
+    if (page_size <= 0 || static_cast<std::size_t>(page_size) > sizeof storage)
         return nullptr;
+    void* page = &storage;
     const auto size = static_cast<std::size_t>(page_size);
-    void* page = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (page == MAP_FAILED)
-        return nullptr;
     if (::madvise(page, size, -1) == 0 || ::madvise(page, size, MADV_WIPEONFORK) != 0)
-    {
-        ::munmap(page, size);
         return nullptr;
-    }
-    return page;
+    return &storage.mark;
 #else
     return nullptr;
-#endif
-}
-
-// Gives back a page make_fork_mark() returned.
-inline void drop_fork_mark([[maybe_unused]] void* page) noexcept
-{
-#if defined(__linux__)
-    ::munmap(page, static_cast<std::size_t>(::sysconf(_SC_PAGESIZE)));
 #endif
 }
 }

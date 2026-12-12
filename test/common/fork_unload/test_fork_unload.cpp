@@ -37,6 +37,18 @@
 #include <unistd.h>
 #endif
 
+#if defined(IOV2_TEST_FORK_PLUGIN) && IOV2_TEST_LINUX_GLIBC
+#include <cerrno>
+#include <cstdint>
+
+#include <dlfcn.h>
+#include <sys/mman.h>
+
+#if !defined(MADV_WIPEONFORK)
+#define MADV_WIPEONFORK 18
+#endif
+#endif
+
 #if defined(IOV2_TEST_FORK_ARM64E_HOST)
 #include <spawn.h>
 
@@ -71,6 +83,59 @@ TEST(ForkUnload, AForkAfterAPluginIsUnloadedGivesAHealthyChild)
     ASSERT_EQ(::waitpid(pid, &status, 0), pid);
     ASSERT_TRUE(WIFEXITED(status)) << "the child died of signal " << WTERMSIG(status);
     EXPECT_EQ(WEXITSTATUS(status), 0);
+#endif
+}
+
+// A plugin in header-only mode may have a fork record of its own: here it does, built with
+// -fno-gnu-unique under g++ and loaded by a program that includes no IOv2 header to bind it to.
+// Its mark page used to be mmap()ed apart, and stayed mapped once the plugin was unloaded, a page
+// for every time it was loaded and forked; it is part of the record now, and goes with it.
+TEST(ForkUnload, AnUnloadedPluginLeavesNoForkMarkPageBehind)
+{
+#if !defined(IOV2_TEST_FORK_PLUGIN) || !IOV2_TEST_LINUX_GLIBC
+    GTEST_SKIP() << "the mark page is Linux's, and glibc's dlclose unloads the plugin";
+#else
+    // Whether this kernel makes such pages at all (Linux 4.14 and later), asked apart.
+    const long page_size = ::sysconf(_SC_PAGESIZE);
+    ASSERT_GT(page_size, 0);
+    const auto size = static_cast<std::size_t>(page_size);
+    void* probe = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    ASSERT_NE(probe, MAP_FAILED);
+    const bool wipe_on_fork = ::madvise(probe, size, -1) != 0 && ::madvise(probe, size, MADV_WIPEONFORK) == 0;
+    ::munmap(probe, size);
+    if (!wipe_on_fork)
+        GTEST_SKIP() << "no MADV_WIPEONFORK here";
+
+    namespace plugin = iov2_test::plugin;
+    std::string error;
+    const plugin::handle h = plugin::open(IOV2_TEST_FORK_PLUGIN, error);
+    ASSERT_NE(h, nullptr) << error;
+    auto* fork_state = plugin::function<const void*()>(h, "iov2_test_plugin_fork_state");
+    auto* fork_mark = plugin::function<const void*()>(h, "iov2_test_plugin_fork_mark");
+    ASSERT_NE(fork_state, nullptr);
+    ASSERT_NE(fork_mark, nullptr);
+
+    // The record, and the mark with it, has to be the plugin's: in its image, as its code is.
+    Dl_info code{}, state{}, mark{};
+    ASSERT_NE(::dladdr(reinterpret_cast<const void*>(fork_mark), &code), 0);
+    ASSERT_NE(::dladdr(fork_state(), &state), 0);
+    ASSERT_EQ(state.dli_fbase, code.dli_fbase) << "the plugin's fork record is " << state.dli_fname << "'s";
+    const void* const made = fork_mark();
+    ASSERT_NE(made, nullptr) << "the mark page was not made: is the fork record outside anonymous memory?";
+    if (::dladdr(made, &mark) != 0)
+        EXPECT_EQ(mark.dli_fbase, code.dli_fbase) << "the mark page is " << mark.dli_fname << "'s";
+    else
+        ADD_FAILURE() << "the mark page lies outside every module";
+
+    plugin::close(h);
+    ASSERT_FALSE(plugin::resident(IOV2_TEST_FORK_PLUGIN));
+
+    const auto page = reinterpret_cast<std::uintptr_t>(made) & ~(static_cast<std::uintptr_t>(size) - 1);
+    unsigned char resident_page = 0;
+    errno = 0;
+    EXPECT_EQ(::mincore(reinterpret_cast<void*>(page), size, &resident_page), -1)
+        << "the mark page is still mapped";
+    EXPECT_EQ(errno, ENOMEM);
 #endif
 }
 
