@@ -7,6 +7,8 @@
 
 #include <cstddef>
 #include <functional>
+#include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -807,4 +809,132 @@ TEST_F(LruCacheFaultInjection, AnEqualityThrowingWhileFullIsRolledBack)
 TEST_F(LruCacheFaultInjection, AConversionThrowingWhileFullIsRolledBack)
 {
     put_into_a_full_cache_failing_each_comparison<ConvThrowingKey>([](int n) { arm_conv(n); });
+}
+
+// A key unequal to itself -- a double NaN -- was cached: never found again, and at its eviction
+// the map's find() came back with end(), which was then erased, undefined behaviour. Such a key
+// is not cached now; the other keys and the capacity are untouched by it.
+TEST(LruCache, AKeyUnequalToItselfIsNotCached)
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    lru_cache<double, int, 2> cache;
+
+    EXPECT_FALSE(cache.try_put(nan, 1));
+    cache.put(nan, 2);
+    EXPECT_FALSE(cache.get(nan).has_value());
+
+    cache.put(1.0, 10);
+    cache.put(2.0, 20);
+    for (int i = 0; i < 4; ++i)
+    {
+        cache.put(nan, i);
+        EXPECT_FALSE(cache.try_put(nan, i));
+    }
+    // Neither key made room for a NaN.
+    EXPECT_EQ(cache.get(1.0).value_or(-1), 10);
+    EXPECT_EQ(cache.get(2.0).value_or(-1), 20);
+
+    // Evictions go on as before.
+    cache.put(3.0, 30);
+    cache.put(4.0, 40);
+    EXPECT_FALSE(cache.get(1.0).has_value());
+    EXPECT_FALSE(cache.get(2.0).has_value());
+    EXPECT_EQ(cache.get(3.0).value_or(-1), 30);
+    EXPECT_EQ(cache.get(4.0).value_or(-1), 40);
+}
+
+namespace
+{
+    // A cached object whose destructor calls the cache back once, when its id is armed, as a
+    // value holding an RAII handle might.
+    struct reentry_guard
+    {
+        int id;
+        static inline int armed = -1;
+        static inline std::function<void()> on_destroy;
+
+        explicit reentry_guard(int i) : id(i) {}
+        reentry_guard(const reentry_guard&) = delete;
+        reentry_guard& operator=(const reentry_guard&) = delete;
+        ~reentry_guard()
+        {
+            if (id == armed)
+            {
+                armed = -1;
+                const auto call = std::move(on_destroy);
+                call();
+            }
+        }
+    };
+
+    template <std::size_t Capacity>
+    using guard_cache = lru_cache<int, std::shared_ptr<reentry_guard>, Capacity>;
+
+    auto guard(int id) { return std::make_shared<reentry_guard>(id); }
+
+    class LruCacheReentry : public ::testing::Test
+    {
+    protected:
+        void SetUp() override { disarm(); }
+        void TearDown() override { disarm(); }
+        static void disarm()
+        {
+            reentry_guard::armed = -1;
+            reentry_guard::on_destroy = nullptr;
+        }
+    };
+}
+
+// An evicted value whose destructor put into the same cache ran inside the eviction, between it
+// and the insert of the new item. The insert took whatever was at the front of the list -- the
+// key the destructor had put, already in the map -- and the new item was left on the list and
+// out of the map: never found, and at its own eviction the map's end() was erased. The evicted
+// item is destroyed once the cache is whole now.
+TEST_F(LruCacheReentry, AnEvictedValueMayPutIntoTheCacheAsItIsDestroyed)
+{
+    guard_cache<2> cache;
+    const auto present = [&](int k) { return cache.get(k) ? 1 : 0; };
+    cache.put(1, guard(1));
+    cache.put(2, guard(2));
+
+    reentry_guard::armed = 1;
+    reentry_guard::on_destroy = [&] { cache.put(100, guard(100)); };
+    cache.put(3, guard(3));   // evicts 1, whose destructor puts 100, which evicts 2
+    EXPECT_EQ(reentry_guard::armed, -1) << "the evicted value was not destroyed";
+
+    EXPECT_EQ(present(1) + present(2), 0);
+    ASSERT_TRUE(cache.get(3));
+    EXPECT_EQ((*cache.get(3))->id, 3);
+    ASSERT_TRUE(cache.get(100));
+    EXPECT_EQ((*cache.get(100))->id, 100);
+
+    // Both are evicted in turn, as any key is.
+    cache.put(4, guard(4));
+    cache.put(5, guard(5));
+    EXPECT_EQ(present(3) + present(100), 0);
+    EXPECT_EQ(present(4) + present(5), 2);
+}
+
+// put() of a key it holds assigned the new value over the old in place, the old value's
+// destructor running inside the assignment. Putting a key there could evict the very item
+// being assigned -- in a cache of one, always -- and the splice after it moved a freed node. The
+// old value is swapped out and destroyed once the cache is whole now.
+TEST_F(LruCacheReentry, AReplacedValueMayPutIntoTheCacheAsItIsDestroyed)
+{
+    guard_cache<1> cache;
+    cache.put(1, guard(1));
+
+    reentry_guard::armed = 1;
+    reentry_guard::on_destroy = [&] { cache.put(100, guard(100)); };
+    cache.put(1, guard(11));   // replaces 1, whose destructor puts 100, which evicts 1
+    EXPECT_EQ(reentry_guard::armed, -1) << "the replaced value was not destroyed";
+
+    EXPECT_FALSE(cache.get(1));
+    ASSERT_TRUE(cache.get(100));
+    EXPECT_EQ((*cache.get(100))->id, 100);
+
+    cache.put(2, guard(2));
+    EXPECT_FALSE(cache.get(100));
+    ASSERT_TRUE(cache.get(2));
+    EXPECT_EQ((*cache.get(2))->id, 2);
 }

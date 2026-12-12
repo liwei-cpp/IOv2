@@ -59,6 +59,12 @@
 
 #### 修复
 
+- `lru_cache` 不再缓存不等于自身的键（如 `double` 的 NaN）：`put()` 什么也不做，`try_put()` 返回 false。此前这样的键
+  存进去后查不到，等它被驱逐时缓存对哈希表的 `end()` 执行 `erase`，是未定义行为（UBSan 报错，MSVC 调试版访问违例）。
+- `lru_cache` 被驱逐的项，以及 `put()` 替换下来的旧值，析构时可以调用同一个缓存（例如值里持有的对象析构时回写缓存）。
+  此前被驱逐的值在驱逐与插入之间析构，其中的 `put()` 会让新放入的项留在链表里、不在哈希表里，之后驱逐它同样
+  `erase(end())`；替换下来的旧值在赋值内部析构，其中的 `put()` 可能驱逐正被赋值的那一项，随后访问已释放的节点。
+  现在它们都在缓存恢复一致之后才析构。
 - `stamp_input_iterator` 包装双向迭代器时：
   - 被包装的迭代器按 C++17 是随机访问、按 C++20 只是双向的（如 `operator[]` 返回值而不是引用），
     包装后的 `iterator_category` 不再是 `random_access_iterator_tag`，改为 `bidirectional_iterator_tag`。
@@ -774,6 +780,16 @@ have no release line of their own.
 
 #### Fixed
 
+- `lru_cache` no longer caches a key unequal to itself (a `double` NaN, say): `put()` does
+  nothing and `try_put()` returns false. Such a key could not be found once in, and when it was
+  evicted the cache erased the map's `end()`, undefined behaviour (UBSan reported it; the MSVC
+  debug build faulted).
+- An item `lru_cache` evicts, and an old value `put()` replaces, may now call the same cache as
+  they are destroyed (an object a value holds writing back to the cache, say). An evicted value
+  was destroyed between the eviction and the insert, and a `put()` there left the new item on
+  the list and out of the map, to be erased as `end()` in its turn; a replaced value was
+  destroyed inside the assignment, and a `put()` there could evict the very item being
+  assigned, whose freed node was then used. Both are destroyed once the cache is whole again.
 - `stamp_input_iterator` wrapping a bidirectional iterator:
   - for an iterator random access to C++17 and only bidirectional to C++20 (an `operator[]`
     returning a value rather than a reference, say), `iterator_category` is now
