@@ -1325,14 +1325,15 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 `issues.md`，各审查员的完整记录在 `.review/<代号>.md`，探针在 `.review/tmp/<代号>/`，简报在 `.review/BRIEF-r6.md`；本轮未上真机，
 真机探针已备在 `.review/tmp/realmachine-r6/<代号>/`。本节随报告的处理逐项补全：目前移入的是 `lru_cache` 的三项（问题 1 即 G-2 见
 条目 106，问题 5 即 G-1 见条目 107，存疑 G-S1 见条目 108）与 G 的无问题结论（条目 109），以及 fork 后端的两项（问题 2 即 K-1 见
-条目 110，存疑 K D-1 见条目 111）与 K 的无问题结论（条目 112），报告里的对应部分已删去；其余各项（问题 3、4、6）仍在报告里。
+条目 110，存疑 K D-1 见条目 111）与 K 的无问题结论（条目 112），clocale 的两项（问题 3 即 J-1 见条目 113，问题 4 即 J-2 见
+条目 114）与 J 的无问题结论（条目 115），报告里的对应部分已删去；其余一项（问题 6）仍在报告里。
 
 | 代号 | 文件 | 结果 |
 |---|---|---|
 | G | `lru_cache.h`、`copyable_atomic.h` | 确认 2（条目 106、107）、存疑 1（条目 108） |
 | H | `stamp_input_iterator.h` | 确认 1、存疑 0 |
 | I | `prefix_tree.h` | 确认 0、存疑 0 |
-| J | `clocale_wrapper.h` + `platform/{,posix/,windows/}clocale_backend.h` | 确认 2、存疑 0 |
+| J | `clocale_wrapper.h` + `platform/{,posix/,windows/}clocale_backend.h` | 确认 2（条目 113、114）、存疑 0 |
 | K | `copyable_mutex.h` + `platform/{,posix/,windows/}fork_backend.h` | 确认 1（条目 110）、存疑 1（只涉及文档，条目 111） |
 | L | `sing_temp.h`、`metafunctions.h`、`defs.h`、`iochannel_defs.h`、`iov2_export.h` | 确认 0、存疑 0 |
 
@@ -1443,6 +1444,54 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 111. **`platform/fork_backend.h` 的后端接口说明与代码不符**（存疑 K D-1，只涉及文档）：仍写着 `06ecb083` 已删除的 `drop_fork_mark(page)`
      与无参的 `make_fork_mark()`，也没提后端必须提供的 `fork_mark_storage`，照着写新后端会编译失败。随条目 110 改为"三个函数与一个类型"，
      写明 `fork_mark_storage` 与 `make_fork_mark(storage)`。
+113. **Windows：后端保存的 LC_ALL 读回名只在刚解析过它的线程里可靠，拷贝、`clocale_user`、`ctype_name()` 重建在别的线程里失败或悄悄
+     切到另一个 locale；per-thread 线程处在这种 locale 时构造抛 `bad_alloc`、守卫把线程留在别处**（问题 3，J-1）。审查员把它看成"带逗号的
+     读回名 CRT 自己不认"，真机探针（分支 `probe/fixpoint`，运行 49129686264、49129938297、49130187908，windows-latest 与 2022 ×
+     `/MT`、`/MD` 结果相同；探针与输出在 `.review/tmp/J/fixpoint/`）查出根因更宽：
+     - **UCRT 的名字缓存**：`_wsetlocale` 按线程记着上一次解析的输入名及其读回名，再交进其中任一个时不重新解析。设 `"C"` 不冲掉它，设另一个
+       有名字的 locale（如 `"en-US"`）才冲掉。此前所有"读回名能往返"的验证（第五轮 `D/b_fuzz`、本轮审查员 Wine 上的"3192 个全部往返"、
+       条目 93 的"走现有退路"）都在刚解析过的同一线程里做，被缓存骗过；这是这类问题一再出现的原因。第一次真机运行没冲缓存，也全部"往返"。
+     - 冲掉缓存后，系统 locale 里 11 个读回名不是不动点：4 个不合白名单语法（`Dutch_Bonaire, Sint Eustatius and Saba.1252`、
+       `English_St Helena, Ascension, Tristan da Cunha.1252`，来自 `English_SHN`、`Dutch_BES` 及其全名写法）；7 个合语法，其中
+       `ZZZ_NGA` → `Edo_Nigeria.1252`、`ZZZ_TZA` → `Asu_Tanzania.utf8` 新线程直接拒绝，`ZZZ_TGO` → `Ewe_Togo.utf8` 在新线程解析成
+       英文数据的另一个 locale（悄悄换数据），`ESN_ESP`、`MNN_MNG`、`ZHH_HKG`、`Ewe_Togo` 只差中性/具体 NLS 名或自造 NLS 名的
+       `-`/`_`，数据不变。IOv2（main）上前四个构造成功、拷贝/`clocale_user`/按 `ctype_name()` 重建在新线程里全抛，`ZZZ_TGO` 拷贝"成功"
+       而数据换成英文。`Set-Culture en-SH` 后 `""` 同样得逗号名。
+     - **借鉴**：PostgreSQL `src/port/win32setlocale.c` 用双向别名表（2011 年起，不做往返验证）；libc++ `__locale_guard` 保存宽 LC_ALL
+       读回名（PR #160479，不查恢复）；CPython 按读回串恢复。都没有处理缓存。BCP-47 名后只能接 `.utf8`/`.utf-8`（真机上 `bcp47.<cp>` 约
+       520 个里只接受 14–15 个，与 CPython issue 37945 中 Eryk Sun 的说法一致），所以 BCP-47 写法只表达得了 ANSI 默认代码页与 UTF-8。
+     - **修法**（只改 `platform/windows/clocale_backend.h`）：
+       - "同一个 locale"的判据 `clocale_identity`：五个类别的 NLS 名（`___lc_locale_name_func`，`-` 与 `_` 视为相同，因 `Ewe_Togo` 的自造名
+         两种都出现）加 `LC_CTYPE`、`LC_COLLATE` 的代码页；`clocale_is` 比较。
+       - `clocale_forget`（设 `"en-US"`）冲缓存。构造时解析调用方的名字之前、复合名逐类别设置之前、`clocale_native_name` 解析 `""` 之前
+         都先冲，同一个名字在哪个线程里构造都得到同一个 locale（新用例 `ANameBuildsTheSameLocaleWhateverTheThreadLastParsed`）。
+       - `clocale_settle`：冲缓存后依次交回候选名，取第一个得到同一 locale 的。`all_name` 的候选是 CRT 读回名、调用方的名字、BCP-47 写法
+         （`clocale_bcp47_spelling`：各类别 NLS 名，代码页为 UTF-8 时加 `.utf8`，为该 NLS 名的 ANSI 默认代码页（`GetLocaleInfoEx`
+         `LOCALE_IDEFAULTANSICODEPAGE`）时不加，其余表达不了；各类别相同时为单名，否则拼复合名）；都不行构造抛 `io_error`。另存
+         `all_read_back` 与 `id`，`clocale_switch_to` 核对读回名与 `clocale_is`，不成时冲缓存再试一次。真机上前述名字分别落到 `en-SH`、
+         `nl-BQ`、`bin`、`asa.utf8`、`ee-TG.utf8`。
+       - per-thread 线程的恢复 `clocale_put_back`：原名 → 冲缓存后原名 → BCP-47 写法（此后线程报出的名字是它）。三步都不成的残留：名字
+         只在本线程收得回、代码页又非 ANSI 默认或 UTF-8（如用户自设 `English_SHN.850`；Wine 上无 ANSI 代码页的 locale 一律得 936）。
+         为此调用线程已在 per-thread 模式时，先在新起的线程上（缓存为空）跑一遍 `clocale_put_back` 看结果（`clocale_can_put_back`，每线程记
+         最近 8 个答案）：构造、拷贝、`clocale_native_name` 只在能按原名原样恢复时在本线程做，否则改在新线程上做
+         （`clocale_run_untouched`、`clocale_on_own_thread`），调用线程一个字不动；`clocale_user` 只要恢复得了就照做，恢复不了时在改动
+         线程之前抛 `io_error`。此后恢复不完整只出自 CRT 内部分配失败。代价：这类线程上第一次遇到某个 locale 要起一次线程，持有加载器锁时
+         （`DllMain`、DLL 的静态初始化）会死锁，文档写明。
+       - 全局模式的线程不再保存、恢复名字（`clocale_saved` 只在原为 per-thread 时填 `name`、`id`）：回到全局模式即跟随全局 locale。
+     - **行为变化**（CHANGELOG「修复」一条）：用缩写设置 locale 的 per-thread 线程经 `clocale_user` 后可能报 BCP-47 名（`ESN_ESP` 的线程
+       由 `Spanish_Spain.1252` 变为 `es-ES`，数据不变）；`clocale_user` 对上述残留抛 `io_error`（此前悄悄把线程改坏）。
+     - 用例：`ALocaleReadBackUnderANameOnlyItsThreadTakesSwitchesAnyThread`（新线程里比对守卫下的小数点、货币符号、`strftime` 星期月份与
+       参照，拷贝加守卫，按 `ctype_name()` 重建）、`ANameBuildsTheSameLocaleWhateverTheThreadLastParsed`、
+       `APerThreadLocaleReadBackUnderANameOnlyItsThreadTakesIsPutBack`（含 `English_SHN.850`；构造、拷贝、`""` 之后线程名字与数据不变，
+       `clocale_user` 后数据不变或抛 `io_error` 且不变），名字取 `kNamesReadBackOddly`（真机与 Wine 的反例）。
+     - 验证：clang-cl + xwin `/MT` + Wine 下 `test_common` 153 条通过，失败的只有已知的 4 条 Wine UTF-8 用例；Wine 上逐名探针：构造、拷贝后
+       线程不变，`ZZZ_TZA`、`ZZZ_TGO`（936）的 `clocale_user` 抛 `io_error` 且线程不变，其余恢复。clang-tidy（CI 检查集）0 条。真机与整树交给
+       PR 的 CI。
+114. **Windows：`ctype_name()` 可能报出白名单语法拒绝的名字，交回本类构造即 `io_error`**（问题 4，J-2）：`clocale_readable_ctype_name` 只问
+     CRT 读不读得回，不过条目 93 的 `clocale_simple_name_core`。Wine 11 上 `ZZZ_MMR` → `_Myanmar (Burma).936`、`ZZZ_NPL`、`ZZZ_SYR`；真机上
+     的逗号名在冲缓存后也属此类（条目 113）。随条目 113 改写为 `clocale_pick_ctype_name`：候选（LC_CTYPE 读回名、调用方的名字、LC_CTYPE 的
+     BCP-47 写法）须纯 ASCII 且 `clocale_simple_name_core(c) == c`，再经 `clocale_settle(LC_CTYPE, …)` 冲缓存验证；都不成退回窄读回名（非
+     ASCII 且代码页非默认的名字，文档写明的已知例外）。用例为条目 113 的第一条（按 `ctype_name()` 重建）。
 
 ### 确认无误
 
@@ -1468,6 +1517,15 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
        `-static`、gold 全部通过，标记页都是匿名映射；gold + `-static`（alpine）与 glibc `-static-pie` 链接失败，属工具链问题。
      - gVisor 的 `MADV_WIPEONFORK`：用 seccomp 模拟"接受但不清零"，只有早登记回调里的加锁和析构会挂住；gVisor 主干源码对它返回
        EINVAL，走安全的退路，不报。
+115. clocale 包装器与后端（J，探针在 `.review/tmp/J/`）：
+     - 白名单 `clocale_simple_name_core`（`windows/clocale_backend.h:271–299`）与 `clocale_code_page_of`（`:233–253`）：与按注释独立写出的参照
+       实现差分 fuzz，12 万 + 6 万个名字（长度 0/1/边界、嵌入 NUL、非 ASCII、多个 `.`/`,`/`@`、BCP-47 后缀等），ASan/UBSan 干净；三个变异
+       阳性对照都被检出。
+     - 复合名逐类别入口与 `clocale_create` 整体：mock CRT 随机拼复合名，mock 遇真机终止形状即 abort，fuzz 中一次都没触发。
+     - 条目 92 的 `time_cp` 三个分支（`:488–505`）：读码加 mock，三支都正确（条目 113 之后加了"有 `time_bcp47` 才做"的前提，三支不变）。
+     - POSIX（glibc）后端：4460 个名字（892 个已装 locale 及其变形）加 386 个环境变量用例，g++ 与 clang 都跑，`bad=0`。
+     - `clocale_widen_name` 遇到要求 dwFlags=0 的代码页（`:347–369`）：Wine 上这些代码页都不能作 LC_CTYPE；即使真机上可以，后果也只是拒绝
+       一个 CRT 本来也不认的名字，不构成缺陷。
 
 ### 与旧条目的出入
 
@@ -1480,6 +1538,15 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 - 条目 95 与类注释说"回调不会碰到已解除映射的页"，只对注销之后才开始的 `fork` 成立（条目 110；现已改为钉住，说法随之删去）。
   条目 104 引用的 `copyable_mutex.h:86–103`、`fork_backend.h:143–170` 指 `mmap` 版，已被 `06ecb083` 作废，在 `d305b01c` 对应
   `copyable_mutex.h:97–112`、`posix/fork_backend.h:144–186`。
+- 条目 93 说"CRT 读回名全部合语法"，只是真机系统 locale 在同一线程里的统计：Wine 11 上有 3 个反例（条目 114），真机冲掉缓存后逗号名
+  也不合（条目 113）；它把 St Helena 读回名只当作 `ctype_name()` 的问题，没看到 `all_name` 与 `clocale_saved::name`。它说读不回时
+  "走现有退路"，那次验证同样被 UCRT 的名字缓存骗过。
+- 第五轮「真机核实」`D/b_fuzz` 的"读回串往返"只覆盖复合读回串，且在同一线程里做；本轮审查员 Wine 上"3192 个候选名读回串全部能往返"
+  也在同一线程里做，不能说明 Wine 上没有 J-1（条目 113 的残留在 Wine 上即可复现）。今后验证 Windows locale 名字的往返，须先冲缓存
+  （设另一个有名字的 locale）或换新线程。
+- 条目 61 末尾"`time_cp` 读不回时退回 `ctype_cp` 不变"，已被条目 92 改写，条目 92 已写明。
+- `clocale_readable_ctype_name`（条目 93 等多处提到）已由条目 113/114 改为 `clocale_pick_ctype_name`；main（`a0947e8e`）上 J-1 所指的
+  `res->all_name = all` 在 `:474`，`clocale_enter_thread_mode` 在 `:160`，`clocale_readable_ctype_name` 在 `:385`。
 
 ---
 
@@ -1494,8 +1561,11 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 - 条目 93 的白名单语法：真机 fuzz 只覆盖 `LC_ALL`、`LC_TIME` 两个入口与每配置 10 万个名字，`LC_COLLATE`、`LC_MONETARY`、`LC_NUMERIC`
   单类别未单独 fuzz；语法内长度只加密了 1–3、14–17、62–64。第六轮 IOv2 一侧已用 mock CRT 与参照实现差分（无问题），CRT 一侧的探针为
   `realmachine-r6/J/grammar6.cpp`。UCRT 终止的确切机制没有源码定不下来，修法已不依赖它。
-- 读回名 `English_St Helena, Ascension, Tristan da Cunha.1252`：第六轮由它引出 J-1（`all_name`、`clocale_saved::name` 收不回），哪个输入名产生它、
-  `Set-Culture en-SH` 后 `""` 的行为，由 `realmachine-r6/J/sthelena.cpp` 全量枚举（同一探针也检查 J-2 的"`ctype_name()` 交回"）。
+- （六）条目 113、114 的最终代码只在 Wine 上跑过；真机上由 PR 的 CI 跑新用例。真机全量枚举（`sthelena.cpp` 的问题）已由条目 113 的
+  `probe/fixpoint` 探针回答，`realmachine-r6/J/sthelena.cpp` 不再需要。自定义 locale（`Register-LocaleFromLdml`，英文名含 `,`、`.` 或语言名
+  为空）作触发源仍未在真机上造过；条目 113 的修法不依赖名字形状，预期同样处理。
+- （六）条目 113 依赖 UCRT 未公开的行为：每线程只记一个名字、设另一个有名字的 locale 即冲掉。只在 Server 2022、2025（`windows-2022`、
+  `windows-latest`）与 Wine 11 上验证；将来 UCRT 改了，最多退回条目 113 之前的表现。Windows 10/11 客户端、更早的 UCRT 未查。
 - 条目 92 其余九个代码页（50221、50222、50225、50227、50229、55001–55004）：Wine 未装，探针 `realmachine-r6/J/time_cp9.cpp`。52936、55000 下 CRT 的
   `strftime` 输出为空、IOv2 按 `WideCharToMultiByte` 得到非空字节，属 CRT 自身行为，未深究。
 - `clocale_widen_name` 以 `MB_ERR_INVALID_CHARS` 调 `MultiByteToWideChar`，而 57002–57005、57007–57011、50220–50229 要求 dwFlags 为 0：Wine 上这些
@@ -1517,9 +1587,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   加作业的确切命令在 `.review/K.md` T1；是否加待维护者决定。
 - （六）K-1（条目 110，已改为钉住）：glibc 上游对"atfork 回调执行期间 `dlclose` 不等待"是否有 bug 报告或修复未查，glibc 2.34 之前的实现
   （钉住要 `-ldl`）未测。"接受 `MADV_WIPEONFORK` 却不清零"的沙箱仍未找到实例（gVisor 主干返回 EINVAL，Firecracker、Kata、WSL1 未查）。
-- （六）J-1 若真机确认，"`all_name` 换一种能收回的写法"要定义"同一个 locale"的判据（各类别 BCP-47 名 + 代码页），`clocale_saved::name` 收不回时的
-  处理要连同用例设计；自定义 locale（如 `Register-LocaleFromLdml`）是 J-1/J-2 的通用触发源。Wine 下 `/MD`（Wine 自己的 ucrtbase）跑
-  `.review/tmp/J/w7.cpp`、`sthelena.cpp` 未做。
+- （六）条目 113 的已知限制，属设计取舍，未做：per-thread 线程第一次遇到某个 locale 要起线程，持有加载器锁时会死锁（无公开 API 可检测，
+  只写进文档）；`ctype_name()` 对非 ASCII 且代码页非默认的名字仍退回窄读回名。Wine 下 `/MD`（Wine 自己的 ucrtbase）跑条目 113 的用例未做。
 
 **方法提示**
 
@@ -1534,6 +1603,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 - （六）本机解包的 libc++ 23.1.6 带时区数据库，要 `-fexperimental-library` 才会让 `IOV2_HAS_CHRONO_TZDB` 判为 1；不加时 `%Z` 走不到 `max_match`。
 - （六）Windows 上 UCRT 的 `std::tm` 没有 `tm_zone`，流级 `get_time("%Z")` 按字面量处理，打不到 `prefix_tree`；要在 MSVC STL 上测 `%Z` 的匹配，
   直接构造 `ichannel` 与 `ichannel_iterator(ch, &saw_eof)`，用 `tz_level::zone` 的 `time_parse_context` 调 facet（`.review/tmp/I/r6x/p2_facet.cpp`）。
+- （六）验证 Windows locale 名字能否往返，先冲掉 UCRT 的名字缓存（设另一个有名字的 locale，`"C"` 不行）或在新线程里做，否则同一线程
+  刚解析过的名字总是"往返"（条目 113）。
 - （六）Wine 复现不了的 CRT 名字行为，可在 Linux 上用 mock UCRT 原样编译真实的 Windows 后端头文件，演示 IOv2 一侧的逻辑（`.review/tmp/J/mockcrt.h`、`shim/`）；
   CRT 一侧的事实仍以真机为准。
 - `.review/` 不受版本控制，下一轮开始前若已清理，探针按第五、六轮各条目与本节的描述重写。
