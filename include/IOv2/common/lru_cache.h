@@ -16,9 +16,12 @@
 
 #include <concepts>
 #include <cstddef>
+#include <exception>
 #include <iterator>
 #include <list>
+#include <new>
 #include <optional>
+#include <stdexcept>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -41,9 +44,12 @@ namespace IOv2
  * @note 不等于自身的键（如 `double` 的 NaN）不缓存：`put()` 什么也不做，`try_put()` 返回 false。
  *       这样的键存进去也查不到。键的 `==` 还须对其余的值是等价关系，哈希须与 `==` 一致。
  *
- * @note 被驱逐的项与 `put()` 替换下来的旧值，析构时可以调用本缓存的成员：它们在缓存恢复一致之后
- *       才析构。键与值的拷贝、哈希、`==` 不得调用本缓存；缓存析构、移动赋值以及插入失败回滚时
- *       析构的项也不得调用。
+ * @note 被驱逐的值与 `put()` 替换下来的旧值，析构时可以调用本缓存的成员：它们在调用返回、缓存
+ *       恢复一致之后才析构。除此之外，本缓存的成员函数运行期间不得再调用本缓存，缓存会查出来：
+ *       在其中运行的用户代码（键与值的拷贝、移动、赋值，哈希，`==`，驱逐时键的析构，插入失败回滚时
+ *       新项的析构）调用 `get()`、`put()`、`try_put()`，这次调用抛 `std::logic_error`，什么也不改；
+ *       调用若出自析构函数，异常逃出析构函数，进程终止。缓存析构、移动构造、移动赋值期间调用本缓存
+ *       （包括其中析构的项），或在本缓存的调用期间析构、移动它，进程同样终止（`std::terminate`）。
  *
  * @par 示例
  * @code
@@ -72,10 +78,16 @@ namespace IOv2
  *       `try_put()` returns false. Such a key could not be found once in. A key's `==` must be
  *       an equivalence relation on the other values as well, and its hash agree with `==`.
  *
- * @note An evicted item, and an old value `put()` replaces, may call this cache's members as
- *       they are destroyed: that comes once the cache is whole again. Copying a key or a value,
- *       hashing and `==` may not call this cache, nor may an item destroyed as the cache is
- *       destroyed or move-assigned, or as a failed insert is rolled back.
+ * @note An evicted value, and an old value `put()` replaces, may call this cache's members as
+ *       they are destroyed: that comes once the call has returned and the cache is whole again.
+ *       Otherwise this cache may not be called while one of its member functions runs, and it
+ *       finds out: user code run inside one (copying, moving or assigning a key or a value,
+ *       hashing, `==`, destroying a key as it is evicted, destroying a new item as a failed insert
+ *       is rolled back) that calls `get()`, `put()` or `try_put()` has that call throw
+ *       `std::logic_error`, changing nothing; from a destructor, the exception leaves the
+ *       destructor and ends the process. Calling this cache while it is destroyed, move
+ *       constructed or move assigned (an item destroyed there included), or destroying or moving
+ *       it while one of its calls runs, likewise ends the process (`std::terminate`).
  *
  * @par Example
  * @code
@@ -114,22 +126,35 @@ public:
                  std::is_nothrow_swappable_v<list_type> &&
                  std::is_nothrow_swappable_v<map_type>)
     {
+        const busy_scope busy_val(val, std::nothrow);
         m_cache_map.swap(val.m_cache_map);
         m_cache_list.swap(val.m_cache_list);
     }
 
     // Defaulted, a self-move on libstdc++ would empty the list and keep the map's iterators.
+    // The items this cache held are destroyed inside, with both caches busy.
     lru_cache& operator=(lru_cache&& val)
         noexcept(std::is_nothrow_move_assignable_v<list_type> &&
                  std::is_nothrow_move_assignable_v<map_type>)
     {
         if (this == &val)
             return *this;
+        const busy_scope busy_this(*this, std::nothrow);
+        const busy_scope busy_val(val, std::nothrow);
         m_cache_map = std::move(val.m_cache_map);
         m_cache_list = std::move(val.m_cache_list);
         return *this;
     }
-    ~lru_cache() = default;
+
+    // Left busy, so an item whose destructor calls this cache ends the process rather than reach
+    // containers being destroyed. Destroyed while one of its calls runs -- from user code inside
+    // it -- the cache would have that call go on in freed memory: that ends the process too.
+    ~lru_cache()
+    {
+        if (m_busy)
+            std::terminate();
+        m_busy = true;
+    }
 
     /**
      * @lang{ZH}
@@ -150,6 +175,8 @@ public:
      *              // 现在可以安全地调用其他 cache 操作
      *          }
      *          @endcode
+     *          `put()` 替换该项的值时就地赋值，指针仍有效，指向新值。
+     * @throw std::logic_error 在本缓存的另一次调用期间被调用（见类说明）。
      * @endif
      *
      * @lang{EN}
@@ -171,10 +198,14 @@ public:
      *              // Now safe to call other cache operations
      *          }
      *          @endcode
+     *          `put()` replacing the item's value assigns it in place: the pointer stays valid,
+     *          and points to the new value.
+     * @throw std::logic_error If called while another call on this cache runs (see the class).
      * @endif
      */
     [[nodiscard]] return_type get(key_param_type key)
     {
+        const busy_scope busy(*this);
         auto m_it = m_cache_map.find(key);
         if (m_it == m_cache_map.end())
         {
@@ -215,6 +246,7 @@ public:
      *       一致且不超过容量；缓存已满时，最久未使用的项可能已被驱逐。例外：在 MSVC STL 上，
      *       Capacity 大于 65536 且键的哈希或比较可能抛出时，哈希表扩容中途抛出会清空整个缓存
      *       （缓存仍一致、可用）。
+     * @throw std::logic_error 在本缓存的另一次调用期间被调用（见类说明）。
      * @endif
      *
      * @lang{EN}
@@ -233,10 +265,16 @@ public:
      *       evicted. The exception: on the MSVC STL, with a Capacity above 65536 and a key whose
      *       hash or comparison may throw, a throw while the map grows empties the whole cache
      *       (which stays consistent and usable).
+     * @throw std::logic_error If called while another call on this cache runs (see the class).
      * @endif
      */
     [[nodiscard]] bool try_put(key_param_type key, val_param_type value)
     {
+        // The evicted item is destroyed last, the cache whole again and no longer busy (see
+        // evict_lru): declared before busy, it outlives it. Optional, as the MSVC STL allocates in
+        // a list's default constructor, and most puts evict nothing.
+        std::optional<list_type> evicted;
+        const busy_scope busy(*this);
         auto m_it = m_cache_map.find(key);
 
         if (m_it != m_cache_map.end())
@@ -249,12 +287,9 @@ public:
         if (!(key == key))
             return false;
 
-        reserve_if_hash_may_throw();
+        reserve_while_empty();
         // The new item is copied in first, as value may refer to the item about to be evicted;
         // the eviction comes inside the try, so a hash or == throwing there changes nothing.
-        // The evicted item is destroyed last, the cache whole again (see evict_lru); optional, as
-        // the MSVC STL allocates in a list's default constructor, and most puts evict nothing.
-        std::optional<list_type> evicted;
         m_cache_list.emplace_front(key, value);
         const auto l_it = m_cache_list.begin();
         try
@@ -282,6 +317,9 @@ public:
      * @param key 键
      * @param value 值
      * @note 插入新项时若抛出异常，结果同 `try_put`。
+     * @note 替换已有项的值时就地赋值，`get()` 给出的指针仍有效。值的拷贝、移动或赋值抛出时，该项
+     *       仍在缓存里，值是赋值抛出时留下的样子。
+     * @throw std::logic_error 在本缓存的另一次调用期间被调用（见类说明）。
      * @endif
      *
      * @lang{EN}
@@ -293,33 +331,44 @@ public:
      * @param key The key
      * @param value The value
      * @note If inserting a new item throws, the outcome is as for `try_put`.
+     * @note Replacing an item's value assigns it in place: a pointer `get()` gave stays valid.
+     *       Should copying, moving or assigning the value throw, the item stays in the cache, its
+     *       value as the assignment left it.
+     * @throw std::logic_error If called while another call on this cache runs (see the class).
      * @endif
      */
     void put(key_param_type key, val_param_type value)
     {
+        // Declared before busy, so destroyed after it, once the cache is whole and no longer
+        // busy: the evicted item (as in try_put), and for a replacement the old value and the
+        // copy the new one came through. Their destructors may call this cache.
+        std::optional<list_type> evicted;
+        std::optional<TV> fresh;
+        std::optional<TV> old;
+        const busy_scope busy(*this);
         auto m_it = m_cache_map.find(key);
 
         // A small value comes by copy and is moved on; moving a const& one still copies.
         if (m_it != m_cache_map.end())
         {
-            // The old value is swapped out and destroyed on return, the item already moved to
-            // the front: its destructor may call this cache, and evict this very item. Assigned
-            // in place, it ran inside the assignment, and the splice after it could find the
-            // node gone.
-            auto l_it = m_it->second;
-            TV held(std::move(value));
-            using std::swap;
-            swap(l_it->second, held);
+            // The new value is assigned in place, so a pointer get() gave stays valid. It is
+            // copied out first, as value may refer to the old value; the old value is then moved
+            // out of the item, and so is destroyed only on return, not inside the assignment.
+            // A copy, a move or the assignment throwing leaves the item in the cache, its value
+            // as that left it.
+            const auto l_it = m_it->second;
+            fresh.emplace(std::move(value));
             m_cache_list.splice(m_cache_list.begin(), m_cache_list, l_it);
+            old.emplace(std::move(l_it->second));
+            l_it->second = std::move(*fresh);
             return;
         }
         // As in try_put: a key unequal to itself is not cached.
         if (!(key == key))
             return;
 
-        reserve_if_hash_may_throw();
+        reserve_while_empty();
         // As in try_put: copied in first, evicted inside the try, destroyed last.
-        std::optional<list_type> evicted;
         m_cache_list.emplace_front(key, std::move(value));
         const auto l_it = m_cache_list.begin();
         try
@@ -336,9 +385,9 @@ public:
     }
 
 private:
-    // Up to this capacity, a cache whose hash or == may throw reserves its buckets up front, a
-    // table of some hundreds of KiB at most. Past it, reserving would take memory in proportion to
-    // the capacity before anything is cached, or fail on every put; at SIZE_MAX, the standard
+    // Up to this capacity a cache reserves its buckets up front, a table of about 1 MiB at most
+    // (the MSVC STL's, two pointers a bucket). Past it, reserving would take memory in proportion
+    // to the capacity before anything is cached, or fail on every put; at SIZE_MAX, the standard
     // libraries' reserve converts 2^64 to size_t, which is undefined.
     static constexpr std::size_t reserve_limit = std::size_t{1} << 16;
 
@@ -346,24 +395,17 @@ private:
     // key again, and clears the whole map should either throw; an empty map rehashes without
     // them. Reserved while empty, the map never rehashes again: an insert follows its eviction,
     // so the map holds at most Capacity items, and its buckets only grow, or move with the items.
-    // A clear() or a copy added later must keep that. The comparison is taken as the map takes it,
-    // through std::equal_to, whose conversion of the result to bool may throw on its own. That
-    // conversion is a copy-initialization (`return a == b;`, the MSVC STL's _Fake_copy_init<bool>),
-    // where an explicit operator bool does not count, so a result with a nothrow explicit one and
-    // a throwing implicit one (to int, say) throws there. Both conversions are asked, and either
-    // that may throw reserves. The hash likewise: unordered_key lets it return a type that only
-    // converts to size_t, and the MSVC STL converts it in the rehash, so that conversion is asked
-    // as well as the call.
+    // A clear() or a copy added later must keep that.
+    // Every cache reserves, whatever its hash and == may throw. Reserving only for those that
+    // might meant predicting the MSVC STL's own test (the hash's result converted by static_cast,
+    // == through std::equal_to's copy-initialization to bool), and each prediction missed a case.
+    // It saves nothing either: a map reserved for Capacity items has, once full, no more buckets
+    // than one grown to them on any of the three standard libraries, so reserving only spends the
+    // memory sooner, for a cache that never fills.
     // A cache past reserve_limit grows its map as it fills; roll_back_insert() covers it.
-    void reserve_if_hash_may_throw()
+    void reserve_while_empty()
     {
-        using hasher    = typename map_type::hasher;
-        using eq_result = decltype(std::declval<const TK&>() == std::declval<const TK&>());
-        if constexpr (Capacity <= reserve_limit &&
-                      (!std::is_nothrow_invocable_v<const hasher&, const TK&> ||
-                       !std::is_nothrow_convertible_v<std::invoke_result_t<const hasher&, const TK&>, std::size_t> ||
-                       !noexcept(static_cast<bool>(std::declval<const TK&>() == std::declval<const TK&>())) ||
-                       !std::is_nothrow_convertible_v<eq_result, bool>))
+        if constexpr (Capacity <= reserve_limit)
         {
             if (m_cache_map.empty())
                 m_cache_map.reserve(Capacity);
@@ -371,9 +413,11 @@ private:
     }
 
     // Takes the least recently used item out of the map and the list, into evicted, which the
-    // caller destroys once the cache is whole again: the item's destructor may call this cache,
+    // caller destroys once the cache is whole again: the value's destructor may call this cache,
     // and would otherwise run inside pop_back(), between the eviction and the insert, which then
-    // found another item at the front. The item is always in the map, as put() and try_put()
+    // found another item at the front. The map's copy of the key is destroyed by erase(), the
+    // cache busy: a key's destructor calling it ends the process (see the class). The item is
+    // always in the map, as put() and try_put()
     // keep a key unequal to itself out. It is found first and erased by iterator: the MSVC STL's
     // erase by key on a map of unique keys is noexcept whenever the hash is, though it calls ==
     // as well, so an == throwing there would end the process. find() and the list evicted gets
@@ -400,6 +444,40 @@ private:
             m_cache_list.clear();
     }
 
+    // Marks the cache busy for one member function. A call that finds it busy already comes from
+    // user code that member function runs -- the cache may be half changed, an iterator it holds
+    // about to be freed -- and is refused before it changes anything: get(), put() and try_put()
+    // throw. The move operations take the nothrow form, which ends the process instead: they are
+    // noexcept on most standard libraries, and a throw there would end it anyway, but not on the
+    // MSVC STL's move constructor, so one form keeps the outcome the same everywhere. Leaving
+    // clears the mark; whatever a member function destroys once the cache is whole is declared
+    // before its busy_scope, and so is destroyed after the mark is gone.
+    class busy_scope
+    {
+    public:
+        explicit busy_scope(lru_cache& cache) : m_cache(cache)
+        {
+            if (cache.m_busy)
+                throw std::logic_error("IOv2::lru_cache: called while another of its calls runs");
+            cache.m_busy = true;
+        }
+        busy_scope(lru_cache& cache, const std::nothrow_t& /*unused*/) noexcept : m_cache(cache)
+        {
+            if (cache.m_busy)
+                std::terminate();
+            cache.m_busy = true;
+        }
+        busy_scope(const busy_scope&) = delete;
+        busy_scope(busy_scope&&) = delete;
+        busy_scope& operator=(const busy_scope&) = delete;
+        busy_scope& operator=(busy_scope&&) = delete;
+        ~busy_scope() { m_cache.m_busy = false; }
+
+    private:
+        lru_cache& m_cache;
+    };
+
+    bool m_busy = false;
     list_type m_cache_list;
     map_type m_cache_map;
 };

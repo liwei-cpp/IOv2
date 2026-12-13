@@ -30,7 +30,7 @@
   `detail::copyable_mutex_watch_fork()`，改为导出数据 `detail::copyable_mutex_fork_state`，即
   `copyable_mutex` 的进程级 fork 记录。按 2.0 以共享库模式编译的程序须重新编译；header-only
   模式不受影响。`pthread_atfork` 的回调改在模块载入时登记，`copyable_mutex` 构造时不再调用任何
-  函数。
+  函数。`lru_cache` 也多了一个成员（见「修复」），导出的 `s_ori_facet_buf` 布局随之改变。
 - `stamp_input_iterator` 注明供库内部使用。它包装 `ichannel_iterator` 时，后置 `++` 不再返回值，
   后置 `--` 删去，也不再声明 `iterator_category`，只满足 C++20 的 `std::input_iterator`。所有副本
   共用同一个通道，后置 `++`、`--` 返回的副本读到的是步进之后的字符：`*it++` 取到下一个字符，
@@ -61,10 +61,13 @@
 
 - `lru_cache` 不再缓存不等于自身的键（如 `double` 的 NaN）：`put()` 什么也不做，`try_put()` 返回 false。此前这样的键
   存进去后查不到，等它被驱逐时缓存对哈希表的 `end()` 执行 `erase`，是未定义行为（UBSan 报错，MSVC 调试版访问违例）。
-- `lru_cache` 被驱逐的项，以及 `put()` 替换下来的旧值，析构时可以调用同一个缓存（例如值里持有的对象析构时回写缓存）。
+- `lru_cache` 被驱逐的值，以及 `put()` 替换下来的旧值，析构时可以调用同一个缓存（例如值里持有的对象析构时回写缓存）。
   此前被驱逐的值在驱逐与插入之间析构，其中的 `put()` 会让新放入的项留在链表里、不在哈希表里，之后驱逐它同样
   `erase(end())`；替换下来的旧值在赋值内部析构，其中的 `put()` 可能驱逐正被赋值的那一项，随后访问已释放的节点。
-  现在它们都在缓存恢复一致之后才析构。
+  现在它们都在调用返回、缓存恢复一致之后才析构。替换时新值就地赋给原来的项，`get()` 给出的指针仍有效。
+  除此之外，缓存的调用期间由其中运行的用户代码（键与值的拷贝、移动、赋值，哈希，`==`）再调用同一个缓存，
+  此前是未定义行为，现在缓存查得出来：`get()`、`put()`、`try_put()` 抛 `std::logic_error`，什么也不改；出自析构函数的
+  （驱逐时键的析构、缓存析构或移动赋值时项的析构）异常逃出析构函数，进程终止。
 - `stamp_input_iterator` 包装双向迭代器时：
   - 被包装的迭代器按 C++17 是随机访问、按 C++20 只是双向的（如 `operator[]` 返回值而不是引用），
     包装后的 `iterator_category` 不再是 `random_access_iterator_tag`，改为 `bidirectional_iterator_tag`。
@@ -72,20 +75,20 @@
     `std::lower_bound` 等按类别分派的算法因此编译不过。
   - 移动构造与移动赋值的 `noexcept` 随被包装迭代器的移动而定。此前无条件 `noexcept`，被包装迭代器的
     移动抛出时进程终止，`std::vector` 等也会误以为移动不抛。
-- MSVC STL 上，键的 `std::hash` 返回的不是 `size_t`、而是能转换成它的类型时（`unordered_key` 允许，
-  `std::hash` 本身的要求不允许），这一转换若可能抛出，`lru_cache` 也预留哈希桶。此前只看调用本身是否
-  不抛，转换在哈希表扩容中抛出时清空整个缓存。libstdc++ 上这样的转换抛出时由标准库终止进程，与
-  `lru_cache` 无关。
+- Capacity ≤ 65536 的 `lru_cache` 一律在第一次插入时预留哈希桶，此后不再扩容。此前只在判断键的哈希或比较
+  可能抛出时才预留，判断要猜 MSVC STL 扩容时实际求值的表达式（哈希结果按 `static_cast<size_t>` 直接初始化，
+  `==` 经 `std::equal_to` 按 `return a == b;` 复制初始化成 `bool`），几次都猜漏：哈希返回能转换成 `size_t`
+  的类型（`unordered_key` 允许，`std::hash` 本身的要求不允许）、`==` 的结果有不抛的 `explicit operator bool`
+  和可能抛出的隐式转换（如 `operator int`）、哈希结果有不抛的隐式转换和可能抛出的 `explicit operator size_t`。
+  漏判时缓存不预留，扩容中途抛出就清空整个缓存，违反 Capacity ≤ 65536 时不会清空的承诺。预留在三种标准库上
+  都不比逐步扩容到满时多占哈希桶，只是提前分配；从不装满的缓存会多占，容量 65536 时至多约 1 MiB。
+  libstdc++ 上哈希结果的转换抛出时由标准库终止进程，与 `lru_cache` 无关。
 - Linux 上，header-only 模式下插件有自己的一份 `copyable_mutex` fork 记录时（以
   `-fvisibility=hidden` 编译，或 clang 编、主程序不含 IOv2），插件卸载后不再留下一页内存。
   `copyable_mutex` 第一次 fork 时用的标记页此前另行 `mmap`，卸载时无人交还，插件每载入一次、
   其间 fork 过，就多留一页。现在标记页是 fork 记录里整页对齐的零初始化成员，随模块一起解除映射。
   记录因此在 x86 上大 4 KiB，在其他架构上大 64 KiB（Linux 在那里的最大页），在模块的 `.bss` 里，
   不用的页不占物理内存。
-- MSVC STL 上，键的 `==` 返回的类型若有不抛的 `explicit operator bool` 和一个可能抛出的隐式转换（如 `operator int`），
-  `lru_cache` 不再把比较判为不抛。判断原先按 `static_cast<bool>` 的直接初始化，explicit 的那个胜出；`std::equal_to`
-  却按 `return a == b;` 的复制初始化转换，走隐式那个，在哈希表扩容中抛出时清空整个缓存，违反 Capacity ≤ 65536 时不会
-  清空的承诺。现在两种转换都查，任一可能抛出就预留哈希桶。
 - Windows 上，`clocale_wrapper` 不再把会让 UCRT 终止进程的 locale 名交给它。真机上（Wine 不复现）UCRT 对某些名字
   不是拒绝，而是以无效参数终止进程（0xC0000409），装无效参数处理函数也拦不住：如 `"de-DE."`、`"Ewe_Togo."` 后点号
   之后达 16 个字符（修饰符计在内，如 `"Ewe_Togo.1252,xxxxxxxxxxxx"`）。现在只把与 CRT 自己的名字同一形状的名字交给它：
@@ -739,6 +742,8 @@ have no release line of their own.
   record of `copyable_mutex`. Programs built in shared-library mode against 2.0 have to
   be rebuilt; header-only mode is unaffected. The `pthread_atfork` handler is registered
   when a module is loaded, and constructing a `copyable_mutex` calls no function any more.
+  `lru_cache` has a member more as well (see Fixed), which changes the layout of the exported
+  `s_ori_facet_buf`.
 - `stamp_input_iterator` is documented as for the library's internal use. Wrapping an
   `ichannel_iterator`, its post-increment no longer returns a value, its post-decrement is
   gone, and it no longer declares an `iterator_category`, modelling only the C++20
@@ -784,12 +789,19 @@ have no release line of their own.
   nothing and `try_put()` returns false. Such a key could not be found once in, and when it was
   evicted the cache erased the map's `end()`, undefined behaviour (UBSan reported it; the MSVC
   debug build faulted).
-- An item `lru_cache` evicts, and an old value `put()` replaces, may now call the same cache as
+- A value `lru_cache` evicts, and an old value `put()` replaces, may now call the same cache as
   they are destroyed (an object a value holds writing back to the cache, say). An evicted value
   was destroyed between the eviction and the insert, and a `put()` there left the new item on
   the list and out of the map, to be erased as `end()` in its turn; a replaced value was
   destroyed inside the assignment, and a `put()` there could evict the very item being
-  assigned, whose freed node was then used. Both are destroyed once the cache is whole again.
+  assigned, whose freed node was then used. Both are destroyed once the call has returned and
+  the cache is whole again. A replacement assigns the new value to the item in place, so a
+  pointer `get()` gave stays valid. Otherwise, user code a call on the cache runs (copying,
+  moving or assigning a key or a value, hashing, `==`) calling the same cache again was
+  undefined behaviour; the cache finds it out now: `get()`, `put()` and `try_put()` throw
+  `std::logic_error`, changing nothing, and from a destructor (a key's as it is evicted, an
+  item's as the cache is destroyed or move-assigned) the exception leaves the destructor and
+  ends the process.
 - `stamp_input_iterator` wrapping a bidirectional iterator:
   - for an iterator random access to C++17 and only bidirectional to C++20 (an `operator[]`
     returning a value rather than a reference, say), `iterator_category` is now
@@ -800,12 +812,20 @@ have no release line of their own.
   - the move constructor and move assignment are `noexcept` as far as the wrapped iterator's
     moves are. They were `noexcept` regardless, so a throwing move of the wrapped iterator
     ended the process, and `std::vector` and the like took the move for safe.
-- On the MSVC STL, `lru_cache` reserves its buckets as well for a key whose `std::hash` returns
-  a type that converts to `size_t` rather than `size_t` itself (which `unordered_key` admits
-  and `std::hash`'s own requirements do not), when that conversion may throw. It asked whether
-  the call may throw alone, and the conversion throwing while the map grew emptied the whole
-  cache. On libstdc++ such a conversion throwing ends the process in the standard library,
-  whatever the cache does.
+- An `lru_cache` of Capacity up to 65536 reserves its buckets on its first insert, whatever its
+  key, and its map never grows after. It reserved only when the key's hash or `==` was judged
+  able to throw, and judging meant predicting the expressions the MSVC STL evaluates as the map
+  grows (the hash's result direct-initialized by `static_cast<size_t>`, `==` copy-initialized to
+  `bool` through `std::equal_to`'s `return a == b;`). The prediction missed several times: a hash
+  returning a type that converts to `size_t` (which `unordered_key` admits and `std::hash`'s own
+  requirements do not); an `==` yielding a type with a nothrow `explicit operator bool` and an
+  implicit conversion that may throw (`operator int`, say); a hash result with a nothrow implicit
+  conversion and an `explicit operator size_t` that may throw. A cache it missed did not reserve,
+  and a throw while the map grew emptied the whole cache, against the promise that a Capacity up
+  to 65536 never does. On none of the three standard libraries does a reserved map hold more
+  buckets than one grown full; reserving only takes them sooner, and costs a cache that never
+  fills, at most about 1 MiB at a Capacity of 65536. On libstdc++ a throw in the hash result's
+  conversion ends the process in the standard library, whatever the cache does.
 - On Linux, in header-only mode, a plugin with a `copyable_mutex` fork record of its own (built
   with `-fvisibility=hidden`, or by clang for a program without IOv2) no longer leaves a page of
   memory behind when it is unloaded. The mark page `copyable_mutex` uses from the first fork on
@@ -814,13 +834,6 @@ have no release line of their own.
   the fork record, unmapped with the module. The record grows by 4 KiB on x86 and by 64 KiB
   elsewhere (Linux's largest page there), in the module's `.bss`, where pages unused take no
   physical memory.
-- On the MSVC STL, `lru_cache` no longer takes a key's comparison for nothrow when its `==`
-  yields a type with a nothrow `explicit operator bool` and an implicit conversion that may
-  throw (`operator int`, say). It asked `static_cast<bool>`, a direct-initialization, where the
-  explicit one wins; `std::equal_to` converts by copy-initialization (`return a == b;`), which
-  takes the implicit one, and a throw there while the map grew emptied the whole cache, against
-  the promise that a Capacity up to 65536 never does. Both conversions are asked now, and
-  either that may throw reserves the buckets.
 - On Windows, `clocale_wrapper` no longer hands the UCRT locale names it ends the process for.
   On Windows (not on Wine) the UCRT does not refuse some names but ends the process with an
   invalid parameter (0xC0000409), which an invalid parameter handler does not stop: 16
