@@ -1326,14 +1326,15 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 真机探针已备在 `.review/tmp/realmachine-r6/<代号>/`。本节随报告的处理逐项补全：目前移入的是 `lru_cache` 的三项（问题 1 即 G-2 见
 条目 106，问题 5 即 G-1 见条目 107，存疑 G-S1 见条目 108）与 G 的无问题结论（条目 109），以及 fork 后端的两项（问题 2 即 K-1 见
 条目 110，存疑 K D-1 见条目 111）与 K 的无问题结论（条目 112），clocale 的两项（问题 3 即 J-1 见条目 113，问题 4 即 J-2 见
-条目 114）与 J 的无问题结论（条目 115），报告里的对应部分已删去；其余一项（问题 6）仍在报告里。
+条目 114）与 J 的无问题结论（条目 115），报告里的对应部分已删去；其余一项（问题 6）仍在报告里。真机待跑各项于 2026-12-13 跑完
+（见本节「真机核实」），由此引出的问题 7（J-3）见条目 116。
 
 | 代号 | 文件 | 结果 |
 |---|---|---|
 | G | `lru_cache.h`、`copyable_atomic.h` | 确认 2（条目 106、107）、存疑 1（条目 108） |
 | H | `stamp_input_iterator.h` | 确认 1、存疑 0 |
 | I | `prefix_tree.h` | 确认 0、存疑 0 |
-| J | `clocale_wrapper.h` + `platform/{,posix/,windows/}clocale_backend.h` | 确认 2（条目 113、114）、存疑 0 |
+| J | `clocale_wrapper.h` + `platform/{,posix/,windows/}clocale_backend.h` | 确认 2（条目 113、114）、存疑 0；真机核实另得 1（条目 116） |
 | K | `copyable_mutex.h` + `platform/{,posix/,windows/}fork_backend.h` | 确认 1（条目 110）、存疑 1（只涉及文档，条目 111） |
 | L | `sing_temp.h`、`metafunctions.h`、`defs.h`、`iochannel_defs.h`、`iov2_export.h` | 确认 0、存疑 0 |
 
@@ -1492,6 +1493,19 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
      的逗号名在冲缓存后也属此类（条目 113）。随条目 113 改写为 `clocale_pick_ctype_name`：候选（LC_CTYPE 读回名、调用方的名字、LC_CTYPE 的
      BCP-47 写法）须纯 ASCII 且 `clocale_simple_name_core(c) == c`，再经 `clocale_settle(LC_CTYPE, …)` 冲缓存验证；都不成退回窄读回名（非
      ASCII 且代码页非默认的名字，文档写明的已知例外）。用例为条目 113 的第一条（按 `ctype_name()` 重建）。
+116. **Windows：名字含非 ASCII 字符、LC_CTYPE 代码页非默认 ANSI 与 UTF-8 的 locale，`ctype_name()` 报出交不回的名字，ISCII 下报空串、交回即
+     得用户缺省 locale**（问题 7，J-3，第六轮真机核实中由 `flags0` 引出；`main` 上即有）：条目 114 的三个候选在这里都不成（前两个含 `å`，
+     BCP-47 名只能接 `.utf8`），退回的窄 `setlocale(LC_CTYPE, nullptr)` 在 850 下把 `å` 转丢（`Norwegian Bokml_Norway.850`，交回抛
+     `io_error`），在 ISCII 57002–57011 下返回空指针（`ctype_name()` 为 `""`，交回得 en-US、cp 1252，不报错）。真机探针 `iscii_name.cpp`
+     （分支 `probe/r6-realmachine`，运行 49136298440，windows-latest/2022 × `/MT`、`/MD` 一致）；Wine 上 ISCII 不可用，只复现 `.850`。
+     - 修法：加第四个候选，CRT 的三字母缩写写法 `clocale_abbreviated_spelling`（`GetLocaleInfoEx` 的 `LOCALE_SABBREVLANGNAME` 与
+       `LOCALE_SABBREVCTRYNAME`，加 `.<ctype_cp>`，UTF-8 时 `.utf8`），一定是 ASCII、可带任意代码页；同样经 `clocale_settle` 冲缓存后核对。
+       窄查询的退路删去：四个候选都不成时 `clocale_pick_ctype_name` 返回空，`clocale_create` 拒绝构造。`ctype_name()` 文档的例外随之删去。
+       `clocale_native_name` 的空结果仍报 `"C"`（`""` 的代码页是 ANSI 默认的，BCP-47 写法总能表达，未见）。
+     - 用例 `ANonAsciiNameOfAnotherCodePageIsReportedByItsAbbreviation`（`.850` 与 `.57002`，在 `"C"` 线程里构造，CRT 不接受的代码页跳过；
+       报出名非空、ASCII，在 `"C"`、1252、932 线程里交回得同一 LC_CTYPE 代码页与 NLS 名）。Wine 上通过（只有 `.850`）。
+     - 真机（运行 49136788630，修后头文件，四配置一致）：`.57002`、`.57003`、`.850` 分别报 `NOR_NOR.57002`、`NOR_NOR.57003`、`NOR_NOR.850`，
+       交回得原代码页（850 时 NLS 名 `nb`）；`Hindi_India.57002`、`Norwegian Bokmål_Norway.1252` 报出名与修前相同（原名、`nb`）。
 
 ### 确认无误
 
@@ -1527,6 +1541,26 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
      - `clocale_widen_name` 遇到要求 dwFlags=0 的代码页（`:347–369`）：Wine 上这些代码页都不能作 LC_CTYPE；即使真机上可以，后果也只是拒绝
        一个 CRT 本来也不认的名字，不构成缺陷。
 
+### 真机核实（2026-12-13，探针分支 `probe/r6-realmachine`）
+
+头文件取 PR #638 的 `97bbfc43`（`iscii_name` 另在条目 116 的修法上复跑）；运行 49135681088（全部）、49136065051（`flags0` 修正后）、
+49136298440 与 49136788630（`iscii_name` 修前、修后）。Windows 项在 windows-latest（Server 2025）与 windows-2022 上、`/MT` 与 `/MD` 各一次，
+结果逐项相同。
+
+- H `p1_move.cpp`（`/fsanitize=address`，`/MT`、`/MD`、`/MTd`）：`bad=0`，无 ASan 报告。第五轮起"MSVC ASan 复跑"一项了结。
+- H `h1_adl_probe.cpp`：cl.exe 编译仓库头文件**通过**，不触发 H-1 的约束自递归（g++、clang、clang-cl 都触发）；修后副本在 cl.exe 上通过、
+  `bad=0`。H-1 仍需修（问题 6，尚未处理）。
+- J `grammar6.cpp`（seed 11，每类 5 万）：all、time、collate、monetary、numeric、ctype 六类 × 4 配置都 `terminating names 0`，`FALSE-REJECT` 0，
+  四个已知终止形状照常 `0xC0000409`（阳性对照）。条目 93 的白名单在单类别入口与各长度区间上成立。
+- J `time_cp9.cpp`：九个代码页 LC_TIME 都接受，`time_cp` 都等于该代码页；55001–55004 CRT `strftime` 输出为空而 IOv2 非空，属 CRT 自身行为。
+- J `flags0.cpp`：真机上 ISCII 57002–57011（57006 除外）能作 LC_CTYPE（Wine 不能）；这种线程里非 ASCII 窄名字 CRT 返回失败、IOv2 抛
+  `io_error`，都不终止；65001 下 CRT 终止而 IOv2 抛 `io_error`。窄 `setlocale(LC_CTYPE, ".57002")` 返回 NULL 却已把线程改成 57002
+  （IOv2 只用宽版设置）。第一次运行的子进程用窄版设置，未测到 CRT/IOv2 即退出，改为宽版重跑。引出条目 116。
+- K `run.sh`（`ubuntu-24.04-arm`，4K 页，glibc 2.39）：7 种主程序配置 `RESULT PASS mark=page fails=0`，64 KiB 存储按 65536 对齐、标记页为
+  匿名映射、fork 后清零；4 种插件 `anonymous=50 kids_ok=50`，`unloaded=0` 为条目 110 之后的预期。
+- I `p2_facet.cpp`（`IOV2_HAS_CHRONO_TZDB=1`）：真 Windows 的 tzdb 可用，`America/Argentina/Buenos_Aire` 有 29 个抛出点停在压回途中，8 个输入
+  4093 点 `bad=0`。条目 80 在 MSVC 上的扩容点与"MSVC 上 `locate_zone` 能否使用"两项了结。
+
 ### 与旧条目的出入
 
 - 条目 97 说修法"与条目 94 对称"，实际只对称了一半，方向也相反：条目 94 在 `==` 一侧两种转换都查了，条目 97 在 hash 一侧只查了
@@ -1558,27 +1592,16 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 
 **需真机**
 
-- 条目 93 的白名单语法：真机 fuzz 只覆盖 `LC_ALL`、`LC_TIME` 两个入口与每配置 10 万个名字，`LC_COLLATE`、`LC_MONETARY`、`LC_NUMERIC`
-  单类别未单独 fuzz；语法内长度只加密了 1–3、14–17、62–64。第六轮 IOv2 一侧已用 mock CRT 与参照实现差分（无问题），CRT 一侧的探针为
-  `realmachine-r6/J/grammar6.cpp`。UCRT 终止的确切机制没有源码定不下来，修法已不依赖它。
+- 条目 93 的白名单语法：第六轮真机 `grammar6`（六类 × 每类 5 万）已无问题；UCRT 终止的确切机制没有源码定不下来，修法已不依赖它。
 - （六）条目 113、114 的最终代码只在 Wine 上跑过；真机上由 PR 的 CI 跑新用例。真机全量枚举（`sthelena.cpp` 的问题）已由条目 113 的
   `probe/fixpoint` 探针回答，`realmachine-r6/J/sthelena.cpp` 不再需要。自定义 locale（`Register-LocaleFromLdml`，英文名含 `,`、`.` 或语言名
   为空）作触发源仍未在真机上造过；条目 113 的修法不依赖名字形状，预期同样处理。
 - （六）条目 113 依赖 UCRT 未公开的行为：每线程只记一个名字、设另一个有名字的 locale 即冲掉。只在 Server 2022、2025（`windows-2022`、
   `windows-latest`）与 Wine 11 上验证；将来 UCRT 改了，最多退回条目 113 之前的表现。Windows 10/11 客户端、更早的 UCRT 未查。
-- 条目 92 其余九个代码页（50221、50222、50225、50227、50229、55001–55004）：Wine 未装，探针 `realmachine-r6/J/time_cp9.cpp`。52936、55000 下 CRT 的
-  `strftime` 输出为空、IOv2 按 `WideCharToMultiByte` 得到非空字节，属 CRT 自身行为，未深究。
-- `clocale_widen_name` 以 `MB_ERR_INVALID_CHARS` 调 `MultiByteToWideChar`，而 57002–57005、57007–57011、50220–50229 要求 dwFlags 为 0：Wine 上这些
-  代码页都不能作 LC_CTYPE（第六轮 J），后果分析为"拒绝一个 CRT 本来也不认的名字"；真机上能否作 LC_CTYPE 由 `realmachine-r6/J/flags0.cpp` 定。
-- MSVC STL 上 `stamp_input_iterator` 的 ichannel 特化自移动只在 `/MTd` 调试迭代器下跑过；本机无 Windows ASan 运行库（第六轮 H 链接失败），
-  真机用 `/fsanitize=address` 跑 `realmachine-r6/H/p1_move.cpp`。
-- 条目 95 的标记页：musl（动态、非 PIE、`-static`、`-static-pie`）、gold、glibc `-static` 已在第六轮容器实测（K）；剩 arm64（64 KiB 存储、
-  4K/16K/64K 页内核），探针 `realmachine-r6/K/run.sh`，可用 GitHub 的 arm64 Linux runner。16K/64K 页内核仍缺机器。
-- （六）H-1 在 cl.exe 前端上是否同样报错、修法在 cl.exe 上是否成立：`realmachine-r6/H/h1_adl_probe.cpp`。
-- （六）条目 80 的压回循环在 MSVC STL 上：Wine 下 facet 层已实测无问题，但树里没有长于 SSO 容量（15）的键，压回途中 `m_read_buf` 扩容这一
-  抛出点没打到；真机带 tzdb 跑 `.review/tmp/I/r6x/p2_facet.cpp`（`-DIOV2_HAS_CHRONO_TZDB=1`，输入 `America/Argentina/Buenos_Aire`）。
-- （六）clang-cl/MSVC 上 `IOV2_HAS_CHRONO_TZDB=1` 时 `locate_zone` 的实际可用性（Wine 的 tzdb 函数是桩）。
-- （六）arm64 上 64 KiB 对齐的 `fork_mark_storage` 经 COPY 重定位进主程序后对齐能否保住（保不住则标记页 `madvise` 失败、退回比进程号，属降级）。
+- 条目 95 的标记页：arm64 4K 页内核已在第六轮真机核实；16K/64K 页内核仍缺机器（`.review/tmp/realmachine-r6/K/run.sh` 原样可用）。
+- （六）arm64 上 64 KiB 对齐的 `fork_mark_storage` 经 libiov2.so 的 COPY 重定位进主程序后对齐能否保住（第六轮 K 只测了定义在主程序里的
+  情形；保不住则标记页 `madvise` 失败、退回比进程号，属降级）。
+- （六）条目 116 的缩写写法：真机上只试了 nb-NO（`.850`、ISCII）；其它英文名含非 ASCII 的 locale 未逐一枚举。
 - （六）条目 106–108 的用例在 MSVC STL 上只用 clang-cl + xwin `/MT` 在 Wine 下跑过；cl.exe 与 `/MD` 未跑，可与其它真机项同批。
 
 **本机可做、未做**
@@ -1588,7 +1611,7 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 - （六）K-1（条目 110，已改为钉住）：glibc 上游对"atfork 回调执行期间 `dlclose` 不等待"是否有 bug 报告或修复未查，glibc 2.34 之前的实现
   （钉住要 `-ldl`）未测。"接受 `MADV_WIPEONFORK` 却不清零"的沙箱仍未找到实例（gVisor 主干返回 EINVAL，Firecracker、Kata、WSL1 未查）。
 - （六）条目 113 的已知限制，属设计取舍，未做：per-thread 线程第一次遇到某个 locale 要起线程，持有加载器锁时会死锁（无公开 API 可检测，
-  只写进文档）；`ctype_name()` 对非 ASCII 且代码页非默认的名字仍退回窄读回名。Wine 下 `/MD`（Wine 自己的 ucrtbase）跑条目 113 的用例未做。
+  只写进文档）。Wine 下 `/MD`（Wine 自己的 ucrtbase）跑条目 113 的用例未做。
 
 **方法提示**
 
