@@ -5,7 +5,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -145,6 +149,40 @@ namespace
 
         bool operator==(const HashConvThrowingKey&) const = default;
     };
+
+    // Fault injection: hashing is noexcept and yields a class with two ways to size_t: an
+    // implicit operator int that never throws, and an explicit operator size_t that throws on the
+    // throw_at-th call. A copy-initialization takes the first; the MSVC STL's static_cast, a
+    // direct-initialization, the second.
+    struct ExplicitHashConvThrowingKey
+    {
+        int val;
+        static inline int conv_count = 0;
+        static inline int throw_at = -1;
+
+        struct hash_value
+        {
+            std::size_t v;
+            // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor): the implicit way is the point
+            operator int() const noexcept { return static_cast<int>(v); }
+            explicit operator std::size_t() const
+            {
+                if (throw_at != -1 && ++conv_count >= throw_at)
+                    throw std::runtime_error("Simulated explicit hash conversion failure");
+                return v;
+            }
+        };
+
+        bool operator==(const ExplicitHashConvThrowingKey&) const = default;
+    };
+
+    // Counts its hash calls, which are noexcept, as is ==.
+    struct CountingKey
+    {
+        int val;
+        static inline long hash_calls = 0;
+        bool operator==(const CountingKey&) const noexcept = default;
+    };
 }
 
 template <>
@@ -194,7 +232,30 @@ struct std::hash<HashConvThrowingKey>
 
 static_assert(IOv2::unordered_key<ConvThrowingKey>);
 static_assert(IOv2::unordered_key<ImplicitConvThrowingKey>);
+template <>
+struct std::hash<ExplicitHashConvThrowingKey>
+{
+    ExplicitHashConvThrowingKey::hash_value operator()(const ExplicitHashConvThrowingKey& k) const noexcept
+    {
+        return {static_cast<std::size_t>(k.val)};
+    }
+};
+
+template <>
+struct std::hash<CountingKey>
+{
+    std::size_t operator()(const CountingKey& k) const noexcept
+    {
+        ++CountingKey::hash_calls;
+        return hash<int>{}(k.val);
+    }
+};
+
 static_assert(IOv2::unordered_key<HashConvThrowingKey>);
+static_assert(IOv2::unordered_key<ExplicitHashConvThrowingKey>);
+// The call and the copy-initialization are nothrow; the direct-initialization is not.
+static_assert(std::is_nothrow_convertible_v<ExplicitHashConvThrowingKey::hash_value, std::size_t>);
+static_assert(!noexcept(static_cast<std::size_t>(std::declval<const ExplicitHashConvThrowingKey::hash_value&>())));
 // The call is nothrow; the conversion a map makes of its result is not.
 static_assert(std::is_nothrow_invocable_v<const std::hash<HashConvThrowingKey>&, const HashConvThrowingKey&>);
 static_assert(!std::is_nothrow_convertible_v<HashConvThrowingKey::hash_value, std::size_t>);
@@ -340,6 +401,34 @@ TEST(LruCache, LargeValueTypeYieldsPointer)
     EXPECT_EQ(cache.get(2), nullptr);
 }
 
+// put() of a key it holds assigns the new value in place: a pointer get() gave stays valid and
+// sees the new value. A replacement building a new item would have left it dangling.
+TEST(LruCache, ReplacingAValueKeepsItsPointerValid)
+{
+    lru_cache<int, LargeValue, 2> cache;
+    cache.put(1, LargeValue{42, {0}});
+    const LargeValue* ptr = cache.get(1);
+    ASSERT_NE(ptr, nullptr);
+
+    cache.put(1, LargeValue{43, {0}});
+    EXPECT_EQ(cache.get(1), ptr);
+    EXPECT_EQ(ptr->val, 43);
+}
+
+// The value put() is given may be the very value it replaces: it is copied before the old one
+// is moved out of the item.
+TEST(LruCache, PuttingAnItemsOwnValueBackKeepsIt)
+{
+    lru_cache<int, std::string, 2> cache;   // a std::string is not small: get() gives a pointer
+    cache.put(1, std::string(64, 'x'));
+    const std::string* ptr = cache.get(1);
+    ASSERT_NE(ptr, nullptr);
+
+    cache.put(1, *ptr);
+    ASSERT_NE(cache.get(1), nullptr);
+    EXPECT_EQ(*cache.get(1), std::string(64, 'x'));
+}
+
 TEST(LruCache, MoveCarriesContents)
 {
     lru_cache<int, int, 2> cache1;
@@ -436,6 +525,13 @@ protected:
         arm_conv(-1);
         arm_implicit_conv(-1);
         arm_hash_conv(-1);
+        arm_explicit_hash_conv(-1);
+    }
+
+    static void arm_explicit_hash_conv(int throw_at)
+    {
+        ExplicitHashConvThrowingKey::conv_count = 0;
+        ExplicitHashConvThrowingKey::throw_at = throw_at;
     }
 
     static void arm(int throw_at)
@@ -490,6 +586,8 @@ protected:
                 arm_conv(throw_at);
             else if constexpr (std::is_same_v<Key, ImplicitConvThrowingKey>)
                 arm_implicit_conv(throw_at);
+            else if constexpr (std::is_same_v<Key, ExplicitHashConvThrowingKey>)
+                arm_explicit_hash_conv(throw_at);
             else
                 arm_hash_conv(throw_at);
         };
@@ -677,6 +775,36 @@ TEST_F(LruCacheFaultInjection, AHashConversionThrowingInARehashLosesNoKey)
         for (const bool moved_from : {false, true})
             put_ninth_key_failing_each_call<HashConvThrowingKey>(use_put, moved_from);
 #endif
+}
+
+// The hash's result converts to size_t two ways, and the MSVC STL's rehash takes the explicit
+// one, which may throw. Whether to reserve was once decided by predicting that, and the
+// prediction asked the implicit conversion only: the cache did not reserve, and a throw in the
+// rehash emptied it. Every cache within the limit reserves now. libstdc++ and libc++ convert by
+// copy-initialization, never reach the explicit one, and so never throw here.
+TEST_F(LruCacheFaultInjection, AnExplicitHashConversionThrowingInARehashLosesNoKey)
+{
+    for (const bool use_put : {true, false})
+        for (const bool moved_from : {false, true})
+            put_ninth_key_failing_each_call<ExplicitHashConvThrowingKey>(use_put, moved_from);
+}
+
+// A cache within the limit reserves its buckets while empty, whatever its hash and == may throw,
+// and so never rehashes: no put hashes more than a few keys. A rehash would hash every key the
+// map holds (the MSVC STL always, libstdc++ for a nothrow hash, whose codes it does not keep).
+TEST(LruCache, ACacheWithinTheLimitNeverRehashes)
+{
+    lru_cache<CountingKey, int, 256> cache;
+    long most = 0;
+    for (int k = 0; k < 1024; ++k)   // fills the cache, then evicts as it goes
+    {
+        const long before = CountingKey::hash_calls;
+        cache.put({k}, k);
+        most = std::max(most, CountingKey::hash_calls - before);
+    }
+    EXPECT_LE(most, 16) << "a put hashed many keys: the map rehashed";
+    for (int k = 1024 - 256; k < 1024; ++k)
+        EXPECT_EQ(cache.get({k}).value_or(-1), k) << "key " << k;
 }
 
 // A cache whose hash may throw used to reserve its whole capacity on its first put. Too large a
@@ -918,7 +1046,7 @@ TEST_F(LruCacheReentry, AnEvictedValueMayPutIntoTheCacheAsItIsDestroyed)
 // put() of a key it holds assigned the new value over the old in place, the old value's
 // destructor running inside the assignment. Putting a key there could evict the very item
 // being assigned -- in a cache of one, always -- and the splice after it moved a freed node. The
-// old value is swapped out and destroyed once the cache is whole now.
+// old value is moved out of the item and destroyed once the cache is whole now.
 TEST_F(LruCacheReentry, AReplacedValueMayPutIntoTheCacheAsItIsDestroyed)
 {
     guard_cache<1> cache;
@@ -938,3 +1066,222 @@ TEST_F(LruCacheReentry, AReplacedValueMayPutIntoTheCacheAsItIsDestroyed)
     ASSERT_TRUE(cache.get(2));
     EXPECT_EQ((*cache.get(2))->id, 2);
 }
+
+namespace
+{
+    // A value with copy operations only, whose destructor calls the cache back once, when its tag
+    // is armed. It has no swap of its own, and a copy of it reacts as it does. Copy operations
+    // only, on purpose: a move of it is a copy, which is what the case needs.
+    struct tagged_value  // NOLINT(cppcoreguidelines-special-member-functions)
+    {
+        int tag;
+        std::string pad = std::string(32, 'p');   // not small: put() takes it by const&
+        static inline int armed = -1;
+        static inline std::function<void()> on_destroy;
+
+        explicit tagged_value(int t) : tag(t) {}
+        tagged_value(const tagged_value& other) = default;
+        tagged_value& operator=(const tagged_value& other) = default;
+        ~tagged_value()
+        {
+            if (tag == armed)
+            {
+                armed = -1;
+                const auto call = std::move(on_destroy);
+                call();
+            }
+        }
+    };
+}
+
+// The old value was once swapped out with std::swap, whose temporary -- a copy of the old value
+// for a type like this one -- was destroyed inside the swap, before the item was moved to the
+// front. Its destructor's put evicted the item, and the splice after it moved a freed node.
+TEST_F(LruCacheReentry, AReplacedValueWithoutASwapMayPutIntoTheCacheAsItIsDestroyed)
+{
+    lru_cache<int, tagged_value, 1> cache;
+    cache.put(1, tagged_value(1));
+
+    tagged_value::armed = 1;
+    tagged_value::on_destroy = [&] { cache.put(100, tagged_value(100)); };
+    cache.put(1, tagged_value(11));   // replaces 1, whose copy's destructor puts 100, evicting 1
+    EXPECT_EQ(tagged_value::armed, -1) << "no copy of the replaced value was destroyed";
+    tagged_value::on_destroy = nullptr;
+
+    EXPECT_EQ(cache.get(1), nullptr);
+    ASSERT_NE(cache.get(100), nullptr);
+    EXPECT_EQ(cache.get(100)->tag, 100);
+}
+
+namespace
+{
+    // A key whose hash, and a value whose copy, call a hook once when one is set.
+    struct hooked_key
+    {
+        int val;
+        static inline std::function<void()> on_hash;
+        bool operator==(const hooked_key&) const = default;
+    };
+
+    // Copy operations only, on purpose: every copy, a move included, passes the hook.
+    struct hooked_value  // NOLINT(cppcoreguidelines-special-member-functions)
+    {
+        int val;
+        std::string pad = std::string(32, 'p');
+        static inline std::function<void()> on_copy;
+
+        explicit hooked_value(int v) : val(v) {}
+        hooked_value(const hooked_value& other) : val(other.val), pad(other.pad)
+        {
+            if (const auto call = std::exchange(on_copy, nullptr))
+                call();
+        }
+        hooked_value& operator=(const hooked_value&) = default;
+        ~hooked_value() = default;
+    };
+}
+
+template <>
+struct std::hash<hooked_key>
+{
+    std::size_t operator()(const hooked_key& k) const
+    {
+        if (const auto call = std::exchange(hooked_key::on_hash, nullptr))
+            call();
+        return hash<int>{}(k.val);
+    }
+};
+
+// A call into the cache from user code one of its calls runs would find it half changed. It is
+// refused with std::logic_error before it changes anything, and the outer call fails with it.
+TEST(LruCacheBusy, ACallFromTheHashIsRefused)
+{
+    lru_cache<hooked_key, int, 4> cache;
+    cache.put(hooked_key{1}, 10);
+
+    bool refused = false;
+    hooked_key::on_hash = [&] {
+        try { (void)cache.get(hooked_key{1}); }
+        catch (const std::logic_error&) { refused = true; throw; }
+    };
+    EXPECT_THROW(cache.put(hooked_key{2}, 20), std::logic_error);
+    EXPECT_TRUE(refused);
+    hooked_key::on_hash = nullptr;
+
+    EXPECT_EQ(cache.get(hooked_key{1}).value_or(-1), 10);
+    EXPECT_FALSE(cache.get(hooked_key{2}).has_value());
+    cache.put(hooked_key{2}, 20);   // and the cache is not left busy
+    EXPECT_EQ(cache.get(hooked_key{2}).value_or(-1), 20);
+}
+
+TEST(LruCacheBusy, ACallFromACopyOfTheValueIsRefused)
+{
+    lru_cache<int, hooked_value, 4> cache;
+    cache.put(1, hooked_value(10));
+
+    // Inserting: the copy into the new item.
+    hooked_value::on_copy = [&] { (void)cache.get(1); };
+    EXPECT_THROW(cache.put(2, hooked_value(20)), std::logic_error);
+    EXPECT_EQ(cache.get(2), nullptr);
+
+    // Replacing: the copy the new value is taken through, before the item is touched.
+    hooked_value::on_copy = [&] { cache.put(3, hooked_value(30)); };
+    EXPECT_THROW(cache.put(1, hooked_value(11)), std::logic_error);
+    hooked_value::on_copy = nullptr;
+    ASSERT_NE(cache.get(1), nullptr);
+    EXPECT_EQ(cache.get(1)->val, 10);
+    EXPECT_EQ(cache.get(3), nullptr);
+
+    cache.put(1, hooked_value(11));
+    EXPECT_EQ(cache.get(1)->val, 11);
+}
+
+#if GTEST_HAS_DEATH_TEST
+namespace
+{
+    // The death tests' terminate handler says so, and the death is told from a crash in a cache
+    // that let the call through.
+    void say_terminate_on_terminate()
+    {
+        std::set_terminate([] {
+            // Flushed: abort() does not, and the UCRT buffers stderr redirected to a file.
+            std::fputs("lru_cache test: std::terminate\n", stderr);
+            std::fflush(stderr);
+            std::abort();
+        });
+    }
+
+    // A key whose destructor, once armed for its value, calls on_destroy.
+    struct calling_key  // NOLINT(cppcoreguidelines-special-member-functions): copies stay default
+    {
+        int v;
+        static inline int armed = -1;
+        static inline std::function<void()> on_destroy;
+
+        bool operator==(const calling_key& other) const noexcept { return v == other.v; }
+        ~calling_key()
+        {
+            if (v == armed)
+            {
+                armed = -1;
+                const auto call = std::move(on_destroy);
+                call();
+            }
+        }
+    };
+}
+
+template <>
+struct std::hash<calling_key>
+{
+    std::size_t operator()(const calling_key& k) const noexcept { return hash<int>{}(k.v); }
+};
+
+namespace
+{
+    // A cache destroyed with an item whose destructor calls it.
+    void destroy_a_cache_its_item_calls()
+    {
+        say_terminate_on_terminate();
+        {
+            lru_cache<int, tagged_value, 2> cache;
+            cache.put(1, tagged_value(1));
+            tagged_value::armed = 1;
+            tagged_value::on_destroy = [&] { (void)cache.get(2); };
+        }
+        tagged_value::armed = -1;
+    }
+}
+
+// An item calling the cache from its destructor while the cache itself is destroyed: the call is
+// refused, and as the refusal is an exception leaving a destructor, the process ends.
+TEST(LruCacheBusyDeathTest, AnItemCallingTheCacheAsTheCacheIsDestroyedEndsTheProcess)
+{
+    EXPECT_DEATH(destroy_a_cache_its_item_calls(), "lru_cache test: std::terminate");
+}
+
+namespace
+{
+    // Evicts key 1, the first copy of which to die is the map's, inside the put, and calls the
+    // cache from its destructor. Before the busy check, the inner put evicted again, picked the
+    // node the outer erase had just unlinked, found no key for it and erased end().
+    void evict_a_key_that_calls_the_cache()
+    {
+        say_terminate_on_terminate();
+        lru_cache<calling_key, int, 2> cache;
+        cache.put({1}, 1);
+        cache.put({2}, 2);
+        calling_key::armed = 1;
+        calling_key::on_destroy = [&] { cache.put({100}, 100); };
+        cache.put({3}, 3);
+        calling_key::armed = -1;
+    }
+}
+
+// A key calling the cache from its destructor as it is evicted: the cache is busy, the call is
+// refused, and as the refusal is an exception leaving a destructor, the process ends.
+TEST(LruCacheBusyDeathTest, AKeyCallingTheCacheAsItIsEvictedEndsTheProcess)
+{
+    EXPECT_DEATH(evict_a_key_that_calls_the_cache(), "lru_cache test: std::terminate");
+}
+#endif
