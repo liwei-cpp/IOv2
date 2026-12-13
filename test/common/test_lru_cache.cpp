@@ -18,6 +18,10 @@
 #include <type_traits>
 #include <utility>
 
+#if __has_include(<unistd.h>)
+#include <unistd.h>
+#endif
+
 using namespace IOv2;
 
 namespace
@@ -1207,6 +1211,12 @@ namespace
             // Flushed: abort() does not, and the UCRT buffers stderr redirected to a file.
             std::fputs("lru_cache test: std::terminate\n", stderr);
             std::fflush(stderr);
+#if __has_include(<unistd.h>)
+            // Where it can, the child ends by exec rather than abort(): valgrind checks a process
+            // for leaks as it ends, and the exception that got here is still allocated, while an
+            // exec runs no exit check. false fails, as EXPECT_DEATH wants; abort() if it cannot run.
+            ::execlp("false", "false", static_cast<char*>(nullptr));  // NOLINT(cppcoreguidelines-pro-type-vararg)
+#endif
             std::abort();
         });
     }

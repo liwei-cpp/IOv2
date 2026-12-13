@@ -1363,7 +1363,10 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
        `LruCacheReentry.AReplacedValueWithoutASwapMayPutIntoTheCacheAsItIsDestroyed`（值只有拷贝操作、析构按 tag 重入，容量 1 替换后
        放入 100）；`LruCacheBusy.ACallFromTheHashIsRefused`、`ACallFromACopyOfTheValueIsRefused`（插入与替换两条路径）；
        `LruCacheBusyDeathTest.AnItemCallingTheCacheAsTheCacheIsDestroyedEndsTheProcess`。死亡测试设了终止处理函数，打印标记后
-       `fflush` 再 `abort`，以免把旧代码的 ASan 崩溃当成通过；Wine 下 UCRT 缓冲重定向的 stderr、`abort()` 不刷，故须 `fflush`。
+       `fflush`，以免把旧代码的 ASan 崩溃当成通过；Wine 下 UCRT 缓冲重定向的 stderr、`abort()` 不刷，故须 `fflush`。有 `<unistd.h>`
+       的平台上随后 exec `false` 结束子进程，不 `abort()`：CI 的 Valgrind memcheck 在进程结束时查泄漏，把 `terminate` 时仍在途的
+       `std::logic_error`（异常对象与消息串）报成 possibly lost，两条死亡测试共 8 处，ctest 照常通过而那一步失败（PR #636 首轮 CI）；
+       exec 不做退出检查，同 `test_copyable_mutex.cpp` 第 8 节的子进程。exec 失败时仍 `abort()`；Windows 只走 `abort()`。
        `HEAD` 的头文件：第三条 UAF，两条 `LruCacheBusy` 与死亡测试失败；改后全过。
      - 审查探针复跑：`g2_swap_temp`（两种变体）干净；`ptr_stable` 正常；`g8_self_destroy` 三种模式正常；`g4_reentry_fuzz` 容量 1、2、3、9
        `bad=0`。clang-tidy 23（CI 的检查集）查 `lru_cache.h` 与改前相同：`reserve_limit` 一行的 `bugprone-signed-bitwise` 与三条源自测试键
