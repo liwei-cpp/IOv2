@@ -14,14 +14,29 @@
  * 失败时有的类别留作 `"C"`，却照样返回，查不出来；线程切换后读回的名字则查得出。恢复线程
  * 也查读回的名字，原在 per-thread 模式的线程恢复不完整时抛 `std::bad_alloc`（析构除外）。
  *
+ * 保存的名字须在任何线程里都切得回同一个 locale。CRT 读回的名字不一定做得到：UCRT 按线程记着
+ * 上一次解析的名字及其读回名，再交进其中任一个时不重新解析，于是有的读回名只在刚解析过它的线程
+ * 里收得回（真机上 `English_St Helena, Ascension, Tristan da Cunha.1252`、`Edo_Nigeria.1252` 等，
+ * 换个线程即被拒绝），有的重新解析成了另一个 locale（`ZZZ_TGO` 读回 `Ewe_Togo.utf8`，重新解析得
+ * 英文数据）。所以 `clocale_settle` 先设一个别的名字冲掉这份记忆、再交回候选名，看是否得到同一个
+ * locale（`clocale_identity`：各类别的 NLS 名与代码页），依次试 CRT 的读回名、调用方的名字、
+ * BCP-47 写法（`clocale_bcp47_spelling`），都不行就拒绝构造。`ctype_name()` 的名字同样挑选。解析
+ * 调用方的名字之前也先冲掉（`clocale_forget`），同一个名字在哪个线程里构造都得到同一个 locale；
+ * 切换与恢复不成时冲掉再试一次。原在 per-thread 模式的线程，其名字按原样恢复不了时改用 BCP-47
+ * 写法恢复；两者都不行的（名字只在本线程收得回，代码页又非 ANSI 默认或 UTF-8）就恢复不了。所以
+ * 调用线程已在 per-thread 模式时，先在一个自己的线程上确认它恢复得了（`clocale_can_put_back`，
+ * 每线程记住最近几个答案）：构造、复制与 `clocale_native_name` 恢复不了时改在自己的线程上做
+ * （`clocale_run_untouched`），调用线程不动；`clocale_user` 非切换调用线程不可，恢复不了时抛
+ * `io_error`，线程不动。此后恢复不完整只可能出自 CRT 内部分配失败。
+ *
  * 保存的是宽字符名字，原因见 `clocale_saved`；窄的 `_create_locale` 还拒绝长于 130 个字符的
  * 名字，两三个类别不同的复合名字就超过了。复合名字（`"LC_COLLATE=…;LC_CTYPE=…"`）须五个类别
  * 各给一次、每个都是 CRT 认得的名字，否则拒绝：`setlocale` 自己只要有一个类别认得就接受，缺的
  * 和不认得的类别沿用线程原来的 locale。`ctype_name()` 报的 `LC_CTYPE` 名字是窄的，由
- * `clocale_readable_ctype_name` 选一个 CRT 读得回的写法，而且只选纯 ASCII 的：CRT 按调用线程的
- * 代码页把窄名字转成宽字符，含非 ASCII 字符的名字（如 `Norwegian Bokmål_Norway`）换一个代码页
- * 的线程就不认，甚至被当作无效参数而终止进程。同样的道理，调用方给的窄名字一进来就由
- * `clocale_widen_name` 照 CRT 的转法转成宽字符，该代码页下不合法的字节序列在这里拒绝，此后只用
+ * `clocale_pick_ctype_name` 选一个 CRT 读得回、合乎 `clocale_simple_name_core` 的写法，而且只选
+ * 纯 ASCII 的：CRT 按调用线程的代码页把窄名字转成宽字符，含非 ASCII 字符的名字（如
+ * `Norwegian Bokmål_Norway`）换一个代码页的线程就不认，甚至被当作无效参数而终止进程。同样的
+ * 道理，调用方给的窄名字一进来就由 `clocale_widen_name` 照 CRT 的转法转成宽字符，该代码页下不合法的字节序列在这里拒绝，此后只用
  * 宽名字；只有纯 ASCII 的名字例外，不论线程代码页都按 ASCII 逐字节加宽（与 CRT 只在 EBCDIC
  * 代码页下不同）。
  *
@@ -52,6 +67,29 @@
  * read back as well, and throws `std::bad_alloc` (but in a destructor) when a thread that was
  * in per-thread mode is not put back in full.
  *
+ * The name kept has to switch any thread to the same locale. The name the CRT reads back need
+ * not: the UCRT remembers, per thread, the last name it parsed and the name it read back for it,
+ * and takes either again without parsing, so some names read back only in the thread that has
+ * just parsed them (on Windows `English_St Helena, Ascension, Tristan da Cunha.1252`,
+ * `Edo_Nigeria.1252` and others, refused in another thread), and some parse afresh into
+ * another locale (`ZZZ_TGO` reads back as `Ewe_Togo.utf8`, which parses into English data). So
+ * `clocale_settle` sets another name first, which makes the CRT forget, then hands a candidate
+ * back and checks that the locale is the same (`clocale_identity`: each category's NLS name and
+ * code page), trying the CRT's name, the caller's and a BCP-47 spelling
+ * (`clocale_bcp47_spelling`) in turn, and the locale is refused if none does. The name
+ * `ctype_name()` reports is picked the same way. The caller's name, too, is parsed after the
+ * CRT is made to forget (`clocale_forget`), so that a name builds the same locale in every
+ * thread, and a switch or a restore that does not go through is tried once more so. A thread
+ * that was in per-thread mode, whose name does not put it back, is put back by a BCP-47
+ * spelling; one where neither does (a name taken back only in the thread, and a code page
+ * neither the ANSI one nor UTF-8) cannot be put back. So when the calling thread is in
+ * per-thread mode already, a thread of its own first makes sure it can be put back
+ * (`clocale_can_put_back`, the last few answers kept per thread): if not, construction, copying
+ * and `clocale_native_name` are done on a thread of their own (`clocale_run_untouched`), the
+ * calling thread left alone, and `clocale_user`, which has to switch the calling thread, throws
+ * `io_error`, the thread left alone. A restore is then incomplete only when an allocation fails
+ * inside the CRT.
+ *
  * The name kept is the wide one, for the reason given at `clocale_saved`; the narrow
  * `_create_locale` also rejects names longer than 130 characters, which a composite name
  * with two or three categories apart already is. A composite name (`"LC_COLLATE=...;
@@ -59,9 +97,9 @@
  * the end) has to give each of the five categories once, each a name the CRT knows, or it is
  * rejected: `setlocale` itself takes one as soon as a single category is known, and leaves
  * the missing and unknown ones as the thread had them. The `LC_CTYPE` name that
- * `ctype_name()` reports is narrow, spelled the way `clocale_readable_ctype_name` picks so that
- * the CRT takes it back, and in ASCII only: the CRT widens a narrow name with the calling
- * thread's code page, so a name with non-ASCII characters (`Norwegian Bokmål_Norway`) names no
+ * `ctype_name()` reports is narrow, spelled the way `clocale_pick_ctype_name` picks so that
+ * the CRT takes it back and `clocale_simple_name_core` lets it through, and in ASCII only: the
+ * CRT widens a narrow name with the calling thread's code page, so a name with non-ASCII characters (`Norwegian Bokmål_Norway`) names no
  * locale in a thread of another code page, or is even taken for an invalid parameter that ends
  * the process. For the same reason a narrow name the caller gives is widened on the way in by
  * `clocale_widen_name`, as the CRT would widen it, a byte sequence that code page does not allow
@@ -94,13 +132,18 @@
 #include <array>
 #include <clocale>
 #include <cstddef>
+#include <exception>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <new>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <thread>
 #include <utility>
+#include <vector>
 
 namespace IOv2::detail
 {
@@ -109,15 +152,81 @@ namespace IOv2::detail
 extern "C" __declspec(dllimport) int __stdcall MultiByteToWideChar(unsigned int CodePage, unsigned long dwFlags,
                                                                    const char* lpMultiByteStr, int cbMultiByte,
                                                                    wchar_t* lpWideCharStr, int cchWideChar);
+extern "C" __declspec(dllimport) int __stdcall GetLocaleInfoEx(const wchar_t* lpLocaleName, unsigned long LCType,
+                                                               wchar_t* lpLCData, int cchData);
+
+// The five categories, in the order the CRT names them in a composite name.
+inline constexpr std::array<std::pair<std::wstring_view, int>, 5> clocale_categories{{
+    {L"LC_COLLATE", LC_COLLATE}, {L"LC_CTYPE", LC_CTYPE}, {L"LC_MONETARY", LC_MONETARY},
+    {L"LC_NUMERIC", LC_NUMERIC}, {L"LC_TIME", LC_TIME}}};
+
+// category's place in clocale_categories.
+inline constexpr std::size_t clocale_category_index(int category) noexcept
+{
+    std::size_t i = 0;
+    while (i < clocale_categories.size() && clocale_categories[i].second != category)
+        ++i;
+    return i;
+}
+
+// Which locale the thread is in, as far as the CRT tells: each category's NLS name (in the order
+// of clocale_categories; empty for "C") and the code pages of LC_CTYPE and LC_COLLATE. Two
+// settings giving the same are the same locale here. Read with clocale_identify, compared
+// with clocale_is.
+struct clocale_identity
+{
+    std::array<std::wstring, clocale_categories.size()> nls;
+    unsigned int ctype_cp = 0;
+    unsigned int collate_cp = 0;
+
+    bool operator==(const clocale_identity&) const = default;
+};
+
+inline clocale_identity clocale_identify()
+{
+    clocale_identity res;
+    for (std::size_t i = 0; i < clocale_categories.size(); ++i)
+        if (const wchar_t* nls = ___lc_locale_name_func()[clocale_categories[i].second])
+            res.nls[i] = nls;
+    res.ctype_cp   = ___lc_codepage_func();
+    res.collate_cp = ___lc_collate_cp_func();
+    return res;
+}
+
+// Whether the thread is in id, in category (LC_ALL: in all of them; others: one of the five).
+// NLS names compare with '-' and '_' alike: for a name NLS does not know, such as "Ewe_Togo"
+// (which the CRT takes, with English data), the CRT makes one up, "Ewe-Togo" or "Ewe_Togo" as
+// the thread's history has it.
+inline bool clocale_is(const clocale_identity& id, int category) noexcept
+{
+    const auto same_nls = [](wchar_t a, wchar_t b) {
+        return a == b || ((a == L'-' || a == L'_') && (b == L'-' || b == L'_'));
+    };
+    for (std::size_t i = 0; i < clocale_categories.size(); ++i)
+    {
+        const int cat = clocale_categories[i].second;
+        if (category != LC_ALL && category != cat)
+            continue;
+        const wchar_t* nls = ___lc_locale_name_func()[cat];
+        if (!std::ranges::equal(std::wstring_view(id.nls[i]), std::wstring_view(nls ? nls : L""), same_nls))
+            return false;
+    }
+    const bool ctype   = category == LC_ALL || category == LC_CTYPE;
+    const bool collate = category == LC_ALL || category == LC_COLLATE;
+    return (!ctype || ___lc_codepage_func() == id.ctype_cp) && (!collate || ___lc_collate_cp_func() == id.collate_cp);
+}
 
 struct windows_clocale
 {
     _locale_t    loc = nullptr;
-    std::wstring all_name;     // _wsetlocale(LC_ALL) after switching to it: rebuilds the locale
+    std::wstring all_name;        // set as LC_ALL, from any thread, it gives the locale (see clocale_settle)
+    std::wstring all_read_back;   // _wsetlocale(LC_ALL) reads back after all_name is set
+    clocale_identity id;          // the locale all_name gives
     std::string  ctype_name;   // LC_CTYPE's name as the CRT takes it back: what ctype_name() reports
-    // For a "Language_Country" name the CRT may report a neutral name ("en", not "en-US"), as the
-    // thread's history has it. NLS gives a neutral the data of its default specific locale, the
-    // one the CRT matched by country, so the results do not change.
+    // For a "Language_Country" name the CRT may report a neutral name ("es", not "es-ES"): parsed
+    // afresh, as clocale_create has it parsed, "Spanish_Spain.1252" gives "es", taken from the
+    // CRT's memory of "ESN_ESP" (see clocale_settle) "es-ES". NLS gives a neutral the data of its
+    // default specific locale, the one the CRT matched by country, so the results do not change.
     std::wstring ctype_bcp47;  // LC_CTYPE's BCP-47 name ("en-US") for the NLS APIs; empty for "C"
     std::wstring collate_bcp47;   // LC_COLLATE's, likewise
     std::wstring time_bcp47;      // LC_TIME's, likewise
@@ -152,8 +261,21 @@ using clocale_handle = windows_clocale*;
 struct clocale_saved
 {
     int          mode = _DISABLE_PER_THREAD_LOCALE;
-    std::wstring name;
+    // Only for a thread that was in per-thread mode: one back in global mode follows the
+    // global locale again, whatever its own was.
+    std::wstring     name;   // the CRT's reading of LC_ALL
+    clocale_identity id;     // the locale name is to give
 };
+
+inline std::wstring clocale_bcp47_spelling(const clocale_identity& id, std::wstring_view all_read_back, int category);
+
+// Makes the CRT forget, in this thread, the name it last parsed for category (LC_ALL, or one
+// category), so that the next name set there is parsed afresh (see clocale_settle); false if
+// that fails, for want of memory. Sets category to "en-US", a name every Windows has.
+inline bool clocale_forget(int category) noexcept
+{
+    return _wsetlocale(category, L"en-US") != nullptr;
+}
 
 // Puts this thread in per-thread locale mode, where setlocale changes this thread alone,
 // and returns what clocale_restore needs to undo it.
@@ -161,6 +283,8 @@ inline clocale_saved clocale_enter_thread_mode()
 {
     clocale_saved res;
     res.mode = _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+    if (res.mode != _ENABLE_PER_THREAD_LOCALE)
+        return res;
     try
     {
         // Even a query allocates inside the CRT, and reports a failure as null.
@@ -168,6 +292,7 @@ inline clocale_saved clocale_enter_thread_mode()
         if (name == nullptr)
             throw std::bad_alloc();
         res.name = name;
+        res.id   = clocale_identify();
     }
     catch (...)
     {
@@ -177,27 +302,150 @@ inline clocale_saved clocale_enter_thread_mode()
     return res;
 }
 
+// Puts the calling thread, in per-thread mode, in the locale id, which the CRT read back as
+// name, and says whether it did. Sets name, and if that does not give the locale, sets it again
+// with the CRT made to parse it afresh: the name may have come from the CRT's memory of another
+// one, which another thread would not take, or the CRT's memory may give another locale for it
+// (see clocale_settle). Then, failing that, sets the BCP-47 spelling of the locale, the name the
+// thread reads back then being that one. A thread where the CRT has parsed no name tries the
+// same as the second and third step: clocale_can_put_back asks one. Says which step did it.
+enum class clocale_put_back_by : unsigned char
+{
+    none,       // the thread is not in the locale
+    name,       // in it, and reads back name
+    stand_in,   // in it, and reads back the BCP-47 spelling
+};
+
+inline clocale_put_back_by clocale_put_back(const std::wstring& name, const clocale_identity& id) noexcept
+{
+    const auto set = [&](const wchar_t* spelling, bool read_back_too) {
+        const wchar_t* now = _wsetlocale(LC_ALL, spelling);
+        return now != nullptr && (!read_back_too || name == now) && clocale_is(id, LC_ALL);
+    };
+    if (set(name.c_str(), true) || (clocale_forget(LC_ALL) && set(name.c_str(), true)))
+        return clocale_put_back_by::name;
+    try
+    {
+        const std::wstring stand_in = clocale_bcp47_spelling(id, name, LC_ALL);
+        return !stand_in.empty() && set(stand_in.c_str(), false) ? clocale_put_back_by::stand_in
+                                                                 : clocale_put_back_by::none;
+    }
+    catch (...)   // std::bad_alloc building the spelling
+    {
+        return clocale_put_back_by::none;
+    }
+}
+
 // Puts back the thread locale and mode clocale_use (or clocale_enter_thread_mode) replaced, and
-// says whether it did so in full. When the CRT fails to allocate partway, the categories it did
-// not get to stay as clocale_use set them, and the name read back differs from the one saved
-// (the CRT's own reading of LC_ALL, which a full restore reads back verbatim). A thread going
-// back to global mode leaves its own locale behind, so that always counts as in full.
+// says whether it did so in full. A thread going back to global mode follows the global locale
+// again, so it is in full. A thread that was in per-thread mode is put back by
+// clocale_put_back, which clocale_use has made sure can do it: only an allocation failing
+// inside the CRT keeps it from doing so in full then.
 inline bool clocale_restore(const clocale_saved& old) noexcept
 {
-    const wchar_t* now = _wsetlocale(LC_ALL, old.name.c_str());
-    const bool whole = now != nullptr && old.name == now;
-    _configthreadlocale(old.mode);
-    return whole || old.mode != _ENABLE_PER_THREAD_LOCALE;
+    if (old.mode != _ENABLE_PER_THREAD_LOCALE)
+    {
+        _configthreadlocale(old.mode);
+        return true;
+    }
+    return clocale_put_back(old.name, old.id) != clocale_put_back_by::none;
 }
 
 // Sets every category of the calling thread, in per-thread mode, to loc's, and says whether
-// that went through in full. all_name is the CRT's own reading of LC_ALL, which a full switch
-// reads back verbatim; one leaving a category as it was (an allocation failing partway) reads
-// back otherwise, composite name or simple.
+// that went through in full: the name read back is the one clocale_settle saw, and the locale
+// the one it checked. One leaving a category as it was (an allocation failing partway) reads
+// back otherwise, composite name or simple. If the CRT's memory of the last name it parsed in
+// this thread gives another locale for the name (see clocale_settle), the name is set again,
+// parsed afresh.
 inline bool clocale_switch_to(const windows_clocale& loc) noexcept
 {
-    const wchar_t* now = _wsetlocale(LC_ALL, loc.all_name.c_str());
-    return now != nullptr && loc.all_name == now;
+    const auto set = [&] {
+        const wchar_t* now = _wsetlocale(LC_ALL, loc.all_name.c_str());
+        return now != nullptr && loc.all_read_back == now && clocale_is(loc.id, LC_ALL);
+    };
+    return set() || (clocale_forget(LC_ALL) && set());
+}
+
+// f() run on a thread of its own, which starts in global locale mode, where the CRT has parsed
+// no name; what it returns or throws is handed back. A thread that cannot be started is
+// std::bad_alloc, the resources it would take being memory and the like.
+template <class F>
+auto clocale_on_own_thread(F f) -> decltype(f())
+{
+    std::optional<decltype(f())> res;
+    std::exception_ptr error;
+    try
+    {
+        std::thread([&] {
+            try
+            {
+                res.emplace(f());
+            }
+            catch (...)
+            {
+                error = std::current_exception();
+            }
+        }).join();
+    }
+    catch (const std::system_error&)
+    {
+        throw std::bad_alloc();
+    }
+    if (!res)   // f threw: its exception is the one to hand back
+        std::rethrow_exception(error);
+    return std::move(*res);
+}
+
+// How clocale_put_back puts a thread back in the locale id, which the CRT reads back as name,
+// once it has been switched away, if it does: asked of a thread of its own, where the CRT has
+// parsed no name, which tries what a thread whose CRT remembers another name does. The answers
+// for the last few locales asked about are kept per thread, so that a thread's own locale, and
+// the locales of guards nesting others, cost a thread once.
+inline clocale_put_back_by clocale_can_put_back(const std::wstring& name, const clocale_identity& id)
+{
+    struct answer
+    {
+        std::wstring        name;
+        clocale_identity    id;
+        clocale_put_back_by yes = clocale_put_back_by::none;
+    };
+    constexpr std::size_t kept = 8;
+    static thread_local std::vector<answer> answers;   // the latest last
+    const auto it = std::ranges::find_if(answers, [&](const answer& a) { return a.name == name && a.id == id; });
+    if (it != answers.end())
+    {
+        std::rotate(it, it + 1, answers.end());
+        return answers.back().yes;
+    }
+    const clocale_put_back_by yes = clocale_on_own_thread([&] {
+        _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+        return clocale_put_back(name, id);
+    });
+    if (answers.size() == kept)
+        answers.erase(answers.begin());
+    answers.push_back(answer{.name = name, .id = id, .yes = yes});
+    return yes;
+}
+
+// f(), which switches the thread it runs on for a moment and puts it back, run so that the
+// calling thread is not touched if it might not be put back as it was. A thread in global mode
+// is put back in full, as clocale_restore has it, and so is one in per-thread mode that
+// clocale_can_put_back says clocale_put_back puts back by its name: f runs there. Another one in
+// per-thread mode is left alone, f running on a thread of its own (clocale_on_own_thread): put
+// back by a BCP-47 spelling, it would report another name, and its locale's name may give it
+// back only where the CRT has just parsed it, with no BCP-47 spelling carrying its code page
+// (one other than its ANSI one or UTF-8) either.
+template <class F>
+auto clocale_run_untouched(F f) -> decltype(f())
+{
+    if (_configthreadlocale(0) != _ENABLE_PER_THREAD_LOCALE)
+        return f();
+    const wchar_t* name = _wsetlocale(LC_ALL, nullptr);
+    if (name == nullptr)
+        throw std::bad_alloc();   // a query fails only to allocate, as in clocale_enter_thread_mode
+    if (clocale_can_put_back(std::wstring(name), clocale_identify()) == clocale_put_back_by::name)
+        return f();
+    return clocale_on_own_thread(std::move(f));
 }
 
 // Frees a windows_clocale and its _locale_t (null for none).
@@ -303,15 +551,14 @@ inline std::optional<std::wstring_view> clocale_simple_name_core(std::wstring_vi
 // name as soon as one category is known, and leaves the missing and unknown ones as the
 // thread had them. Each category is handed its name's clocale_simple_name_core, a name
 // without one failing the check. Run in per-thread mode; changes the thread's locale, and when
-// a composite name passes, leaves the thread in it, every category set.
+// a composite name passes, leaves the thread in it, every category set. Throws std::bad_alloc
+// when the CRT fails to allocate in clocale_forget.
 inline bool clocale_composite_name_ok(std::wstring_view name)
 {
     if (!clocale_is_composite(name))
         return true;
 
-    constexpr std::array<std::pair<std::wstring_view, int>, 5> categories{{
-        {L"LC_COLLATE", LC_COLLATE}, {L"LC_CTYPE", LC_CTYPE}, {L"LC_MONETARY", LC_MONETARY},
-        {L"LC_NUMERIC", LC_NUMERIC}, {L"LC_TIME", LC_TIME}}};
+    constexpr const auto& categories = clocale_categories;
     std::array<bool, categories.size()> seen{};
     for (;;)
     {
@@ -325,7 +572,12 @@ inline bool clocale_composite_name_ok(std::wstring_view name)
         if (i == categories.size() || seen[i])
             return false;
         const std::optional<std::wstring_view> core = clocale_simple_name_core(part.substr(eq + 1));
-        if (!core || !_wsetlocale(categories[i].second, std::wstring(*core).c_str()))
+        if (!core)
+            return false;
+        // Parsed afresh, whatever the thread last parsed (see clocale_settle).
+        if (!clocale_forget(categories[i].second))
+            throw std::bad_alloc();
+        if (!_wsetlocale(categories[i].second, std::wstring(*core).c_str()))
             return false;
         seen[i] = true;
         if (end == std::wstring_view::npos)
@@ -368,89 +620,233 @@ inline std::optional<std::wstring> clocale_widen_name(const std::string& name)
     return res;
 }
 
-// LC_CTYPE's name spelled so the CRT takes it back, for ctype_name(): the narrow name the CRT
-// reports, when that reads back as the same locale; or else the simple name the caller gave,
-// without its modifier, as clocale_simple_name_core hands it to the CRT (newer Windows reports
-// quc as "K'iche'_Guatemala.1252"); or else, as for "", the BCP-47 name
-// ("quc-Latn-GT"), which the CRT gives the locale's ANSI code page, or UTF-8 with ".utf8".
-// Failing all three, the narrow name. Only ASCII names count: the CRT widens a narrow name with
-// the calling thread's code page, so "Norwegian Bokmål_Norway" spelled in one code page names
-// no locale, or is an invalid parameter, in a thread of another. Run in per-thread mode with
-// the locale being named in place; leaves LC_CTYPE changed for the caller to put back.
-//
-// Names are asked and tried wide, an ASCII one spelled byte for byte, as clocale_widen_name
-// widens a name handed back: the narrow setlocale converts with the thread's LC_CTYPE code
-// page, the one of the locale being named, and an EBCDIC code page (037, 500, ...) turns an
-// ASCII name into other bytes either way.
-inline std::string clocale_readable_ctype_name(const char* given)
+// The ANSI code page NLS gives the locale named nls (an NLS name such as "en-US"); 0 if NLS
+// knows none.
+inline unsigned int clocale_ansi_code_page(const wchar_t* nls) noexcept
 {
-    const auto ascii = [](char c) { return static_cast<unsigned char>(c) < 0x80; };
-    std::string reported;
+    constexpr unsigned long locale_idefaultansicodepage = 0x00001004;   // LOCALE_IDEFAULTANSICODEPAGE
+    std::array<wchar_t, 8> digits{};
+    if (GetLocaleInfoEx(nls, locale_idefaultansicodepage, digits.data(), static_cast<int>(digits.size())) <= 1)
+        return 0;
+    unsigned int cp = 0;
+    for (const wchar_t* p = digits.data(); *p != L'\0'; ++p)
     {
-        const wchar_t* reported_p = _wsetlocale(LC_CTYPE, nullptr);
-        if (reported_p == nullptr)
-            throw std::bad_alloc();   // a query fails only to allocate, as in clocale_enter_thread_mode
-        const std::wstring_view reported_wide = reported_p;
-        if (std::ranges::all_of(reported_wide, [](wchar_t c) { return c < 0x80; }))
-        {
-            for (const wchar_t c : reported_wide)
-                reported += static_cast<char>(c);
-        }
-        else if (const char* narrow = std::setlocale(LC_CTYPE, nullptr))
-            reported = narrow;   // the last resort below; no spelling of it reads back everywhere
+        if (*p < L'0' || *p > L'9')
+            return 0;
+        cp = cp * 10 + static_cast<unsigned int>(*p - L'0');
     }
-    const wchar_t* bcp47_p = ___lc_locale_name_func()[LC_CTYPE];
-    const std::wstring bcp47 = bcp47_p ? bcp47_p : L"";
-    const unsigned int cp = ___lc_codepage_func();
+    return cp;
+}
 
-    const auto reads_back = [&](const std::string& candidate) {
-        if (candidate.empty() || !std::ranges::all_of(candidate, ascii))
-            return false;
-        std::wstring wide;
-        for (const char c : candidate)
-            wide += static_cast<wchar_t>(c);
-        if (!_wsetlocale(LC_CTYPE, wide.c_str()))
-            return false;
-        const wchar_t* now = ___lc_locale_name_func()[LC_CTYPE];
-        return ___lc_codepage_func() == cp && bcp47 == (now ? now : L"");
-    };
-    if (reads_back(reported))
-        return reported;
-    if (const std::string_view given_name = given; !given_name.starts_with("LC_"))
+// The name of the category at index i of clocale_categories in all_read_back, the CRT's reading
+// of LC_ALL: all of it when that is a simple name, the category's part of a composite one.
+inline std::wstring_view clocale_category_name(std::wstring_view all_read_back, std::size_t i) noexcept
+{
+    if (!clocale_is_composite(all_read_back))
+        return all_read_back;
+    const std::wstring_view key = clocale_categories[i].first;
+    for (std::wstring_view rest = all_read_back; !rest.empty();)
     {
-        // Byte for byte the wide core: an ASCII name, as reads_back only takes, widens so.
-        const std::string core(given_name.substr(0, given_name.find(',')));
-        if (reads_back(core))
-            return core;
+        const std::size_t end = rest.find(L';');
+        const std::wstring_view part = rest.substr(0, end);
+        if (part.size() > key.size() && part.starts_with(key) && part[key.size()] == L'=')
+            return part.substr(key.size() + 1);
+        if (end == std::wstring_view::npos)
+            break;
+        rest.remove_prefix(end + 1);
     }
-    std::string from_bcp47;
-    for (const wchar_t c : bcp47)
-        from_bcp47 += static_cast<char>(c);   // BCP-47 names are ASCII
+    return {};
+}
+
+// The category at index i of clocale_categories of the locale id, which the CRT reads back as
+// all_read_back, spelled with its NLS name, a BCP-47 one, as the CRT takes it: "C" for "C"; the
+// NLS name alone when the category's code page is the locale's ANSI one; with ".utf8" when it
+// is UTF-8; empty for any other code page, which no such spelling carries (the CRT takes no
+// other suffix after a BCP-47 name), and for a locale NLS does not know. LC_CTYPE's and
+// LC_COLLATE's code pages are the CRT's; the other categories' are the ones their names end in,
+// the ANSI one for a name ending in none.
+inline std::wstring clocale_bcp47_name(const clocale_identity& id, std::wstring_view all_read_back, std::size_t i)
+{
+    const std::wstring_view name = clocale_category_name(all_read_back, i);
+    if (name == L"C")
+        return L"C";
+    const std::wstring& nls = id.nls[i];
+    if (nls.empty())
+        return {};
+    const int category = clocale_categories[i].second;
+    const std::optional<unsigned int> cp = category == LC_CTYPE     ? std::optional(id.ctype_cp)
+                                           : category == LC_COLLATE ? std::optional(id.collate_cp)
+                                                                    : clocale_code_page_of(name);
     if (cp == 65001U)
-        from_bcp47 += ".utf8";
-    return reads_back(from_bcp47) ? from_bcp47 : reported;
+        return nls + L".utf8";
+    const unsigned int ansi = clocale_ansi_code_page(nls.c_str());
+    if (ansi != 0 && cp.value_or(ansi) == ansi)
+        return nls;
+    return {};
+}
+
+// The locale id, which the CRT reads back as all_read_back, spelled with BCP-47 names (see
+// clocale_bcp47_name): category's alone, or for LC_ALL all five, one name if they agree and a
+// composite one otherwise; empty if a category has no such spelling. The stand-in where the
+// CRT's own name does not give the locale back (clocale_settle, clocale_restore): on Windows
+// Server 2022 and 2025 it gives the very locale for every one of those found ("en-SH" for
+// "English_St Helena, Ascension, Tristan da Cunha.1252", "bin" for "Edo_Nigeria.1252"). Its
+// names are short and in ASCII.
+inline std::wstring clocale_bcp47_spelling(const clocale_identity& id, std::wstring_view all_read_back, int category)
+{
+    if (category != LC_ALL)
+        return clocale_bcp47_name(id, all_read_back, clocale_category_index(category));
+    std::array<std::wstring, clocale_categories.size()> names;
+    for (std::size_t i = 0; i < names.size(); ++i)
+    {
+        names[i] = clocale_bcp47_name(id, all_read_back, i);
+        if (names[i].empty())
+            return {};
+    }
+    if (std::ranges::all_of(names, [&](const std::wstring& name) { return name == names[0]; }))
+        return names[0];
+    std::wstring res;
+    for (std::size_t i = 0; i < names.size(); ++i)
+    {
+        if (i != 0)
+            res += L';';
+        res += clocale_categories[i].first;
+        res += L'=';
+        res += names[i];
+    }
+    return res;
+}
+
+// A name that, set as category (LC_ALL or LC_CTYPE) from any thread, gives a locale, and the
+// name the CRT reads back for it then.
+struct clocale_settled
+{
+    std::wstring name;
+    std::wstring read_back;
+};
+
+// The first of candidates that, set as category (LC_ALL or LC_CTYPE), gives the locale id, as
+// it would in any thread; nothing if none does. An empty candidate is skipped.
+//
+// The UCRT remembers, per thread, the last name it parsed and the name it read back for it, and
+// takes either again without parsing; "C" does not go through this, any other name does. So a
+// name the CRT reads back may be taken back only in the thread that has just parsed it. On
+// Windows Server 2022 and 2025 "English_SHN" reads back as "English_St Helena, Ascension,
+// Tristan da Cunha.1252", "Dutch_BES" as "Dutch_Bonaire, Sint Eustatius and Saba.1252" (the
+// ',' starts a modifier), "ZZZ_NGA" as "Edo_Nigeria.1252" and "ZZZ_TZA" as "Asu_Tanzania.utf8",
+// all four refused by any other thread; and "ZZZ_TGO" (Ewe, Togo) reads back as "Ewe_Togo.utf8",
+// which another thread parses into another locale, with English data. So each candidate is set
+// after clocale_forget, which makes the CRT parse it afresh. Run in per-thread mode; changes
+// the thread's locale.
+inline std::optional<clocale_settled> clocale_settle(int category, std::initializer_list<std::wstring_view> candidates,
+                                                     const clocale_identity& id)
+{
+    for (const std::wstring_view candidate : candidates)
+    {
+        if (candidate.empty())
+            continue;
+        if (!clocale_forget(LC_ALL))
+            throw std::bad_alloc();
+        const std::wstring name(candidate);
+        if (_wsetlocale(category, name.c_str()) == nullptr)
+            continue;
+        // Set, so a query giving null failed to allocate, as in clocale_enter_thread_mode.
+        const wchar_t* read_back = _wsetlocale(category, nullptr);
+        if (read_back == nullptr)
+            throw std::bad_alloc();
+        if (clocale_is(id, category))
+            return clocale_settled{.name = name, .read_back = read_back};
+    }
+    return std::nullopt;
+}
+
+// What clocale_pick_ctype_name picks from, taken while the thread is in the locale being named:
+// LC_CTYPE's name as the CRT reads it back, its BCP-47 spelling, and the narrow name to report
+// when nothing else will do. Names are asked wide: the narrow setlocale converts with the
+// thread's LC_CTYPE code page, and an EBCDIC one (037, 500, ...) turns an ASCII name into
+// other bytes. The narrow name is the wide one byte for byte when that is ASCII, as
+// clocale_widen_name widens a name handed back, and the CRT's narrow one otherwise.
+struct clocale_ctype_spellings
+{
+    std::wstring read_back;
+    std::wstring bcp47;
+    std::string  narrow;
+};
+
+// For the locale id, which the CRT reads back as all_read_back, the thread being in it.
+inline clocale_ctype_spellings clocale_ctype_spellings_now(const clocale_identity& id, std::wstring_view all_read_back)
+{
+    clocale_ctype_spellings res;
+    res.read_back = clocale_category_name(all_read_back, clocale_category_index(LC_CTYPE));
+    if (std::ranges::all_of(res.read_back, [](wchar_t c) { return c < 0x80; }))
+    {
+        for (const wchar_t c : res.read_back)
+            res.narrow += static_cast<char>(c);
+    }
+    else if (const char* narrow = std::setlocale(LC_CTYPE, nullptr))
+        res.narrow = narrow;   // no spelling of it reads back everywhere
+    res.bcp47 = clocale_bcp47_spelling(id, all_read_back, LC_CTYPE);
+    return res;
+}
+
+// LC_CTYPE's name for ctype_name(), which can be handed back to clocale_create: the first of
+// the CRT's name, the simple name the caller gave without its modifier (given_core; newer
+// Windows reports quc as "K'iche'_Guatemala.1252", which it does not take back) and the BCP-47
+// spelling ("en-SH", "nb-NO.utf8") that clocale_settle finds giving the locale's LC_CTYPE, of
+// those in ASCII and shaped as clocale_simple_name_core lets through: clocale_create refuses
+// any other, and the CRT reads a narrow name with the calling thread's code page, so
+// "Norwegian Bokmål_Norway" spelled in one code page names no locale, or is an invalid
+// parameter, in a thread of another. Failing all three, the narrow name the CRT reports. Run in
+// per-thread mode; changes the thread's locale.
+inline std::string clocale_pick_ctype_name(const clocale_ctype_spellings& spellings, std::wstring_view given_core,
+                                           const clocale_identity& id)
+{
+    const auto usable = [](std::wstring_view name) {
+        if (name.empty() || !std::ranges::all_of(name, [](wchar_t c) { return c < 0x80; }))
+            return std::wstring_view();
+        const std::optional<std::wstring_view> core = clocale_simple_name_core(name);
+        return core && *core == name ? name : std::wstring_view();
+    };
+    const std::optional<clocale_settled> settled =
+        clocale_settle(LC_CTYPE, {usable(spellings.read_back), usable(given_core), usable(spellings.bcp47)}, id);
+    if (!settled)
+        return spellings.narrow;
+    std::string res;
+    for (const wchar_t c : settled->name)
+        res += static_cast<char>(c);   // ASCII
+    return res;
 }
 
 // A locale with all categories from name; null if the CRT rejects it, if name is a composite
 // name leaving a category out or giving one the CRT does not know, if the CRT sets a simple
 // name for some categories only (LC_CTYPE refuses code pages such as 10001 or 50220 that the
 // other categories take, and an allocation failing partway leaves the rest as they were), if
-// the calling thread's code page does not allow its bytes, or if a simple name, or a category's
+// the calling thread's code page does not allow its bytes, if a simple name, or a category's
 // name in a composite one, has a shape the CRT's own names do not (see
-// clocale_simple_name_core). The name is widened once, as the CRT would widen it here, and used
-// wide from then on. Throws only std::bad_alloc, among others when the calling thread, in
-// per-thread mode, cannot be put back in full.
+// clocale_simple_name_core), or if no name for the locale gives it back in every thread (see
+// clocale_settle). The name is widened once, as the CRT would widen it in the calling thread,
+// and used wide from then on. The work is done where clocale_run_untouched has it done, the
+// calling thread being left as it was. Throws only std::bad_alloc, among others when the CRT
+// fails to allocate putting back a thread it switched.
+inline clocale_handle clocale_create_wide(const std::wstring& wide);
+
 inline clocale_handle clocale_create(const char* name)
 {
-    windows_clocale_ptr res(std::make_unique<windows_clocale>().release());
     const std::optional<std::wstring> wide = clocale_widen_name(name);
     if (!wide)
         return nullptr;
-    const bool composite = clocale_is_composite(*wide);
+    return clocale_run_untouched([&] { return clocale_create_wide(*wide); });
+}
+
+// clocale_create's work, on the name widened.
+inline clocale_handle clocale_create_wide(const std::wstring& wide)
+{
+    windows_clocale_ptr res(std::make_unique<windows_clocale>().release());
+    const bool composite = clocale_is_composite(wide);
     // A simple name reaches the CRT without its modifier, and only in a shape the CRT's own
     // names have; clocale_composite_name_ok does the same for each category's name.
-    const std::optional<std::wstring_view> core = composite ? std::optional<std::wstring_view>(*wide)
-                                                            : clocale_simple_name_core(*wide);
+    const std::optional<std::wstring_view> core = composite ? std::optional<std::wstring_view>(wide)
+                                                            : clocale_simple_name_core(wide);
     if (!core)
         return nullptr;
     const clocale_saved old = clocale_enter_thread_mode();
@@ -459,8 +855,12 @@ inline clocale_handle clocale_create(const char* name)
         // A composite name is set by the check, a category at a time, and never handed to the
         // CRT's parser of composite names: it ends the process on a value of 131 characters or
         // more, which setlocale takes for a category alone. The name read back is the CRT's own.
+        // Each name is parsed afresh, whatever the thread last parsed (see clocale_settle), so
+        // that a name gives the same locale in every thread.
         const wchar_t* all = nullptr;
-        if (clocale_composite_name_ok(*wide)
+        if (!composite && !clocale_forget(LC_ALL))
+            throw std::bad_alloc();
+        if (clocale_composite_name_ok(wide)
             && (composite || _wsetlocale(LC_ALL, std::wstring(*core).c_str())))
         {
             // Set, so a query giving null failed to allocate, as in clocale_enter_thread_mode.
@@ -471,23 +871,24 @@ inline clocale_handle clocale_create(const char* name)
         // A simple name set for some categories only reads back composite: rejected.
         if (all && (composite || !clocale_is_composite(all)))
         {
-            res->all_name = all;   // copied before the next setlocale reuses the buffer
+            const std::wstring read_back = all;   // copied before the next setlocale reuses the buffer
             // The thread's locale as it stands, every category set and checked by the name read
             // back. _wcreate_locale would parse the name again, and an allocation failing partway
             // there leaves a category "C" with the name and nothing else to tell.
             res->loc = _get_current_locale();
             if (res->loc == nullptr)
                 throw std::bad_alloc();
-            if (const wchar_t* bcp47 = ___lc_locale_name_func()[LC_CTYPE])
-                res->ctype_bcp47 = bcp47;
-            if (const wchar_t* bcp47 = ___lc_locale_name_func()[LC_COLLATE])
-                res->collate_bcp47 = bcp47;
-            res->ctype_cp   = ___lc_codepage_func();
-            res->collate_cp = ___lc_collate_cp_func();
-            res->ctype_name = clocale_readable_ctype_name(name);
-            if (const wchar_t* bcp47 = ___lc_locale_name_func()[LC_TIME])
+            res->id            = clocale_identify();
+            res->collate_bcp47 = res->id.nls[clocale_category_index(LC_COLLATE)];
+            res->ctype_bcp47   = res->id.nls[clocale_category_index(LC_CTYPE)];
+            res->time_bcp47    = res->id.nls[clocale_category_index(LC_TIME)];
+            res->ctype_cp      = res->id.ctype_cp;
+            res->collate_cp    = res->id.collate_cp;
+            // Taken before anything below changes the thread's locale.
+            const std::wstring all_bcp47 = clocale_bcp47_spelling(res->id, read_back, LC_ALL);
+            const clocale_ctype_spellings ctype_spellings = clocale_ctype_spellings_now(res->id, read_back);
+            if (!res->time_bcp47.empty())
             {
-                res->time_bcp47 = bcp47;
                 // No ___lc_*_func reports LC_TIME's code page: let LC_CTYPE take LC_TIME's name.
                 // clocale_restore below puts LC_CTYPE back. The name is the wide one, as in
                 // clocale_saved; null means the CRT failed to allocate, as there.
@@ -503,6 +904,16 @@ inline clocale_handle clocale_create(const char* name)
                 else
                     res->time_cp = clocale_code_page_of(time_name).value_or(res->ctype_cp);
             }
+            // The name to switch threads by: one that gives this very locale in any thread. None
+            // is a locale the wrapper could not copy or switch to elsewhere: refused.
+            const std::wstring_view given_core = composite ? std::wstring_view() : *core;
+            if (const std::optional<clocale_settled> settled =
+                    clocale_settle(LC_ALL, {read_back, given_core, all_bcp47}, res->id))
+            {
+                res->all_name      = settled->name;
+                res->all_read_back = settled->read_back;
+                res->ctype_name    = clocale_pick_ctype_name(ctype_spellings, given_core, res->id);
+            }
         }
     }
     catch (...)
@@ -513,18 +924,27 @@ inline clocale_handle clocale_create(const char* name)
     // A thread left on a mixed locale has to hear of it, and only an exception can tell it.
     if (!clocale_restore(old))
         throw std::bad_alloc();
-    return res->loc ? res.release() : nullptr;
+    return res->loc && !res->all_name.empty() ? res.release() : nullptr;
 }
 
 // An independent copy of loc; null on failure. Throws only std::bad_alloc, among others when
-// the calling thread, in per-thread mode, cannot be put back in full. A _locale_t cannot be
-// copied, and _wcreate_locale from the kept name may set some categories only (see
-// clocale_create), so the thread switches to loc for a moment and its locale is taken as
-// clocale_create takes it.
+// the CRT fails to allocate putting back a thread it switched. A _locale_t cannot be copied,
+// and _wcreate_locale from the kept name may set some categories only (see clocale_create), so
+// a thread switches to loc for a moment and its locale is taken as clocale_create takes it:
+// the thread clocale_run_untouched picks, the calling thread being left as it was.
+inline clocale_handle clocale_duplicate_here(clocale_handle loc);
+
 inline clocale_handle clocale_duplicate(clocale_handle loc)
 {
+    return clocale_run_untouched([loc] { return clocale_duplicate_here(loc); });
+}
+
+// clocale_duplicate's work, on the calling thread.
+inline clocale_handle clocale_duplicate_here(clocale_handle loc)
+{
     windows_clocale_ptr res(std::make_unique<windows_clocale>(
-        windows_clocale{.all_name = loc->all_name, .ctype_name = loc->ctype_name,
+        windows_clocale{.all_name = loc->all_name, .all_read_back = loc->all_read_back, .id = loc->id,
+                        .ctype_name = loc->ctype_name,
                         .ctype_bcp47 = loc->ctype_bcp47, .collate_bcp47 = loc->collate_bcp47,
                         .time_bcp47 = loc->time_bcp47, .ctype_cp = loc->ctype_cp,
                         .collate_cp = loc->collate_cp, .time_cp = loc->time_cp}).release());
@@ -571,10 +991,17 @@ inline bool clocale_ctype_is_utf8(clocale_handle loc) noexcept
 // Makes loc the calling thread's locale. Throws io_error, with nothing changed, if
 // setlocale refuses the switch or makes it for some categories only, as it does when an
 // allocation fails partway; std::bad_alloc if putting the thread back then fails partway
-// too, which leaves a thread that was in per-thread mode on a mixed locale.
+// too, which leaves a thread that was in per-thread mode on a mixed locale. A thread in
+// per-thread mode is switched only once clocale_can_put_back says clocale_restore can put it
+// back; io_error, with nothing changed, if not (a locale whose name gives it back only where
+// the CRT has just parsed it, and of a code page no BCP-47 spelling carries).
 inline clocale_saved clocale_use(clocale_handle loc)
 {
     clocale_saved old = clocale_enter_thread_mode();
+    // Already in per-thread mode, so nothing to undo if this throws.
+    if (old.mode == _ENABLE_PER_THREAD_LOCALE
+        && clocale_can_put_back(old.name, old.id) == clocale_put_back_by::none)
+        throw io_error("clocale_user: the calling thread's locale could not be put back afterwards");
     if (!clocale_switch_to(*loc))
     {
         if (!clocale_restore(old))
@@ -589,19 +1016,31 @@ inline clocale_saved clocale_use(clocale_handle loc)
 // Named as ctype_name() names LC_CTYPE, so that the CRT takes the name back; "C" if the CRT
 // refuses. "" gives every category the same name, so one read back composite is the CRT
 // failing to allocate partway, and LC_CTYPE may still be the thread's own: std::bad_alloc.
-// Only this thread's locale is touched, and it is put back; std::bad_alloc too if that fails
-// partway for a thread in per-thread mode.
+// Done where clocale_run_untouched has it done, the calling thread being left as it was;
+// std::bad_alloc too if the CRT fails to allocate putting back a thread it switched.
+inline std::string clocale_native_name_here();
+
 inline std::string clocale_native_name(int /*category*/)
+{
+    return clocale_run_untouched([] { return clocale_native_name_here(); });
+}
+
+// clocale_native_name's work, on the calling thread.
+inline std::string clocale_native_name_here()
 {
     const clocale_saved old = clocale_enter_thread_mode();
     std::string res;
     try
     {
+        if (!clocale_forget(LC_ALL))
+            throw std::bad_alloc();
         if (const wchar_t* set = _wsetlocale(LC_ALL, L""))
         {
             if (clocale_is_composite(set))
                 throw std::bad_alloc();
-            res = clocale_readable_ctype_name("");
+            const std::wstring read_back = set;   // copied before the next setlocale reuses the buffer
+            const clocale_identity id = clocale_identify();
+            res = clocale_pick_ctype_name(clocale_ctype_spellings_now(id, read_back), {}, id);
         }
     }
     catch (...)

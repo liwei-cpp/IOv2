@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <ctime>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -536,6 +537,51 @@ namespace
     std::string thread_locale() { return std::setlocale(LC_ALL, nullptr); }
     char decimal_point() { return *std::localeconv()->decimal_point; }
     int thread_mode() { return _configthreadlocale(0); }
+
+    // What the thread's locale formats: decimal point, currency symbol, a day's and a month's name.
+    std::string locale_data()
+    {
+        const std::lconv* lc = std::localeconv();
+        std::tm t{};
+        t.tm_year = 124;
+        t.tm_mon = 10;
+        t.tm_mday = 3;
+        t.tm_wday = 0;
+        char buf[128];
+        const std::size_t n = std::strftime(buf, sizeof buf, "%A %B", &t);
+        return std::string(lc->decimal_point) + "|" + lc->currency_symbol + "|" + std::string(buf, n);
+    }
+
+    // Names whose locale the CRT reads back under a name it takes back only in the thread that
+    // has just parsed it (Windows Server 2022 and 2025: the first four), or parses afresh into
+    // another locale (ZZZ_TGO), or into the same one under another NLS name (ESN_ESP, Ewe_Togo,
+    // a locale the CRT makes up), or that is not shaped as the names the wrapper takes (Wine: the
+    // last three, "_Myanmar (Burma).936" and so on). Names this Windows does not know are skipped.
+    constexpr const char* kNamesReadBackOddly[] = {"English_SHN", "Dutch_BES", "ZZZ_NGA", "ZZZ_TZA", "ZZZ_TGO",
+                                                  "ESN_ESP", "Ewe_Togo", "ZZZ_MMR", "ZZZ_NPL", "ZZZ_SYR"};
+
+    // Whether the thread's locale has a BCP-47 spelling, which puts a thread in per-thread mode
+    // back when its own name does not. A code page no BCP-47 name carries leaves nothing: Wine
+    // gives a locale without an ANSI code page (ZZZ_TZA, ZZZ_MMR) code page 936, where Windows
+    // gives it UTF-8, and a thread in it whose name does not read back cannot be put back.
+    bool has_bcp47_spelling()
+    {
+        const wchar_t* all = _wsetlocale(LC_ALL, nullptr);
+        return all != nullptr
+               && !IOv2::detail::clocale_bcp47_spelling(IOv2::detail::clocale_identify(), all, LC_ALL).empty();
+    }
+
+    // locale_data() in a fresh thread, in per-thread mode, set to name; nullopt if the CRT refuses it.
+    std::optional<std::string> locale_data_of(const char* name)
+    {
+        std::optional<std::string> res;
+        std::thread([&] {
+            _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+            if (std::setlocale(LC_ALL, name) != nullptr)
+                res = locale_data();
+        }).join();
+        return res;
+    }
 }
 #endif
 
@@ -911,6 +957,150 @@ TEST(ClocaleWrapperWindows, ALocaleTheCrtCannotNameBackIsPutBack)
         EXPECT_EQ(thread_locale(), "C");
     });
     t.join();
+#else
+    GTEST_SKIP() << "the CRT's per-thread locale mode";
+#endif
+}
+
+// The UCRT remembers, per thread, the last name it parsed and the name it read back, and takes
+// either again without parsing: a wrapper kept the name read back, which another thread then
+// refused (copy and clocale_user threw io_error, and so did a wrapper built from ctype_name()),
+// or parsed into another locale (ZZZ_TGO: Ewe data became English). Every thread now switches to
+// the locale built, and ctype_name() builds it again.
+TEST(ClocaleWrapperWindows, ALocaleReadBackUnderANameOnlyItsThreadTakesSwitchesAnyThread)
+{
+#if IOV2_TEST_WINDOWS
+    for (const char* given : kNamesReadBackOddly) {
+        SCOPED_TRACE(given);
+        const std::optional<std::string> data = locale_data_of(given);
+        if (!data)
+            continue;
+        std::optional<clocale_wrapper> loc;
+        try { loc.emplace(given); } catch (const io_error& e) { ADD_FAILURE() << e.what(); continue; }
+        const std::string name = loc->ctype_name();
+        SCOPED_TRACE(name);
+        std::thread([&] {
+            try {
+                { const clocale_user user(*loc); EXPECT_EQ(locale_data(), *data); }
+                const clocale_wrapper copy(*loc);
+                { const clocale_user user(copy); EXPECT_EQ(locale_data(), *data); }
+                const clocale_wrapper again(name);
+                EXPECT_EQ(again.ctype_name(), name);
+                EXPECT_EQ(again.is_utf8(), loc->is_utf8());
+            } catch (const io_error& e) { ADD_FAILURE() << e.what(); }
+        }).join();
+    }
+#else
+    GTEST_SKIP() << "the CRT's locale names";
+#endif
+}
+
+// A name builds the same locale whatever the thread last parsed. Right after "ZZZ_TGO" the CRT
+// takes "Ewe_Togo.utf8" from its memory as Ewe; parsed afresh it is another locale, with English
+// data. Built in either thread, a wrapper is the fresh one (or refused in both), and a
+// clocale_user of it switches a thread whose memory holds the other one.
+TEST(ClocaleWrapperWindows, ANameBuildsTheSameLocaleWhateverTheThreadLastParsed)
+{
+#if IOV2_TEST_WINDOWS
+    for (const char* producer : kNamesReadBackOddly) {
+        SCOPED_TRACE(producer);
+        std::string read_back;
+        std::thread([&] {
+            _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+            if (std::setlocale(LC_ALL, producer) != nullptr)
+                read_back = thread_locale();
+        }).join();
+        if (read_back.empty() || read_back.starts_with("LC_"))
+            continue;
+        SCOPED_TRACE(read_back);
+        // Built in a fresh thread, and in one that has just parsed producer.
+        std::optional<clocale_wrapper> fresh, primed;
+        bool fresh_refused = false, primed_refused = false, put_back = true;
+        std::thread([&] {
+            try { fresh.emplace(read_back); } catch (const io_error&) { fresh_refused = true; }
+        }).join();
+        std::thread([&] {
+            _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+            ASSERT_NE(std::setlocale(LC_ALL, producer), nullptr);
+            put_back = has_bcp47_spelling();
+            try {
+                primed.emplace(read_back);
+            } catch (const io_error&) {
+                primed_refused = true;
+            } catch (const std::bad_alloc&) {
+                // The thread is left changed: see has_bcp47_spelling.
+                if (put_back)
+                    ADD_FAILURE() << "the thread was not put back";
+            }
+        }).join();
+        if (!put_back)
+            continue;
+        EXPECT_EQ(fresh_refused, primed_refused);
+        if (!fresh || !primed)
+            continue;
+        std::string fresh_data, primed_data;
+        std::thread([&] {
+            try {
+                { const clocale_user user(*fresh); fresh_data = locale_data(); }
+                { const clocale_user user(*primed); primed_data = locale_data(); }
+            } catch (const io_error& e) { ADD_FAILURE() << e.what(); }
+        }).join();
+        EXPECT_EQ(primed_data, fresh_data);
+        std::thread([&] {
+            _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+            ASSERT_NE(std::setlocale(LC_ALL, producer), nullptr);
+            try {
+                const clocale_user user(*fresh);
+                EXPECT_EQ(locale_data(), fresh_data);
+            } catch (const io_error& e) { ADD_FAILURE() << e.what(); }
+        }).join();
+    }
+#else
+    GTEST_SKIP() << "the CRT's locale names";
+#endif
+}
+
+// A thread in per-thread mode, in a locale whose name the CRT takes back only where it was just
+// parsed, used to get std::bad_alloc from building any wrapper, its locale changed nonetheless,
+// and a clocale_user left it in the wrapper's locale. Building and copying wrappers now leave it
+// alone, name and all. A clocale_user puts it back, named in BCP-47 ("en-SH") where its own name
+// does not do; where no BCP-47 name carries its code page either ("English_SHN.850"; on Wine
+// those of no ANSI code page, which it gives 936), it throws io_error and leaves it alone.
+TEST(ClocaleWrapperWindows, APerThreadLocaleReadBackUnderANameOnlyItsThreadTakesIsPutBack)
+{
+#if IOV2_TEST_WINDOWS
+    const clocale_wrapper german(kGerman);
+    std::vector<const char*> names(std::begin(kNamesReadBackOddly), std::end(kNamesReadBackOddly));
+    names.push_back("English_SHN.850");
+    for (const char* given : names) {
+        SCOPED_TRACE(given);
+        std::thread([&] {
+            _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+            if (std::setlocale(LC_ALL, given) == nullptr)
+                return;
+            const std::string before = locale_data();
+            const std::string name_before = thread_locale();
+            const bool spelt = has_bcp47_spelling();
+            try {
+                {
+                    const clocale_wrapper other(kGerman);
+                    const clocale_wrapper copy(other);
+                    const clocale_wrapper env("");
+                }
+                EXPECT_EQ(locale_data(), before);
+                EXPECT_EQ(thread_locale(), name_before);
+            } catch (const std::exception& e) { ADD_FAILURE() << e.what(); }
+            try {
+                { const clocale_user user(german); EXPECT_EQ(decimal_point(), ','); }
+                EXPECT_EQ(locale_data(), before);
+            } catch (const io_error&) {
+                EXPECT_FALSE(spelt) << "refused, though a BCP-47 name puts the thread back";
+                EXPECT_EQ(locale_data(), before);
+                EXPECT_EQ(thread_locale(), name_before);
+            } catch (const std::exception& e) { ADD_FAILURE() << e.what(); }
+            EXPECT_EQ(thread_mode(), _ENABLE_PER_THREAD_LOCALE);
+        }).join();
+    }
 #else
     GTEST_SKIP() << "the CRT's per-thread locale mode";
 #endif
