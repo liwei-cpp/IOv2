@@ -288,7 +288,8 @@ struct clocale_wrapper
      *       线程的代码页解读窄名字，含非 ASCII 字符的 CRT 名字（如 `"Norwegian Bokmål_Norway.1252"`）
      *       换一个代码页的线程就不认，这时报 BCP-47 名字（`"nb-NO"`，UTF-8 时为 `"nb-NO.utf8"`）。
      *       BCP-47 名字只表示 locale 默认的 ANSI 代码页与 UTF-8；以别的代码页构造、名字又含非 ASCII
-     *       字符的，没有纯 ASCII 的写法，仍报 CRT 的名字。
+     *       字符的，报 CRT 的三字母缩写写法（`"Norwegian Bokmål_Norway.850"` 报作 `"NOR_NOR.850"`）。
+     *       这几种写法都表示不了的 locale，构造时就抛 `io_error`：报出的名字一定能交回本类。
      * @return 已解析的 locale 名字。
      * @throws io_error 若本对象处于 moved-from 状态。
      * @endif
@@ -335,8 +336,10 @@ struct clocale_wrapper
      *       (`"Norwegian Bokmål_Norway.1252"`) names no locale in a thread of another code page,
      *       and the BCP-47 name is reported instead (`"nb-NO"`, or `"nb-NO.utf8"` for UTF-8). A
      *       BCP-47 name gives the locale's default ANSI code page or UTF-8 only; a locale built
-     *       with another code page whose name has non-ASCII characters has no ASCII spelling and
-     *       is still reported by the CRT's name.
+     *       with another code page whose name has non-ASCII characters is reported by the CRT's
+     *       three-letter abbreviation (`"Norwegian Bokmål_Norway.850"` as `"NOR_NOR.850"`). A
+     *       locale none of these spells is refused at construction with `io_error`, so the name
+     *       reported can always be handed back.
      * @return The resolved locale name.
      * @throws io_error If this object is in a moved-from state.
      * @endif
