@@ -1326,13 +1326,13 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 真机探针已备在 `.review/tmp/realmachine-r6/<代号>/`。本节随报告的处理逐项补全：目前移入的是 `lru_cache` 的三项（问题 1 即 G-2 见
 条目 106，问题 5 即 G-1 见条目 107，存疑 G-S1 见条目 108）与 G 的无问题结论（条目 109），以及 fork 后端的两项（问题 2 即 K-1 见
 条目 110，存疑 K D-1 见条目 111）与 K 的无问题结论（条目 112），clocale 的两项（问题 3 即 J-1 见条目 113，问题 4 即 J-2 见
-条目 114）与 J 的无问题结论（条目 115），报告里的对应部分已删去；其余一项（问题 6）仍在报告里。真机待跑各项于 2026-12-13 跑完
+条目 114）与 J 的无问题结论（条目 115），以及 `stamp_input_iterator` 的问题 6 即 H-1（条目 117）与 H 的无问题结论（条目 118），报告里的对应部分已删去。真机待跑各项于 2026-12-13 跑完
 （见本节「真机核实」），由此引出的问题 7（J-3）见条目 116。
 
 | 代号 | 文件 | 结果 |
 |---|---|---|
 | G | `lru_cache.h`、`copyable_atomic.h` | 确认 2（条目 106、107）、存疑 1（条目 108） |
-| H | `stamp_input_iterator.h` | 确认 1、存疑 0 |
+| H | `stamp_input_iterator.h` | 确认 1（条目 117）、存疑 0 |
 | I | `prefix_tree.h` | 确认 0、存疑 0 |
 | J | `clocale_wrapper.h` + `platform/{,posix/,windows/}clocale_backend.h` | 确认 2（条目 113、114）、存疑 0；真机核实另得 1（条目 116） |
 | K | `copyable_mutex.h` + `platform/{,posix/,windows/}fork_backend.h` | 确认 1（条目 110）、存疑 1（只涉及文档，条目 111） |
@@ -1506,6 +1506,28 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
        报出名非空、ASCII，在 `"C"`、1252、932 线程里交回得同一 LC_CTYPE 代码页与 NLS 名）。Wine 上通过（只有 `.850`）。
      - 真机（运行 49136788630，修后头文件，四配置一致）：`.57002`、`.57003`、`.850` 分别报 `NOR_NOR.57002`、`NOR_NOR.57003`、`NOR_NOR.850`，
        交回得原代码页（850 时 NLS 名 `nb`）；`Hindi_India.57002`、`Norwegian Bokmål_Norway.1252` 报出名与修前相同（原名、`nb`）。
+117. **`stamp_input_iterator` 与哨兵比较的 `operator==` 模板经 ADL 进入"以 stamp 为模板实参的类型"的比较，约束求值递归到自身，硬编译错误**
+     （问题 6，H-1，自 `cd1e232e`/条目 14 起即有）：三个特化里写法相同，`template <typename TSent> requires (!same_as<TSent, stamp> &&
+     sentinel_for<TSent, TIter>) friend bool operator==(const stamp&, const TSent&)`。隐藏友元对任何以 `stamp<I>` 为模板实参的类型 X 都经 ADL
+     可见；比较 `x == y` 时 `TSent` 推成 X，要先求 `sentinel_for<X, I>`，其中 `i == x` 的反转候选又是这个友元，同一约束依赖自身，g++、clang
+     报硬错误（`<concepts>:326` "depends on itself"）。`std::vector<W>` 的 `push_back`、range-for、`std::find`，`reverse_iterator<W>` 的 `==`
+     与 `ranges::distance`，`optional<W>` 的 `==` 都编译不过；库内只把 stamp 当局部变量用（`timeio.h`），自身不触发，但条目 87 与 CHANGELOG
+     承诺调用方可以把双向 stamp 传给 `timeio::get`。审查探针 `.review/tmp/H/m1.cpp`、`m2.cpp`、`m3*.cpp`、`coord/h1.cpp`。真机（第六轮
+     「真机核实」）：cl.exe 前端不触发，clang-cl 触发。
+     - 审查员的方案是让第一个形参也参与推导、把 `same_as<TSelf, stamp>` 放在约束最前面短路。改用成员函数：
+       `template <typename TSent> requires (同上) bool operator==(const TSent& s) const { return m_internal == s; }`。成员函数不经 ADL 查找，只在
+       stamp 本身作操作数时是候选，根本不进入别的类型的比较；`哨兵 == stamp` 由 C++20 的反转候选照样找到。标准库的
+       `std::basic_const_iterator` 遇到同一递归，LWG 3769（2023-02 进入工作草案）的解决也是把 `operator==` 改成成员。成员不对左操作数做
+       隐式转换，与文档"哨兵不先转换成本类"一致；ichannel 特化唯一的隐式转换（自 `default_sentinel_t`）本就由这个模板精确匹配。
+     - 本机：审查探针在两种修法下于 g++ 16、clang 23（libstdc++、libc++ 23）、clang-cl（MSVC STL，Wine）上都编译通过，`h1_adl_probe`
+       `bad=0`（`m3b.cpp` 自身第 25 行有语法错误，任何头文件下都编译失败，不计）。
+     - 用例 `StampInputIterator.AContainerOrAdaptorOfWrappersCompiles`：双向特化（`int*`）上 `vector` 的 `push_back`、range-for、`std::find`，
+       `reverse_iterator` 的 `==`、`ranges::distance`，`optional` 的 `!=`，以及 `equality_comparable` 的 `static_assert`（vector 迭代器、
+       `reverse_iterator`、`move_iterator`、`optional`）与哨兵两侧比较；`steppable_back` 特化与 ichannel 特化上 `vector` 的 `push_back`、
+       range-for 与哨兵比较，ichannel 特化另加 `optional`。`origin/main` 的头文件上 g++、clang 都编译失败（16、11 处错误），改后 21 条通过。
+     - 验证：g++、clang 下 `test_stamp_input_iterator` 21 条、`test_prefix_tree` 27 条通过；clang-release 构建 `test_facet_timeio` 130 条、
+       `test_common` 145 条通过；clang-cl + xwin `/MT` + Wine 下 `StampInputIterator*`、`PrefixTree*` 48 条通过。clang-tidy（CI 检查集）与改前
+       相同，只有 ichannel 特化里非 `explicit` 构造函数那一条已有的 `cppcoreguidelines-explicit-constructor`。
 
 ### 确认无误
 
@@ -1540,6 +1562,13 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
      - POSIX（glibc）后端：4460 个名字（892 个已装 locale 及其变形）加 386 个环境变量用例，g++ 与 clang 都跑，`bad=0`。
      - `clocale_widen_name` 遇到要求 dwFlags=0 的代码页（`:347–369`）：Wine 上这些代码页都不能作 LC_CTYPE；即使真机上可以，后果也只是拒绝
        一个 CRT 本来也不认的名字，不构成缺陷。
+118. `stamp_input_iterator`（H，探针在 `.review/tmp/H/`）：
+     - `eef40d25` 的 `iterator_category`（`:162–166`）：26 种被包装迭代器在三库上 `bad=0`。类别从不强于包装器实际提供的运算；按类别分派的
+       std 算法、ranges 算法以及修后副本上的 `reverse_iterator`，结果都与直接用原迭代器一致。
+     - `eef40d25` 的有条件 noexcept（`:130`、`:137`）：5 种移动/拷贝组合下，包装器的各项 trait 与被包装者逐项相等；抛出时异常照常交出、
+       状态不变，`vector` 增长时的强保证成立。修前头文件作阳性对照，能复现 `terminate`。
+     - ichannel 特化的移动与自移动在 MSVC ASan（`/MT`、`/MD`、`/MTd`）下干净（第六轮「真机核实」）。
+     - 第三轮的 cl.exe 约束偏序项：第五轮真机已了结，本轮复核了一遍。
 
 ### 真机核实（2026-12-13，探针分支 `probe/r6-realmachine`）
 
@@ -1549,7 +1578,7 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 
 - H `p1_move.cpp`（`/fsanitize=address`，`/MT`、`/MD`、`/MTd`）：`bad=0`，无 ASan 报告。第五轮起"MSVC ASan 复跑"一项了结。
 - H `h1_adl_probe.cpp`：cl.exe 编译仓库头文件**通过**，不触发 H-1 的约束自递归（g++、clang、clang-cl 都触发）；修后副本在 cl.exe 上通过、
-  `bad=0`。H-1 仍需修（问题 6，尚未处理）。
+  `bad=0`。H-1 已修（条目 117，改为成员函数而非该修后副本的写法）。
 - J `grammar6.cpp`（seed 11，每类 5 万）：all、time、collate、monetary、numeric、ctype 六类 × 4 配置都 `terminating names 0`，`FALSE-REJECT` 0，
   四个已知终止形状照常 `0xC0000409`（阳性对照）。条目 93 的白名单在单类别入口与各长度区间上成立。
 - J `time_cp9.cpp`：九个代码页 LC_TIME 都接受，`time_cp` 都等于该代码页；55001–55004 CRT `strftime` 输出为空而 IOv2 非空，属 CRT 自身行为。
@@ -1581,6 +1610,10 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 - 条目 61 末尾"`time_cp` 读不回时退回 `ctype_cp` 不变"，已被条目 92 改写，条目 92 已写明。
 - `clocale_readable_ctype_name`（条目 93 等多处提到）已由条目 113/114 改为 `clocale_pick_ctype_name`；main（`a0947e8e`）上 J-1 所指的
   `res->all_name = all` 在 `:474`，`clocale_enter_thread_mode` 在 `:160`，`clocale_readable_ctype_name` 在 `:385`。
+- `stamp_input_iterator.h` 的行号漂移（第六轮审查时，`d305b01c`）：条目 81 与第五轮「出入」说 ichannel 特化的
+  `stamp_input_iterator(std::default_sentinel_t)` 在 `:460`，当时在 `:470`；`issues-r5.md` B 节说 steppable_back 特化在 `:340–409`、
+  ichannel 特化在 `:451`，当时是 `:350–419`、`:461`；条目 101 的推导指引在 `:572–576`，当时在 `:582–586`。条目 117 加了文档注释，
+  其后各行再下移约 14 行。
 
 ---
 
