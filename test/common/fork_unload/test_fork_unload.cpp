@@ -3,15 +3,17 @@
 
 /**
  * A plugin in header-only mode registers copyable_mutex's fork child handler as it loads, and a
- * handler cannot be taken back. glibc drops it when it unloads the plugin; Apple's libpthread
- * keeps it, while dyld does unload the plugin on dlclose -- so on macOS the child of every later
- * fork jumped into unmapped memory and died of SIGSEGV. There the plugin now pins itself, and
- * stays resident after dlclose.
+ * handler cannot be taken back. Apple's libpthread keeps it, while dyld does unload the plugin on
+ * dlclose -- so on macOS the child of every later fork jumped into unmapped memory and died of
+ * SIGSEGV. glibc drops it as it unloads the plugin, but does not wait for a fork under way, which
+ * may have taken the handler and not yet run it: the host crashed now and then, in its forking
+ * thread. On both the plugin now pins itself, and stays resident after dlclose.
  *
  * The plugin is built without _DARWIN_C_SOURCE, so the pin has to compile under the bare
  * _POSIX_C_SOURCE IOv2's CMake package gives a user, and under g++ with -fno-gnu-unique, so that
- * glibc does unload it. It is built neither for the installed-shared consumer, whose modules
- * iov2_export.h pins (see plugin_unload), nor on Windows, which has no fork(); the test skips there.
+ * nothing but the pin keeps glibc from unloading it. It is built neither for the installed-shared
+ * consumer, whose modules iov2_export.h pins (see plugin_unload), nor on Windows, which has no
+ * fork(); the test skips there.
  *
  * arm64e signs function pointers in their high bits, and the pin has to look past the signature.
  * An arm64 process cannot load an arm64e module, so on a Mac that runs arm64e programs the suite
@@ -38,9 +40,6 @@
 #endif
 
 #if defined(IOV2_TEST_FORK_PLUGIN) && IOV2_TEST_LINUX_GLIBC
-#include <cerrno>
-#include <cstdint>
-
 #include <dlfcn.h>
 #include <sys/mman.h>
 
@@ -69,10 +68,8 @@ TEST(ForkUnload, AForkAfterAPluginIsUnloadedGivesAHealthyChild)
     EXPECT_EQ(fork_watch(), 0);
     plugin::close(h);
 
-#if IOV2_TEST_MACOS
-    EXPECT_TRUE(plugin::resident(IOV2_TEST_FORK_PLUGIN));
-#elif IOV2_TEST_LINUX_GLIBC
-    EXPECT_FALSE(plugin::resident(IOV2_TEST_FORK_PLUGIN));
+#if IOV2_TEST_MACOS || IOV2_TEST_LINUX_GLIBC
+    EXPECT_TRUE(plugin::resident(IOV2_TEST_FORK_PLUGIN)) << "the plugin was not pinned";
 #endif
 
     const pid_t pid = ::fork();
@@ -88,12 +85,11 @@ TEST(ForkUnload, AForkAfterAPluginIsUnloadedGivesAHealthyChild)
 
 // A plugin in header-only mode may have a fork record of its own: here it does, built with
 // -fno-gnu-unique under g++ and loaded by a program that includes no IOv2 header to bind it to.
-// Its mark page used to be mmap()ed apart, and stayed mapped once the plugin was unloaded, a page
-// for every time it was loaded and forked; it is part of the record now, and goes with it.
-TEST(ForkUnload, AnUnloadedPluginLeavesNoForkMarkPageBehind)
+// Its mark page is part of the record, in the plugin's image, rather than mmap()ed apart.
+TEST(ForkUnload, APluginsForkMarkPageIsInItsOwnImage)
 {
 #if !defined(IOV2_TEST_FORK_PLUGIN) || !IOV2_TEST_LINUX_GLIBC
-    GTEST_SKIP() << "the mark page is Linux's, and glibc's dlclose unloads the plugin";
+    GTEST_SKIP() << "the mark page is Linux's";
 #else
     // Whether this kernel makes such pages at all (Linux 4.14 and later), asked apart.
     const long page_size = ::sysconf(_SC_PAGESIZE);
@@ -126,16 +122,7 @@ TEST(ForkUnload, AnUnloadedPluginLeavesNoForkMarkPageBehind)
         EXPECT_EQ(mark.dli_fbase, code.dli_fbase) << "the mark page is " << mark.dli_fname << "'s";
     else
         ADD_FAILURE() << "the mark page lies outside every module";
-
     plugin::close(h);
-    ASSERT_FALSE(plugin::resident(IOV2_TEST_FORK_PLUGIN));
-
-    const auto page = reinterpret_cast<std::uintptr_t>(made) & ~(static_cast<std::uintptr_t>(size) - 1);
-    unsigned char resident_page = 0;
-    errno = 0;
-    EXPECT_EQ(::mincore(reinterpret_cast<void*>(page), size, &resident_page), -1)
-        << "the mark page is still mapped";
-    EXPECT_EQ(errno, ENOMEM);
 #endif
 }
 

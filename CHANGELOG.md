@@ -51,6 +51,10 @@
   （`"LC_COLLATE=…;LC_CTYPE=…;…"`），否则抛 `io_error`，与 glibc 一致。与 CRT 一样，以 `LC_` 打头的
   名字才算复合名字，末尾可以有一个 `;`。此前 CRT 只要有一个类别认得就接受，缺的和不认得的类别沿用
   调用线程原来的 locale：`"LC_CTYPE=C"` 的结果随调用线程而变，含不认得类别的名字悄悄得到别的 locale。
+- header-only 模式下，Linux（glibc）上包含 `copyable_mutex.h`（几乎所有流头文件都会间接包含）的模块
+  载入后不可卸载，与 macOS 和共享库模式相同：`dlclose` 之后它仍留在内存里，再以同一路径 `dlopen`
+  得到的仍是这一份，要载入新版本须换一个文件名。原因见「修复」里 Linux 插件卸载一条。为此 Linux 上
+  要链接 libdl（`-ldl`，glibc 2.34 起是空库）：CMake 包与 `iov2.pc` 已带上，不经它们构建的须自行加上。
 
 #### 废弃
 
@@ -83,12 +87,15 @@
   漏判时缓存不预留，扩容中途抛出就清空整个缓存，违反 Capacity ≤ 65536 时不会清空的承诺。预留在三种标准库上
   都不比逐步扩容到满时多占哈希桶，只是提前分配；从不装满的缓存会多占，容量 65536 时至多约 1 MiB。
   libstdc++ 上哈希结果的转换抛出时由标准库终止进程，与 `lru_cache` 无关。
-- Linux 上，header-only 模式下插件有自己的一份 `copyable_mutex` fork 记录时（以
-  `-fvisibility=hidden` 编译，或 clang 编、主程序不含 IOv2），插件卸载后不再留下一页内存。
-  `copyable_mutex` 第一次 fork 时用的标记页此前另行 `mmap`，卸载时无人交还，插件每载入一次、
-  其间 fork 过，就多留一页。现在标记页是 fork 记录里整页对齐的零初始化成员，随模块一起解除映射。
-  记录因此在 x86 上大 4 KiB，在其他架构上大 64 KiB（Linux 在那里的最大页），在模块的 `.bss` 里，
-  不用的页不占物理内存。
+- Linux（glibc）上，以 header-only 方式包含 IOv2 的插件被 `dlclose` 时，宿主进程不再因另一线程
+  正在 `fork`（包括 `system()`、`popen()`）而偶发崩溃。`copyable_mutex.h` 在模块载入时以
+  `pthread_atfork` 登记回调；glibc 卸载模块时注销它们，却不等待正在进行的 `fork`：`fork` 在调用
+  每个回调之前释放登记表的锁，已取到插件回调的那次 `fork` 随后执行到已解除映射的代码（SIGSEGV），
+  崩在与插件无关的线程里。受影响的是有自己一份 fork 记录、因而卸得掉的插件：以 `-fvisibility=hidden`
+  或 `-fno-gnu-unique` 编译，或 clang 编、宿主不含 IOv2；g++ 默认编出的插件本来就卸不掉。现在这样的
+  模块载入后不可卸载（见「变更」）。`copyable_mutex` 的 fork 标记页也改为 fork 记录里整页对齐的零
+  初始化成员，不再另行 `mmap`：记录因此在 x86 上大 4 KiB，在其他架构上大 64 KiB（Linux 在那里的
+  最大页），在模块的 `.bss` 里，不用的页不占物理内存。
 - Windows 上，`clocale_wrapper` 不再把会让 UCRT 终止进程的 locale 名交给它。真机上（Wine 不复现）UCRT 对某些名字
   不是拒绝，而是以无效参数终止进程（0xC0000409），装无效参数处理函数也拦不住：如 `"de-DE."`、`"Ewe_Togo."` 后点号
   之后达 16 个字符（修饰符计在内，如 `"Ewe_Togo.1252,xxxxxxxxxxxx"`）。现在只把与 CRT 自己的名字同一形状的名字交给它：
@@ -186,7 +193,7 @@
   `copyable_mutex.h` 在模块载入时以 `pthread_atfork` 登记子进程回调；Apple 的 libpthread 不注销它，
   dyld 却在 `dlclose` 时真正卸载插件，此后每次 `fork` 的子进程都跳进已解除映射的地址（SIGSEGV），
   宿主自己不用 IOv2 也一样。现在这样的模块在 macOS 上载入后不可卸载，与共享库模式相同。Linux 上
-  glibc 卸载模块时注销它的回调，不受影响。
+  glibc 卸载模块时注销它的回调，但不等待正在进行的 `fork`，见上面 Linux 插件卸载一条。
 - macOS 上，包含 IOv2、被宿主以 `RTLD_LOCAL` 载入的插件，不再被 IOv2 改为全局。这样的插件载入时，
   IOv2 再 `dlopen` 它一次，使它不可卸载（共享库模式，以及上一条的 header-only 模式）；这次 `dlopen`
   不带 `RTLD_LOCAL`，dyld 遇到这种调用会把原本隐藏的映像改为全局。于是 `dlsym(RTLD_DEFAULT, …)`
@@ -776,6 +783,12 @@ have no release line of their own.
   known, leaving the missing and unknown ones as the calling thread had them: what
   `"LC_CTYPE=C"` gave depended on the calling thread, and a name with an unknown category
   quietly got another locale.
+- In header-only mode, on Linux (glibc), a module that includes `copyable_mutex.h` (nearly every
+  stream header does, indirectly) cannot be unloaded once loaded, as on macOS and in shared
+  mode: it stays in memory after `dlclose`, and a `dlopen` of the same path gives the same one
+  again, so a new version has to be loaded under a new file name. Why is in the Linux plugin
+  unloading entry under "Fixed". On Linux this takes libdl (`-ldl`, an empty library from glibc
+  2.34 on): the CMake package and `iov2.pc` add it, and a build going through neither has to.
 
 #### Deprecated
 
@@ -826,14 +839,19 @@ have no release line of their own.
   buckets than one grown full; reserving only takes them sooner, and costs a cache that never
   fills, at most about 1 MiB at a Capacity of 65536. On libstdc++ a throw in the hash result's
   conversion ends the process in the standard library, whatever the cache does.
-- On Linux, in header-only mode, a plugin with a `copyable_mutex` fork record of its own (built
-  with `-fvisibility=hidden`, or by clang for a program without IOv2) no longer leaves a page of
-  memory behind when it is unloaded. The mark page `copyable_mutex` uses from the first fork on
-  was mmap()ed apart, and nothing gave it back on unloading: a page for every time the plugin was
-  loaded and the process forked meanwhile. It is now a page-aligned, zero-initialized member of
-  the fork record, unmapped with the module. The record grows by 4 KiB on x86 and by 64 KiB
-  elsewhere (Linux's largest page there), in the module's `.bss`, where pages unused take no
-  physical memory.
+- On Linux (glibc), a host no longer crashes now and then when it `dlclose`s a plugin that
+  includes IOv2 in header-only mode while another thread forks (`system()` and `popen()`
+  included). `copyable_mutex.h` registers `pthread_atfork` handlers as a module loads; glibc
+  drops them as it unloads the module, but does not wait for a `fork` under way: `fork`
+  releases the handler table's lock before it calls each handler, and a `fork` that had taken
+  the plugin's handler then ran unmapped code (SIGSEGV), in a thread with nothing to do with the
+  plugin. Affected was a plugin with a fork record of its own, and so unloadable: built with
+  `-fvisibility=hidden` or `-fno-gnu-unique`, or by clang for a host without IOv2; one g++
+  builds by default could not be unloaded anyway. Such a module now cannot be unloaded once
+  loaded (see "Changed"). The fork mark page `copyable_mutex` uses is also a page-aligned,
+  zero-initialized member of the fork record now, rather than mmap()ed apart: the record grows
+  by 4 KiB on x86 and by 64 KiB elsewhere (Linux's largest page there), in the module's `.bss`,
+  where pages unused take no physical memory.
 - On Windows, `clocale_wrapper` no longer hands the UCRT locale names it ends the process for.
   On Windows (not on Wine) the UCRT does not refuse some names but ends the process with an
   invalid parameter (0xC0000409), which an invalid parameter handler does not stop: 16
@@ -978,8 +996,8 @@ have no release line of their own.
   module loads; Apple's libpthread never removes it, while dyld does unload the plugin on
   `dlclose`, so the child of every later `fork` jumped into unmapped memory (SIGSEGV), even in
   a host that does not use IOv2 itself. Such a module now cannot be unloaded on macOS once
-  loaded, as in shared mode. glibc drops a module's handler as it unloads the module, so Linux
-  is unaffected.
+  loaded, as in shared mode. glibc drops a module's handler as it unloads the module, but does
+  not wait for a `fork` under way; see the Linux plugin unloading entry above.
 - On macOS, a plugin that includes IOv2 and that the host loaded with `RTLD_LOCAL` is no longer
   made global by IOv2. As such a plugin loads, IOv2 opens it once more with `dlopen`, so that it
   cannot be unloaded (in shared mode, and in header-only mode as in the entry above); that

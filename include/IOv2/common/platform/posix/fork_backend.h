@@ -5,14 +5,14 @@
  * @file fork_backend.h
  * @lang{ZH}
  * 登记 `fork()` 回调的 POSIX 后端：`pthread_atfork`，进程号取自 `getpid()`，fork 标记页在
- * Linux 上是 fork 记录里整页对齐的成员，用 `MADV_WIPEONFORK`。macOS 上 header-only 模式下，
- * 先把回调所在的映像钉住。
+ * Linux 上是 fork 记录里整页对齐的成员，用 `MADV_WIPEONFORK`。macOS 与 glibc 上 header-only
+ * 模式下，先把回调所在的模块钉住。
  * @endif
  * @lang{EN}
  * POSIX backend for registering `fork()` handlers: `pthread_atfork`, with the process id
  * from `getpid()` and, on Linux, a fork mark page from `MADV_WIPEONFORK`, a page-aligned
- * member of the fork record. On macOS in
- * header-only mode the images holding the handlers are pinned first.
+ * member of the fork record. On macOS and glibc in
+ * header-only mode the modules holding the handlers are pinned first.
  * @endif
  */
 
@@ -33,6 +33,11 @@
 #if !defined(MADV_WIPEONFORK)
 #define MADV_WIPEONFORK 18 // Linux 4.14; older C libraries' headers lack the name
 #endif
+#endif
+
+#if defined(__GLIBC__)
+#include <dlfcn.h>
+#include <link.h>
 #endif
 
 #if defined(__APPLE__) && !defined(IOV2_SHARED)
@@ -122,15 +127,83 @@ inline void pin_image_of(const void* addr) noexcept
 }
 #endif
 
+#if defined(__GLIBC__)
+/**
+ * @lang{ZH}
+ * 钉住 `addr` 所在的模块，使它不可卸载（glibc）。两种模式共用这一份：header-only 模式下由
+ * 下面的 `register_fork_handlers` 调用；共享库模式下由 `pin_module_of`（`src/iov2_objects.cpp`）
+ * 调用，在库里编译，消费者模块的头文件里虽有它却不调用，用不到 libdl。
+ *
+ * header-only 模式下为什么要钉：glibc 卸载模块时注销它登记的回调，却不等待正在进行的
+ * `fork`：`fork` 在调用每个回调之前释放登记表的锁，`dlclose` 注销回调时不等它。另一线程的
+ * `fork` 已取到本模块的回调、尚未执行完时模块解除映射，那次 `fork` 就执行到已解除映射的代码，
+ * 宿主进程崩溃，崩在与模块无关的线程里。钉住后模块永不卸载，回调一直有效。
+ *
+ * 做法：`dladdr1` 取模块的 `link_map`，按其中的名字以 `RTLD_NOLOAD | RTLD_NODELETE` 再打开一次。
+ * 不用 `dladdr` 给的名字：主程序的那个取自 `argv[0]`，由 exec 的调用方决定，按它 `dlopen` 会去
+ * 查找、打开那个路径（FIFO 会在 main 之前阻塞）；`link_map` 里是加载器匹配用的名字，主程序的
+ * 为空，它本来不会卸载，跳过。失败时什么都不做。
+ *
+ * `dladdr1` 与这两个标志是 GNU 扩展；g++ 与 clang++ 编译 C++ 时预定义 `_GNU_SOURCE`，用户另
+ * 定义 `_POSIX_C_SOURCE` 也看得见。glibc 2.34 以前它们在 libdl 里，IOv2 的 CMake 包与 `iov2.pc`
+ * 在 header-only 模式下带上 `-ldl`。musl 从不卸载模块，不需要钉住。
+ * @endif
+ *
+ * @lang{EN}
+ * Pins the module holding `addr`, so that it cannot be unloaded (glibc). Both modes share this
+ * one: in header-only mode `register_fork_handlers` below calls it; in shared mode
+ * `pin_module_of` (`src/iov2_objects.cpp`) does, compiled into the library, so a consumer
+ * module's headers have it without calling it, and need no libdl.
+ *
+ * Why header-only mode pins: glibc drops a module's handlers as it unloads the module, but
+ * does not wait for a `fork` under way: `fork` releases the handler table's lock before it
+ * calls each handler, and `dlclose` does not wait for it as it drops them. Should the module
+ * be unmapped while another thread's `fork` has taken one of its handlers and not finished it,
+ * that `fork` runs unmapped code, and the host crashes, in a thread with nothing to do with the
+ * module. Pinned, the module is never unloaded, and its handlers stay valid.
+ *
+ * How: `dladdr1` gives the module's `link_map`, and the module is opened once more by the name
+ * there, with `RTLD_NOLOAD | RTLD_NODELETE`. Not by the name `dladdr` gives: the main
+ * program's is `argv[0]`, which the caller of exec chose, and a `dlopen` of it would search
+ * for, open and read that path (a FIFO blocks before main). The `link_map` has the name the
+ * loader matches; the main program's is empty, and it is never unloaded anyway, so it is
+ * skipped. A failure does nothing.
+ *
+ * `dladdr1` and both flags are GNU extensions; g++ and clang++ predefine `_GNU_SOURCE` for
+ * C++, so they are seen even where the user defines `_POSIX_C_SOURCE`. Before glibc 2.34 they
+ * are in libdl, which IOv2's CMake package and `iov2.pc` add in header-only mode. musl never
+ * unloads a module, and needs no pin.
+ * @endif
+ */
+inline void pin_image_of(const void* addr) noexcept
+{
+    ::Dl_info info;
+    void* found = nullptr;
+    if (::dladdr1(addr, &info, &found, RTLD_DL_LINKMAP) == 0 || found == nullptr)
+        return;
+    const auto* map = static_cast<const ::link_map*>(found);
+    if (map->l_name == nullptr || map->l_name[0] == '\0')
+        return;
+    // A failure leaves an error pending for the program's next dlerror(); drop it.
+    if (::dlopen(map->l_name, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE) == nullptr)
+        ::dlerror();
+}
+#endif
+
 // Has the handlers run around every later fork(); returns pthread_atfork's result. On macOS
-// in header-only mode the image holding each handler is pinned first; pin and registration
-// take the same addresses, so the images pinned are the ones the registered handlers live in.
+// and glibc in header-only mode the module holding each handler is pinned first; pin and
+// registration take the same addresses, so the modules pinned are the ones the registered
+// handlers live in. Pinned before registering, a module never has a handler registered while
+// it can still be unloaded.
 inline int register_fork_handlers(void (*prepare)(), void (*parent)(), void (*child)()) noexcept
 {
-#if defined(__APPLE__) && !defined(IOV2_SHARED)
+#if (defined(__APPLE__) || defined(__GLIBC__)) && !defined(IOV2_SHARED)
+    // A function pointer becomes an object pointer only through reinterpret_cast.
+    // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast)
     pin_image_of(reinterpret_cast<const void*>(prepare));
     pin_image_of(reinterpret_cast<const void*>(parent));
     pin_image_of(reinterpret_cast<const void*>(child));
+    // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
 #endif
     return ::pthread_atfork(prepare, parent, child);
 }
@@ -145,8 +218,8 @@ inline long current_process_id() noexcept
 // Storage for the fork mark, a member of the module's fork record: page-aligned and filling
 // whole pages, a page on x86 and the largest page Linux has elsewhere (64 KiB, on arm64 and
 // ppc64). Zero-initialized, it lies in .bss past the file's contents, which the loader maps
-// anonymous and private, as MADV_WIPEONFORK needs; it is unmapped with the module, so a plugin
-// unloaded leaves no page behind. The fork record's other members are on other pages, out of
+// anonymous and private, as MADV_WIPEONFORK needs; it belongs to the module, which takes no
+// process-wide page for it. The fork record's other members are on other pages, out of
 // the wipe's reach. The mark is an object from the start, so two threads making the page at
 // once construct nothing.
 #if defined(__x86_64__) || defined(__i386__)

@@ -74,13 +74,14 @@
 
 #define IOV2_SHARED
 #define IOV2_EXPORTS
-// dladdr, Dl_info, RTLD_NOLOAD and RTLD_NODELETE, which pin_module_of uses, are Darwin
-// extensions that the _POSIX_C_SOURCE this library is built with hides. No IOv2 header
+// dladdr, Dl_info, RTLD_NOLOAD and RTLD_NODELETE, which pin_module_of uses on macOS, are
+// Darwin extensions that the _POSIX_C_SOURCE this library is built with hides. No IOv2 header
 // depends on it. First, as <sys/cdefs.h> reads it once.
 #if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
 #define _DARWIN_C_SOURCE   // NOLINT(bugprone-reserved-identifier)
 #endif
 
+#include <IOv2/common/platform/fork_backend.h>
 #include <IOv2/facet/messages.h>
 #include <IOv2/facet/timeio.h>
 #include <IOv2/io/io_base.h>
@@ -97,9 +98,6 @@
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <dlfcn.h>
-#endif
-#if defined(__GLIBC__)
-#include <link.h>
 #endif
 
 #if defined(_WIN32)
@@ -329,27 +327,19 @@ IOV2_API constinit fork_state copyable_mutex_fork_state;
 #if defined(__unix__) || defined(__APPLE__)
 IOV2_API void pin_module_of(const void* addr) noexcept
 {
-    ::Dl_info info;
 #if defined(__GLIBC__)
-    // glibc's dladdr names the main program by argv[0], which the caller of exec chose:
-    // a dlopen of it searches, opens and reads that path (a FIFO blocks before main).
-    // The link_map has the name the loader matches; the main program's is empty, and it
-    // cannot be unloaded anyway.
-    ::link_map* map = nullptr;
-    if (::dladdr1(addr, &info, reinterpret_cast<void**>(&map), RTLD_DL_LINKMAP) == 0
-        || map == nullptr || map->l_name == nullptr || map->l_name[0] == '\0')
-        return;
-    const char* name = map->l_name;
+    // The same pin header-only mode uses, common/platform/posix/fork_backend.h.
+    pin_image_of(addr);
 #else
+    ::Dl_info info;
     if (::dladdr(addr, &info) == 0 || info.dli_fname == nullptr)
         return;
-    const char* name = info.dli_fname;
-#endif
     // RTLD_LOCAL: without it dyld makes a module the host loaded with RTLD_LOCAL global, its
-    // weak definitions then merged into later modules'; it never hides a global one, and
-    // glibc's is 0. A failure leaves an error pending for the program's next dlerror(); drop it.
-    if (::dlopen(name, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE | RTLD_LOCAL) == nullptr)
+    // weak definitions then merged into later modules'; it never hides a global one. A
+    // failure leaves an error pending for the program's next dlerror(); drop it.
+    if (::dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE | RTLD_LOCAL) == nullptr)
         ::dlerror();
+#endif
 }
 #elif defined(_WIN32)
 // Named after the CRT this library is built with, see common/iov2_export.h.
