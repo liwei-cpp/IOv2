@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <iterator>
 #include <list>
+#include <optional>
 #include <ranges>
 #include <stdexcept>
 #include <string>
@@ -437,6 +438,62 @@ TEST(StampInputIterator, ASentinelIsJudgedByTheWrappedIterator)
     ++ch;
     EXPECT_TRUE(ch == std::default_sentinel);
     EXPECT_TRUE(ch == raw_t{});
+}
+
+// The comparison with a sentinel was a hidden friend template, which ADL brings into comparing
+// any type with a wrapper as a template argument: there TSent was deduced as that type, and
+// sentinel_for<that type, TIter> came back to the same comparison, a constraint depending on
+// itself that g++ and clang reject as a hard error. A vector of wrappers could not be filled or
+// walked, nor a reverse_iterator or an optional of one compared. It is a member now.
+TEST(StampInputIterator, AContainerOrAdaptorOfWrappersCompiles)
+{
+    int a[4] = {1, 2, 3, 4};
+    using W = IOv2::stamp_input_iterator<int*>;
+    static_assert(std::equality_comparable<std::vector<W>::iterator>);
+    static_assert(std::equality_comparable<std::reverse_iterator<W>>);
+    static_assert(std::random_access_iterator<std::reverse_iterator<W>>);
+    static_assert(std::equality_comparable<std::move_iterator<W>>);
+    static_assert(std::equality_comparable<std::optional<W>>);
+
+    std::vector<W> v;
+    for (int* p = a; p != a + 4; ++p)
+        v.push_back(W(p));
+    int sum = 0;
+    for (const W& w : v)
+        sum += *w;
+    EXPECT_EQ(sum, 10);
+    EXPECT_EQ(std::find(v.begin(), v.end(), W(a + 2)), v.begin() + 2);
+
+    const std::reverse_iterator<W> rb{W(a + 4)}, re{W(a)};
+    EXPECT_EQ(*rb, 4);
+    EXPECT_EQ(std::ranges::distance(rb, re), 4);
+    EXPECT_TRUE(rb != re);
+    EXPECT_TRUE(std::optional<W>(W(a)) != std::optional<W>());
+    // The member still takes a sentinel on either side.
+    EXPECT_TRUE(W(a + 4) == a + 4);
+    EXPECT_TRUE(a + 4 == W(a + 4));
+
+    // The single-pass specializations: one wrapping a steppable_back iterator, and the
+    // ichannel_iterator one.
+    const std::string str = "ab";
+    using S = IOv2::stamp_input_iterator<step_back_iter>;
+    std::vector<S> sv;
+    sv.push_back(S(step_back_iter{str.data(), str.data() + str.size()}));
+    for (const S& s : sv)
+        EXPECT_EQ(*s, 'a');
+    EXPECT_TRUE(sv.front() != std::default_sentinel);
+
+    IOv2::mem_device dev("x");
+    IOv2::ichannel buf(dev);
+    using C = IOv2::stamp_input_iterator<IOv2::ichannel_iterator<IOv2::ichannel<IOv2::mem_device<char>, char>>>;
+    static_assert(std::equality_comparable<std::vector<C>::iterator>);
+    static_assert(std::equality_comparable<std::optional<C>>);
+    std::vector<C> cv;
+    cv.push_back(C(IOv2::ichannel_iterator(buf)));
+    for (const C& c : cv)
+        EXPECT_EQ(*c, 'x');
+    EXPECT_TRUE(std::optional<C>(cv.front()) != std::optional<C>());
+    EXPECT_TRUE(std::default_sentinel != cv.front());
 }
 
 // A view iterator returning by value is bidirectional (here random access) by the C++20
