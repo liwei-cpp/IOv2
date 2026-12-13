@@ -35,7 +35,8 @@
  * 和不认得的类别沿用线程原来的 locale。`ctype_name()` 报的 `LC_CTYPE` 名字是窄的，由
  * `clocale_pick_ctype_name` 选一个 CRT 读得回、合乎 `clocale_simple_name_core` 的写法，而且只选
  * 纯 ASCII 的：CRT 按调用线程的代码页把窄名字转成宽字符，含非 ASCII 字符的名字（如
- * `Norwegian Bokmål_Norway`）换一个代码页的线程就不认，甚至被当作无效参数而终止进程。同样的
+ * `Norwegian Bokmål_Norway`）换一个代码页的线程就不认，甚至被当作无效参数而终止进程；四个候选
+ * （读回名、调用方的名字、BCP-47 写法、三字母缩写写法）都不成的 locale 拒绝构造。同样的
  * 道理，调用方给的窄名字一进来就由 `clocale_widen_name` 照 CRT 的转法转成宽字符，该代码页下不合法的字节序列在这里拒绝，此后只用
  * 宽名字；只有纯 ASCII 的名字例外，不论线程代码页都按 ASCII 逐字节加宽（与 CRT 只在 EBCDIC
  * 代码页下不同）。
@@ -101,7 +102,8 @@
  * the CRT takes it back and `clocale_simple_name_core` lets it through, and in ASCII only: the
  * CRT widens a narrow name with the calling thread's code page, so a name with non-ASCII characters (`Norwegian Bokmål_Norway`) names no
  * locale in a thread of another code page, or is even taken for an invalid parameter that ends
- * the process. For the same reason a narrow name the caller gives is widened on the way in by
+ * the process; a locale none of the four candidates (the name read back, the caller's name,
+ * the BCP-47 spelling and the three-letter abbreviated one) names is refused. For the same reason a narrow name the caller gives is widened on the way in by
  * `clocale_widen_name`, as the CRT would widen it, a byte sequence that code page does not allow
  * refused there, and the name used wide from then on; only an ASCII name is read as ASCII, byte
  * for byte, whatever the thread's code page (which differs from the CRT in an EBCDIC code page
@@ -760,43 +762,65 @@ inline std::optional<clocale_settled> clocale_settle(int category, std::initiali
     return std::nullopt;
 }
 
+// The string NLS gives for item of the locale named nls (an NLS name such as "nb-NO"); empty if
+// NLS gives none or it is longer than the few characters the items asked for here have.
+inline std::wstring clocale_nls_item(const wchar_t* nls, unsigned long item)
+{
+    std::array<wchar_t, 16> text{};
+    if (GetLocaleInfoEx(nls, item, text.data(), static_cast<int>(text.size())) <= 1)
+        return {};
+    return text.data();
+}
+
+// The CRT's abbreviated spelling of LC_CTYPE of the locale id, with its code page: the three
+// letters NLS abbreviates the language and the country to ("NOR_NOR.850", "HIN_IND.57002"),
+// ASCII whatever the locale's English name, and able to carry any code page, as BCP-47
+// spellings cannot. Empty if NLS gives no abbreviation or the locale is "C".
+inline std::wstring clocale_abbreviated_spelling(const clocale_identity& id)
+{
+    constexpr unsigned long locale_sabbrevlangname = 0x00000003;   // LOCALE_SABBREVLANGNAME
+    constexpr unsigned long locale_sabbrevctryname = 0x00000007;   // LOCALE_SABBREVCTRYNAME
+    const std::wstring& nls = id.nls[clocale_category_index(LC_CTYPE)];
+    if (nls.empty())
+        return {};
+    const std::wstring language = clocale_nls_item(nls.c_str(), locale_sabbrevlangname);
+    const std::wstring country = clocale_nls_item(nls.c_str(), locale_sabbrevctryname);
+    if (language.empty() || country.empty())
+        return {};
+    return language + L'_' + country + (id.ctype_cp == 65001 ? L".utf8" : L'.' + std::to_wstring(id.ctype_cp));
+}
+
 // What clocale_pick_ctype_name picks from, taken while the thread is in the locale being named:
-// LC_CTYPE's name as the CRT reads it back, its BCP-47 spelling, and the narrow name to report
-// when nothing else will do. Names are asked wide: the narrow setlocale converts with the
-// thread's LC_CTYPE code page, and an EBCDIC one (037, 500, ...) turns an ASCII name into
-// other bytes. The narrow name is the wide one byte for byte when that is ASCII, as
-// clocale_widen_name widens a name handed back, and the CRT's narrow one otherwise.
+// LC_CTYPE's name as the CRT reads it back, its BCP-47 spelling and its abbreviated one. Names
+// are asked wide: the narrow setlocale converts with the thread's LC_CTYPE code page, and an
+// EBCDIC one (037, 500, ...) turns an ASCII name into other bytes, an ISCII one (57002, ...)
+// gives null for a name that is not ASCII, and an OEM one (850, ...) loses its characters.
 struct clocale_ctype_spellings
 {
     std::wstring read_back;
     std::wstring bcp47;
-    std::string  narrow;
+    std::wstring abbreviated;
 };
 
 // For the locale id, which the CRT reads back as all_read_back, the thread being in it.
 inline clocale_ctype_spellings clocale_ctype_spellings_now(const clocale_identity& id, std::wstring_view all_read_back)
 {
-    clocale_ctype_spellings res;
-    res.read_back = clocale_category_name(all_read_back, clocale_category_index(LC_CTYPE));
-    if (std::ranges::all_of(res.read_back, [](wchar_t c) { return c < 0x80; }))
-    {
-        for (const wchar_t c : res.read_back)
-            res.narrow += static_cast<char>(c);
-    }
-    else if (const char* narrow = std::setlocale(LC_CTYPE, nullptr))
-        res.narrow = narrow;   // no spelling of it reads back everywhere
-    res.bcp47 = clocale_bcp47_spelling(id, all_read_back, LC_CTYPE);
-    return res;
+    return clocale_ctype_spellings{
+        .read_back   = std::wstring(clocale_category_name(all_read_back, clocale_category_index(LC_CTYPE))),
+        .bcp47       = clocale_bcp47_spelling(id, all_read_back, LC_CTYPE),
+        .abbreviated = clocale_abbreviated_spelling(id),
+    };
 }
 
 // LC_CTYPE's name for ctype_name(), which can be handed back to clocale_create: the first of
 // the CRT's name, the simple name the caller gave without its modifier (given_core; newer
-// Windows reports quc as "K'iche'_Guatemala.1252", which it does not take back) and the BCP-47
-// spelling ("en-SH", "nb-NO.utf8") that clocale_settle finds giving the locale's LC_CTYPE, of
-// those in ASCII and shaped as clocale_simple_name_core lets through: clocale_create refuses
-// any other, and the CRT reads a narrow name with the calling thread's code page, so
-// "Norwegian Bokmål_Norway" spelled in one code page names no locale, or is an invalid
-// parameter, in a thread of another. Failing all three, the narrow name the CRT reports. Run in
+// Windows reports quc as "K'iche'_Guatemala.1252", which it does not take back), the BCP-47
+// spelling ("en-SH", "nb-NO.utf8") and the abbreviated one ("NOR_NOR.850") that clocale_settle
+// finds giving the locale's LC_CTYPE, of those in ASCII and shaped as clocale_simple_name_core
+// lets through: clocale_create refuses any other, and the CRT reads a narrow name with the
+// calling thread's code page, so "Norwegian Bokmål_Norway" spelled in one code page names no
+// locale, or is an invalid parameter, in a thread of another. Empty if none does: no name
+// ctype_name() could report gives the locale back, and clocale_create refuses it. Run in
 // per-thread mode; changes the thread's locale.
 inline std::string clocale_pick_ctype_name(const clocale_ctype_spellings& spellings, std::wstring_view given_core,
                                            const clocale_identity& id)
@@ -807,10 +831,11 @@ inline std::string clocale_pick_ctype_name(const clocale_ctype_spellings& spelli
         const std::optional<std::wstring_view> core = clocale_simple_name_core(name);
         return core && *core == name ? name : std::wstring_view();
     };
-    const std::optional<clocale_settled> settled =
-        clocale_settle(LC_CTYPE, {usable(spellings.read_back), usable(given_core), usable(spellings.bcp47)}, id);
+    const std::optional<clocale_settled> settled = clocale_settle(
+        LC_CTYPE,
+        {usable(spellings.read_back), usable(given_core), usable(spellings.bcp47), usable(spellings.abbreviated)}, id);
     if (!settled)
-        return spellings.narrow;
+        return {};
     std::string res;
     for (const wchar_t c : settled->name)
         res += static_cast<char>(c);   // ASCII
@@ -907,12 +932,16 @@ inline clocale_handle clocale_create_wide(const std::wstring& wide)
             // The name to switch threads by: one that gives this very locale in any thread. None
             // is a locale the wrapper could not copy or switch to elsewhere: refused.
             const std::wstring_view given_core = composite ? std::wstring_view() : *core;
+            // So is one whose LC_CTYPE has no name ctype_name() could report and hand back.
             if (const std::optional<clocale_settled> settled =
                     clocale_settle(LC_ALL, {read_back, given_core, all_bcp47}, res->id))
             {
-                res->all_name      = settled->name;
-                res->all_read_back = settled->read_back;
-                res->ctype_name    = clocale_pick_ctype_name(ctype_spellings, given_core, res->id);
+                res->ctype_name = clocale_pick_ctype_name(ctype_spellings, given_core, res->id);
+                if (!res->ctype_name.empty())
+                {
+                    res->all_name      = settled->name;
+                    res->all_read_back = settled->read_back;
+                }
             }
         }
     }
@@ -1014,7 +1043,8 @@ inline clocale_saved clocale_use(clocale_handle loc)
 // The locale setlocale(category, "") gives: the user's default locale with the ANSI code
 // page, the same for every category since the UCRT reads no environment variable for it.
 // Named as ctype_name() names LC_CTYPE, so that the CRT takes the name back; "C" if the CRT
-// refuses. "" gives every category the same name, so one read back composite is the CRT
+// refuses, or if no name does (not seen: its code page is the ANSI one, which its BCP-47
+// spelling carries). "" gives every category the same name, so one read back composite is the CRT
 // failing to allocate partway, and LC_CTYPE may still be the thread's own: std::bad_alloc.
 // Done where clocale_run_untouched has it done, the calling thread being left as it was;
 // std::bad_alloc too if the CRT fails to allocate putting back a thread it switched.

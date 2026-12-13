@@ -117,6 +117,10 @@
   恢复得了（按名字，不行时按 BCP-47 写法，线程此后报出的名字是这个写法；每线程记住最近几个答案，因此不宜在持有
   加载器锁时进行）；恢复不了时，构造、拷贝与 `""` 的解析改在临时线程上做、调用线程不动，`clocale_user` 抛
   `io_error`、线程不动。线程原在全局模式时不再保存、恢复它的名字：回到全局模式的线程跟随全局 locale。
+- Windows 上，名字含非 ASCII 字符、`LC_CTYPE` 代码页又不是默认 ANSI 代码页或 UTF-8 的 locale，`ctype_name()` 报出的名字交不回：
+  `"Norwegian Bokm\xE5l_Norway.850"` 报作 `"Norwegian Bokml_Norway.850"`（字符被代码页 850 转丢），交回即抛 `io_error`；ISCII 代码页
+  （57002–57011，真机上能作 `LC_CTYPE`）下报空串，交回即悄悄得到用户缺省 locale。现在这类 locale 报 CRT 的三字母缩写写法
+  （`"NOR_NOR.850"`），同样先验证在任何线程里得到同一个 locale；没有任何写法能交回的 locale 构造时抛 `io_error`。
 - Windows 上，复合 locale 名的 `LC_TIME` 若用了 `LC_CTYPE` 不接受的代码页（如
   `"LC_TIME=German_Germany.10001;…"`；真机上 10001、50220、52936、55000、57006 等），`timeio<char>`
   不再按 `LC_CTYPE` 的代码页窄化月名、星期名与格式串。UCRT 不报 `LC_TIME` 的代码页，后端借
@@ -901,6 +905,14 @@ have no release line of their own.
   cannot be, construction, copying and the parsing of `""` are done on that other thread, the
   calling thread left alone, and `clocale_user` throws `io_error`, the thread left alone. A thread in global mode no
   longer has its name saved and put back: back in global mode it follows the global locale.
+- On Windows, for a locale whose name has non-ASCII characters and whose `LC_CTYPE` code page is
+  neither the default ANSI one nor UTF-8, `ctype_name()` reported a name that could not be handed
+  back: `"Norwegian Bokm\xE5l_Norway.850"` as `"Norwegian Bokml_Norway.850"` (code page 850 losing
+  the character), which threw `io_error` when handed back; on an ISCII code page (57002–57011,
+  which a real machine takes for `LC_CTYPE`) as `""`, which handed back gave the user's default
+  locale without a word. Such a locale is now reported by the CRT's three-letter abbreviation
+  (`"NOR_NOR.850"`), checked like the other names to give the same locale in any thread, and a
+  locale no name could hand back is refused at construction with `io_error`.
 - On Windows, when a composite locale name gives `LC_TIME` a code page that `LC_CTYPE` refuses
   (`"LC_TIME=German_Germany.10001;…"`; on Windows 10001, 50220, 52936, 55000, 57006 and others),
   `timeio<char>` no longer narrows month and day names and formats with `LC_CTYPE`'s code page.

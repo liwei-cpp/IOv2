@@ -667,6 +667,63 @@ TEST(ClocaleWrapperWindows, ANameWithNonAsciiCharactersIsReportedInAscii)
 #endif
 }
 
+// A name with non-ASCII characters and a code page no BCP-47 spelling carries (an OEM one, or
+// ISCII, which a real machine takes for LC_CTYPE) had no ASCII spelling: ctype_name() reported
+// the CRT's narrow name, which code page 850 garbles ("Norwegian Bokml_Norway.850", refused when
+// handed back) and ISCII gives as null, reported "" and handed back as the user's default
+// locale. It reports the three-letter abbreviation ("NOR_NOR.850"), handed back as the same
+// LC_CTYPE in a thread of any code page. Built in a thread of "C", where the CRT takes the
+// bytes as they are; a code page the CRT does not take there (ISCII on Wine) is passed over.
+TEST(ClocaleWrapperWindows, ANonAsciiNameOfAnotherCodePageIsReportedByItsAbbreviation)
+{
+#if IOV2_TEST_WINDOWS
+    for (const char* given : {"Norwegian Bokm\xE5l_Norway.850", "Norwegian Bokm\xE5l_Norway.57002"}) {
+        SCOPED_TRACE(given);
+        std::optional<clocale_wrapper> loc;
+        bool taken = false;
+        std::thread([&] {
+            _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+            std::setlocale(LC_ALL, "C");
+            taken = std::setlocale(LC_ALL, given) != nullptr;
+            std::setlocale(LC_ALL, "C");
+            if (!taken)
+                return;
+            try { loc.emplace(given); } catch (const io_error& e) { ADD_FAILURE() << e.what(); }
+        }).join();
+        if (!taken)
+            continue;
+        ASSERT_TRUE(loc.has_value());
+        const std::string name = loc->ctype_name();
+        EXPECT_FALSE(name.empty());
+        EXPECT_TRUE(std::ranges::all_of(name, [](char c) { return static_cast<unsigned char>(c) < 0x80; }))
+            << name;
+        unsigned int cp = 0;
+        std::wstring nls;
+        {
+            const clocale_user user(*loc);
+            cp = ___lc_codepage_func();
+            nls = ___lc_locale_name_func()[LC_CTYPE];
+        }
+        for (const char* thread_name : {"C", "English_United States.1252", "Japanese_Japan.932"}) {
+            SCOPED_TRACE(thread_name);
+            std::thread([&] {
+                _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+                ASSERT_NE(std::setlocale(LC_ALL, thread_name), nullptr);
+                try {
+                    const clocale_wrapper again(name);
+                    EXPECT_EQ(again.ctype_name(), name);
+                    const clocale_user user(again);
+                    EXPECT_EQ(___lc_codepage_func(), cp);
+                    EXPECT_EQ(std::wstring(___lc_locale_name_func()[LC_CTYPE]), nls);
+                } catch (const io_error& e) { ADD_FAILURE() << e.what(); }
+            }).join();
+        }
+    }
+#else
+    GTEST_SKIP() << "the CRT's locale names";
+#endif
+}
+
 // The CRT reads a narrow name with the calling thread's code page and takes a byte sequence that
 // code page does not allow for an invalid parameter: on a .utf8 thread the 1252 spelling of
 // "Norwegian Bokmål_Norway.1252" (E5 6C is invalid UTF-8), alone or in a composite name, ended
