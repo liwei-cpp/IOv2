@@ -210,6 +210,12 @@ struct stamp_input_iterator<TIter>
      *
      * 哨兵不先转换成本类，所以 `std::default_sentinel`、`std::unreachable_sentinel` 以及底层
      * 类型的末尾迭代器，都按底层迭代器的定义判断末尾。
+     *
+     * 是成员函数而不是隐藏友元（三个特化相同）：友元经 ADL 进入一切以本类为模板实参的类型
+     * （`std::vector<本类>`、`std::reverse_iterator<本类>`、`std::optional<本类>` 等）的比较，
+     * `TSent` 推成那个类型，求 `sentinel_for` 又回到同一个比较，约束依赖自身，g++、clang
+     * 报硬错误。成员函数只在本类作操作数时才是候选，`哨兵 == 本类` 由 C++20 的反转候选照样
+     * 找到。标准库的 `std::basic_const_iterator` 同样如此（LWG 3769）。
      * @endif
      *
      * @lang{EN}
@@ -219,11 +225,20 @@ struct stamp_input_iterator<TIter>
      * The sentinel is not converted to this class first, so `std::default_sentinel`,
      * `std::unreachable_sentinel` and an end iterator of the underlying type all mark the end
      * the way the underlying iterator defines it.
+     *
+     * A member, not a hidden friend (in all three specializations): a friend takes part, by
+     * ADL, in comparing any type that has this class as a template argument
+     * (`std::vector<stamp>`, `std::reverse_iterator<stamp>`, `std::optional<stamp>`, ...),
+     * `TSent` being deduced as that type, and `sentinel_for` leads back to the same comparison,
+     * a constraint depending on itself that g++ and clang reject as a hard error. A member is a
+     * candidate only with this class as an operand, and C++20's reversed candidates still find
+     * it for `sentinel == stamp`. The standard's `std::basic_const_iterator` does the same
+     * (LWG 3769).
      * @endif
      */
     template <typename TSent>
         requires (!std::same_as<TSent, stamp_input_iterator> && std::sentinel_for<TSent, TIter>)
-    friend bool operator==(const stamp_input_iterator& a, const TSent& s) { return a.m_internal == s; }
+    bool operator==(const TSent& s) const { return m_internal == s; }
 
     // As std::reverse_iterator does it: a random access iterator need only have the four
     // relational operators (C++17 style), and a <=> deduced from one it lacks would be a hard
@@ -370,17 +385,17 @@ struct stamp_input_iterator<TIter>
 
     /**
      * @lang{ZH}
-     * 与底层迭代器的哨兵比较，转交给底层迭代器自己的 `==`（同双向特化）。
+     * 与底层迭代器的哨兵比较，转交给底层迭代器自己的 `==`（同双向特化，也同样是成员函数）。
      * @endif
      *
      * @lang{EN}
      * Compares with a sentinel of the underlying iterator, handing it to that iterator's own
-     * `==` (as in the bidirectional specialization).
+     * `==` (as in the bidirectional specialization, and a member for the same reason).
      * @endif
      */
     template <typename TSent>
         requires (!std::same_as<TSent, stamp_input_iterator> && std::sentinel_for<TSent, TIter>)
-    friend bool operator==(const stamp_input_iterator& a, const TSent& s) { return a.m_internal == s; }
+    bool operator==(const TSent& s) const { return m_internal == s; }
 
     /**
      * @lang{ZH}
@@ -519,17 +534,17 @@ struct stamp_input_iterator<TIter>
 
     /**
      * @lang{ZH}
-     * 与底层迭代器的哨兵比较，转交给底层迭代器自己的 `==`（同双向特化）。
+     * 与底层迭代器的哨兵比较，转交给底层迭代器自己的 `==`（同双向特化，也同样是成员函数）。
      * @endif
      *
      * @lang{EN}
      * Compares with a sentinel of the underlying iterator, handing it to that iterator's own
-     * `==` (as in the bidirectional specialization).
+     * `==` (as in the bidirectional specialization, and a member for the same reason).
      * @endif
      */
     template <typename TSent>
         requires (!std::same_as<TSent, stamp_input_iterator> && std::sentinel_for<TSent, TIter>)
-    friend bool operator==(const stamp_input_iterator& a, const TSent& s) { return a.m_internal == s; }
+    bool operator==(const TSent& s) const { return m_internal == s; }
 
     /**
      * @lang{ZH}

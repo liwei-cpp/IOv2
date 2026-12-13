@@ -121,6 +121,10 @@
   `"Norwegian Bokm\xE5l_Norway.850"` 报作 `"Norwegian Bokml_Norway.850"`（字符被代码页 850 转丢），交回即抛 `io_error`；ISCII 代码页
   （57002–57011，真机上能作 `LC_CTYPE`）下报空串，交回即悄悄得到用户缺省 locale。现在这类 locale 报 CRT 的三字母缩写写法
   （`"NOR_NOR.850"`），同样先验证在任何线程里得到同一个 locale；没有任何写法能交回的 locale 构造时抛 `io_error`。
+- `stamp_input_iterator` 与哨兵比较的 `operator==` 由隐藏友元模板改为成员函数（三个特化相同）。友元经 ADL 进入一切以它为模板
+  实参的类型的比较，`TSent` 推成那个类型后求 `sentinel_for` 又回到同一个比较，约束依赖自身：g++、clang（含 clang-cl）上
+  `std::vector<stamp_input_iterator<…>>` 的 `push_back`、range-for、`std::find`，`std::reverse_iterator`、`std::optional` 的比较都编译
+  不过，`timeio::get` 接受的双向 stamp 因此放不进容器。cl.exe 前端不触发。标准库的 `std::basic_const_iterator` 同样如此处理（LWG 3769）。
 - Windows 上，复合 locale 名的 `LC_TIME` 若用了 `LC_CTYPE` 不接受的代码页（如
   `"LC_TIME=German_Germany.10001;…"`；真机上 10001、50220、52936、55000、57006 等），`timeio<char>`
   不再按 `LC_CTYPE` 的代码页窄化月名、星期名与格式串。UCRT 不报 `LC_TIME` 的代码页，后端借
@@ -913,6 +917,15 @@ have no release line of their own.
   locale without a word. Such a locale is now reported by the CRT's three-letter abbreviation
   (`"NOR_NOR.850"`), checked like the other names to give the same locale in any thread, and a
   locale no name could hand back is refused at construction with `io_error`.
+- `stamp_input_iterator`'s `operator==` with a sentinel is a member instead of a hidden friend
+  template (in all three specializations). The friend took part, by ADL, in comparing any type
+  with a wrapper as a template argument, and with `TSent` deduced as that type, `sentinel_for`
+  led back to the same comparison, a constraint depending on itself: with g++ and clang
+  (clang-cl too), `push_back`, range-for and `std::find` on a
+  `std::vector<stamp_input_iterator<…>>`, and comparing a `std::reverse_iterator` or a
+  `std::optional` of one, failed to compile, so the bidirectional stamp `timeio::get` takes could
+  not go into a container. cl.exe's front end does not run into it. The standard's
+  `std::basic_const_iterator` does the same (LWG 3769).
 - On Windows, when a composite locale name gives `LC_TIME` a code page that `LC_CTYPE` refuses
   (`"LC_TIME=German_Germany.10001;…"`; on Windows 10001, 50220, 52936, 55000, 57006 and others),
   `timeio<char>` no longer narrows month and day names and formats with `LC_CTYPE`'s code page.
