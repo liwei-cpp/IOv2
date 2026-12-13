@@ -1321,22 +1321,22 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 
 ## 第六轮（2026-12-12，基于 `d305b01c`）：`common/`
 
-六名审查员分文件并行，方法同第五轮，代号接着第五轮往下排（G–L）。确认问题 6 条、存疑 2 条（其一只涉及文档）。报告在仓库根目录
-`issues.md`，各审查员的完整记录在 `.review/<代号>.md`，探针在 `.review/tmp/<代号>/`，简报在 `.review/BRIEF-r6.md`；本轮未上真机，
-真机探针已备在 `.review/tmp/realmachine-r6/<代号>/`。本节随报告的处理逐项补全：目前移入的是 `lru_cache` 的三项（问题 1 即 G-2 见
-条目 106，问题 5 即 G-1 见条目 107，存疑 G-S1 见条目 108）与 G 的无问题结论（条目 109），以及 fork 后端的两项（问题 2 即 K-1 见
-条目 110，存疑 K D-1 见条目 111）与 K 的无问题结论（条目 112），clocale 的两项（问题 3 即 J-1 见条目 113，问题 4 即 J-2 见
-条目 114）与 J 的无问题结论（条目 115），以及 `stamp_input_iterator` 的问题 6 即 H-1（条目 117）与 H 的无问题结论（条目 118），报告里的对应部分已删去。真机待跑各项于 2026-12-13 跑完
-（见本节「真机核实」），由此引出的问题 7（J-3）见条目 116。
+六名审查员分文件并行，方法同第五轮（简报要点见本清单末「方法提示」），代号接着第五轮往下排（G–L）。确认问题 6 条、存疑 2 条
+（其一只涉及文档），真机又引出 1 条。报告（仓库根目录 `issues.md`）与各审查员记录、探针（`.review/`）都已逐项并入本节，2026-12-13
+随后删除；本节与各条目里引用的 `.review/` 路径只是当时的出处，探针按条目的描述重写。各项去向：`lru_cache` 的问题 1 即 G-2 见
+条目 106，问题 5 即 G-1 见条目 107，存疑 G-S1 见条目 108，G 的无问题结论见条目 109；fork 后端的问题 2 即 K-1 见条目 110，存疑 K D-1
+见条目 111，K 的无问题结论见条目 112；clocale 的问题 3 即 J-1 见条目 113，问题 4 即 J-2 见条目 114，J 的无问题结论见条目 115；
+`stamp_input_iterator` 的问题 6 即 H-1 见条目 117，H 的无问题结论见条目 118；I、L 的无问题结论见条目 119、120。需要真机的各项于
+2026-12-13 跑完（见本节「真机核实」），由此引出的问题 7（J-3）见条目 116。
 
 | 代号 | 文件 | 结果 |
 |---|---|---|
 | G | `lru_cache.h`、`copyable_atomic.h` | 确认 2（条目 106、107）、存疑 1（条目 108） |
 | H | `stamp_input_iterator.h` | 确认 1（条目 117）、存疑 0 |
-| I | `prefix_tree.h` | 确认 0、存疑 0 |
+| I | `prefix_tree.h` | 确认 0、存疑 0（条目 119） |
 | J | `clocale_wrapper.h` + `platform/{,posix/,windows/}clocale_backend.h` | 确认 2（条目 113、114）、存疑 0；真机核实另得 1（条目 116） |
 | K | `copyable_mutex.h` + `platform/{,posix/,windows/}fork_backend.h` | 确认 1（条目 110）、存疑 1（只涉及文档，条目 111） |
-| L | `sing_temp.h`、`metafunctions.h`、`defs.h`、`iochannel_defs.h`、`iov2_export.h` | 确认 0、存疑 0 |
+| L | `sing_temp.h`、`metafunctions.h`、`defs.h`、`iochannel_defs.h`、`iov2_export.h` | 确认 0、存疑 0（条目 120） |
 
 ### 已修复
 
@@ -1569,6 +1569,32 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
        状态不变，`vector` 增长时的强保证成立。修前头文件作阳性对照，能复现 `terminate`。
      - ichannel 特化的移动与自移动在 MSVC ASan（`/MT`、`/MD`、`/MTd`）下干净（第六轮「真机核实」）。
      - 第三轮的 cl.exe 约束偏序项：第五轮真机已了结，本轮复核了一遍。
+119. `prefix_tree.h`（I，`fc7edb4a` 以来未改动）：
+     - 条目 80 的遗留，channel 版 `max_match` 在压回途中抛出：在流级 `get_time("%Z")` 注入分配失败，逐个抛出点扫描。每个点都满足
+       "eofbit 当且仅当没有剩余输入"，剩余输入是连续后缀。libstdc++ 74 个点 `bad=0`，ASan/UBSan/LSan 干净；libc++ 加
+       `-fexperimental-library` 后同样 74 个点 `bad=0`（不加时 `IOV2_HAS_CHRONO_TZDB` 判为 0，`%Z` 走不到 `max_match`；审查员起初据此
+       说"libc++ 上判 tzdb 为假"，是漏了这个开关）。MSVC STL 上流级路径不存在（UCRT 的 `std::tm` 没有 `tm_zone`，`io/traits/tm.h:107–110`
+       取 `none` 档），改用 facet 层探针：Wine 上 `IOV2_HAS_CHRONO_TZDB` 取 0 时 2527 个点、取 1 时 4027 个点 `bad=0`，都覆盖了停在压回
+       途中的点；压回途中 `m_read_buf` 扩容这一点 Wine 上没打到，真机打到（「真机核实」`p2_facet`）。压回能抛出的唯一来源是读缓冲区
+       扩容：各转换器的 `switch_to_get` 在已处于输入方向时直接返回。
+     - `add` 的边界（`:277–300`）：同键同值、同键异值、空键，在有符号与无符号 char、libc++ 上实测正确。
+     - 非 ASCII 字节键：四种迭代器形态下值与返回位置正确，回退时 `saw_eof` 撤回、剩余字符顺序正确。
+     - NaN 值再次 `add` 抛 "duplicate items"：符合 @throw 的契约；库内的树不用浮点值。
+     - 附带：同一输入 `"EST5ED"` 配 `%Z`，libstdc++ 得 `state=0`、剩余 `"5ED"`，未加 `-fexperimental-library` 的 libc++ 得 strfail，
+       即上面的 tzdb 判定所致，不是缺陷。
+     - 条目 80、100 与第五轮「与旧条目的出入」所记行号（压回循环 `:494–502`、`max` 括号 `:218`、channel 版 @note `:421–424`/`:439–444`、
+       `:95` 的 MSVC 注释、`:217–218` 上界）与 `d305b01c` 一致。
+120. `sing_temp.h`、`metafunctions.h`、`defs.h`、`iochannel_defs.h`、`iov2_export.h`（L，`fc7edb4a` 以来都未改动）：
+     - 共享库模式：实际构建 `libiov2.so`（另加 `-DIOV2_INSTALL=OFF`，不影响库目标）。`copyable_mutex_fork_state` 唯一导出，GLOBAL DEFAULT，
+       位于 .bss，4096 对齐；`sing_temp` 的 9 组静态量都是 LOCAL，与 @warning 写明的设计一致。主程序、libiov2.so、dlopen 插件三方一起跑，
+       48 种配置（g++/clang、PIE 与否、可见性开关、`RTLD_LOCAL`/`GLOBAL`、bfd/lld、ASan）都通过，三方是同一个对象、同一份 fork 状态。
+       多数配置下 `fork_state` 经 COPY 重定位进主程序，仍是 4096 对齐，标记页照常建立（x86_64；arm64 的 64 KiB 对齐见「本清单未覆盖的范围」）。
+     - `iov2_export.h`：clang-cl `/MD`、`/MDd` 下导出与导入的名字逐字一致；`/MT` 下命中 `:210` 的 `#error`，有意为之（共享库模式要求每个
+       模块都用动态 CRT）。
+     - `sing_temp`：单例析构后再 init 会重建，构造时抛异常会 abort，ASan/UBSan 干净。条目 105 引用的行号（`:333`、`:358`、`:389`、`:393`、
+       `:419`、`:437–440`）与当前一致。
+     - `defs.h:87` 的行号与内容不变，LLVM 24 那一项未到期。MSVC 上 `IOV2_HAS_CHRONO_TZDB=1` 时 `locate_zone` 能否使用：Wine 是桩，真机能用
+       （「真机核实」`p2_facet`）。
 
 ### 真机核实（2026-12-13，探针分支 `probe/r6-realmachine`）
 
@@ -1620,8 +1646,9 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 ## 本清单未覆盖的范围
 
 第五轮（2026-12-09，基于 `fc7edb4a`）结束时写下，第六轮（2026-12-12，基于 `d305b01c`）接手后改写：做完的项已删去，第六轮新产生的
-方向放在各段末尾并标「（六）」。第六轮报告在仓库根目录 `issues.md`，各审查员记录在 `.review/{G..L}.md`，真机探针在
-`.review/tmp/realmachine-r6/<代号>/`（第六轮未上真机）。第二轮、第三轮「未覆盖」小节里的旧项仍有效，第五轮对它们的推进见第五轮「真机核实」末项。
+方向放在各段末尾并标「（六）」。第六轮的报告、审查员记录与探针都已并入第六轮各条目与本节，`issues.md` 与 `.review/` 已于 2026-12-13
+删除；第六轮真机核实见该轮同名小节，其探针还在分支 `probe/r6-realmachine`（删分支前以条目的描述为准）。第二轮、第三轮「未覆盖」
+小节里的旧项仍有效，第五轮对它们的推进见第五轮「真机核实」末项。
 
 **需真机**
 
@@ -1631,7 +1658,18 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   为空）作触发源仍未在真机上造过；条目 113 的修法不依赖名字形状，预期同样处理。
 - （六）条目 113 依赖 UCRT 未公开的行为：每线程只记一个名字、设另一个有名字的 locale 即冲掉。只在 Server 2022、2025（`windows-2022`、
   `windows-latest`）与 Wine 11 上验证；将来 UCRT 改了，最多退回条目 113 之前的表现。Windows 10/11 客户端、更早的 UCRT 未查。
-- 条目 95 的标记页：arm64 4K 页内核已在第六轮真机核实；16K/64K 页内核仍缺机器（`.review/tmp/realmachine-r6/K/run.sh` 原样可用）。
+- 条目 95 的标记页：arm64 4K 页内核已在第六轮真机核实；16K/64K 页内核仍缺机器（Ampere/Graviton 的 64K 内核、Asahi 16K）。第六轮的探针
+  用仓库真头文件，重写时照此：
+  - `mark_probe.cpp`：打印 `fork_mark_storage` 的 `/proc/self/maps` 行；另一线程持锁时 fork 三轮，早登记（构造函数优先级 101）的子进程
+    回调读标记（应为 0，即内核已清零），第 3 轮在早登记回调里加被持有的锁，子进程、孙进程各加一次锁。末行打印
+    `RESULT PASS|FAIL mark=page|none fails=N`。
+  - `plugin.cpp` + `unload_host.cpp`：50 轮 `dlopen(RTLD_LOCAL)` → 插件加一次锁 → fork（子进程查插件状态、标记非 0）→ `dlclose` →
+    `RTLD_NOLOAD` 查是否卸载 → `mincore` 查标记页是否解除映射。宿主不含 IOv2。
+  - 配置：主程序 g++/clang、PIE 与否、`-static`、`-fuse-ld=gold`、`-fuse-ld=lld`；插件 g++ `-fvisibility=hidden -fno-gnu-unique`、clang 默认、
+    clang hidden、g++ 默认。
+  - 判定：主程序都应 `mark=page fails=0`，maps 行为匿名映射（偏移 0、设备 `00:00`、inode 0），早登记回调看到 0。`mark=none` 不是错误（退回
+    比进程号），64K 页时 storage 恰好一页，大于 64K 的页应得 `mark=none`。`fails>0`，或 `mark=page` 而早登记回调看到非 0，才是问题。
+    插件在条目 110 钉住之后 `unloaded=0` 是预期，`mark_made`、`anonymous`、`kids_ok` 应都是 50。
 - （六）arm64 上 64 KiB 对齐的 `fork_mark_storage` 经 libiov2.so 的 COPY 重定位进主程序后对齐能否保住（第六轮 K 只测了定义在主程序里的
   情形；保不住则标记页 `madvise` 失败、退回比进程号，属降级）。
 - （六）条目 116 的缩写写法：真机上只试了 nb-NO（`.850`、ISCII）；其它英文名含非 ASCII 的 locale 未逐一枚举。
@@ -1640,18 +1678,32 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 **本机可做、未做**
 
 - CI 没有 Linux + libc++ 的作业：条目 91 的用例只在那种构建里对改前的代码失败。第六轮 K 用 libc++ 23 复现（修前 2 项失败、修后 18 条全过），
-  加作业的确切命令在 `.review/K.md` T1；是否加待维护者决定。
+  是否加作业待维护者决定。K 拟的命令（ubuntu-latest，未在 CI 上跑过；googletest 由工程 FetchContent 随 `CMAKE_CXX_FLAGS` 一起用 libc++ 编）：
+  ```
+  sudo apt-get update && sudo apt-get install -y clang libc++-dev libc++abi-dev cmake ninja-build
+  cmake -S . -B build-libcxx -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ \
+        -DCMAKE_CXX_FLAGS=-stdlib=libc++ -DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -DCMAKE_SHARED_LINKER_FLAGS=-stdlib=libc++
+  cmake --build build-libcxx --target test_common test_common_fork_unload
+  ctest --test-dir build-libcxx -L common --output-on-failure
+  ```
 - （六）K-1（条目 110，已改为钉住）：glibc 上游对"atfork 回调执行期间 `dlclose` 不等待"是否有 bug 报告或修复未查，glibc 2.34 之前的实现
   （钉住要 `-ldl`）未测。"接受 `MADV_WIPEONFORK` 却不清零"的沙箱仍未找到实例（gVisor 主干返回 EINVAL，Firecracker、Kata、WSL1 未查）。
+- （六）G 为条目 107 做的编译期对照（把 STL 判断 hash 是否抛出的谓词抄出来，与 STL 内部 trait 逐项比）可推广到 `prefix_tree`
+  （`prefix_tree.h:97` 也以 `unordered_key` 约束）等其它用 `unordered_key` 的地方，未做。
 - （六）条目 113 的已知限制，属设计取舍，未做：per-thread 线程第一次遇到某个 locale 要起线程，持有加载器锁时会死锁（无公开 API 可检测，
   只写进文档）。Wine 下 `/MD`（Wine 自己的 ucrtbase）跑条目 113 的用例未做。
 
 **方法提示**
 
-- 本机未装 libc++：第五轮 `dnf download` 了 Fedora 45 的 libcxx/libcxxabi 23.1.6 解包使用（`.review/tmp/A/libcxx/root/`，编译封装
-  `.review/tmp/A/cxx.sh`）；链接须用 RPATH（`-Wl,--disable-new-dtags`），RUNPATH 不传给 libc++.so 对 libc++abi 的依赖。
-- clang-cl + xwin 单文件编译要 `/winsysroot ~/.cache/xwin`，单给 `/imsvc` 找不到 `<concepts>`（`.review/tmp/A/clcl.sh`）。修前对照编译时，
-  旧头文件的 `/I` 必须排在仓库 include 之前。
+- 本机未装 libc++：第五、六轮 `dnf download` 了 Fedora 45 的 `libcxx`、`libcxx-devel`、`libcxx-static`、`libcxxabi`、`libcxxabi-static`
+  23.1.6，`rpm2cpio | cpio -id` 解包到某个 `<root>` 下使用，编译封装为
+  `clang++ -stdlib=libc++ -nostdinc++ -isystem <root>/usr/include/c++/v1 -L<root>/usr/lib64 -Wl,--disable-new-dtags,-rpath,<root>/usr/lib64 "$@"`。
+  链接须用 RPATH（`--disable-new-dtags`），RUNPATH 不传给 libc++.so 对 libc++abi 的依赖。解包里没有 `cxxabi.h`，googletest 要加
+  `-DGTEST_HAS_CXXABI_H_=0` 并用同一封装重编。
+- clang-cl + xwin 单文件编译要 `/winsysroot ~/.cache/xwin`，单给 `/imsvc` 找不到 `<concepts>`。第六轮的封装：
+  `clang-cl --target=x86_64-pc-windows-msvc -fuse-ld=lld-link /winsysroot ~/.cache/xwin /std:c++latest /EHsc /Zc:__cplusplus "$@" /link`
+  后接 `/libpath:` 三个目录：`VC/Tools/MSVC/14.44.17.14/lib/x86_64`、`Windows Kits/10/Lib/10.0.26100/ucrt/x86_64`、`…/um/x86_64`（都在
+  `~/.cache/xwin` 下）。修前对照编译时，旧头文件的 `/I` 必须排在仓库 include 之前。
 - Wine 与真机在 UCRT 名字解析上可以不同：问题 5 的终止形状 Wine 上一个都不复现（同一份静态 UCRT 代码，Wine 的 kernel32 更早拒绝），
   涉及"CRT 对某名字是否终止"的结论必须上真机，Wine fuzz 的 0 崩溃不能当作真机无问题。
 - Wine 11 的 NLS 已把 quc 的英文名写作 `Kʼicheʼ`，"CRT 报出读不回的窄名字"在本机 `/MT` + Wine 就能复现（`.review/tmp/D/p6_quc.cpp`）；
@@ -1661,6 +1713,28 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   直接构造 `ichannel` 与 `ichannel_iterator(ch, &saw_eof)`，用 `tz_level::zone` 的 `time_parse_context` 调 facet（`.review/tmp/I/r6x/p2_facet.cpp`）。
 - （六）验证 Windows locale 名字能否往返，先冲掉 UCRT 的名字缓存（设另一个有名字的 locale，`"C"` 不行）或在新线程里做，否则同一线程
   刚解析过的名字总是"往返"（条目 113）。
-- （六）Wine 复现不了的 CRT 名字行为，可在 Linux 上用 mock UCRT 原样编译真实的 Windows 后端头文件，演示 IOv2 一侧的逻辑（`.review/tmp/J/mockcrt.h`、`shim/`）；
-  CRT 一侧的事实仍以真机为准。
-- `.review/` 不受版本控制，下一轮开始前若已清理，探针按第五、六轮各条目与本节的描述重写。
+- （六）Wine 复现不了的 CRT 名字行为，可在 Linux 上用 mock UCRT 原样编译真实的 Windows 后端头文件，演示 IOv2 一侧的逻辑（可开
+  ASan/UBSan）；CRT 一侧的事实仍以真机为准。第六轮 J 的做法：
+  - 一个头文件 `mockcrt.h`：`#define __declspec(x)`、`__stdcall`、`_ENABLE_PER_THREAD_LOCALE` 等宏，`_locale_t` 是保存五个类别名字的结构体，
+    再用 inline 函数实现 `_configthreadlocale`、`_wsetlocale`、`_get_current_locale`、`_free_locale`、`___lc_codepage_func`、
+    `___lc_collate_cp_func`、`___lc_locale_name_func` 与后端用到的 Win32 函数。全局状态一份，per-thread 状态 `thread_local`。
+  - 行为按各轮真机数据建模：单类别名里 `,` 起修饰符、被丢弃，`.` 后是代码页，已知的 `语言_国家` 查表；LC_CTYPE 拒绝 10001、50220–50229、
+    52936、55000–55004、57006（条目 61）；终止形状（第一个 `.` 后 ≥16 个字符，条目 93；复合值 ≥131 个字符，条目 42；`LC_ALL` 里某类别
+    给两次，条目 62）直接 `abort()`，用来断言 IOv2 从不交出这些名字；`LC_ALL` 读回：五类相同给一个名字，否则给复合名。另记下每个交给
+    `_wsetlocale` 的名字，供不变式检查。
+  - 一个 shim 目录，内含 `IOv2/common/platform/clocale_backend.h`，先 `#include` mock，再 `#include` 仓库的
+    `platform/windows/clocale_backend.h`；编译时 shim 的 `-I` 排在仓库 include 之前。
+- 每轮审查的简报（第五、六轮相同，第六轮另附协调人核对的现状）要点：
+  - 只看四类问题：内存安全、UB、边界条件、明显逻辑 bug；不要风格、命名、结构、性能意见。
+  - 开工前读完本笔记：编号条目用于去重；本节是上一轮留下的待办，落在自己范围内的必须做，是首要目标。条目里写着"读码与推理""未运行验证"
+    "只做了编译期探针"的，只验证了一半，应当用运行去打；"没有测试覆盖"等于"结论只是推理"。行号以当前代码为准，对不上就记下来。
+  - 先读注释：注释已写成契约的行为不算问题。
+  - 上一轮之后的修复提交（`git show <提交> -- include/`）是重点：修复引入的新边界、新分支、与注释契约不符、换平台或标准库不成立。
+  - 每名审查员只写自己的结果文件与探针目录，不改仓库、不提交、不动现有构建目录；边分析边写，约 10 次工具调用至少更新一次结果文件。
+  - 每条结论要有证据：精确行号、调用链、可编译运行的最小探针（`-fsanitize=address,undefined -fno-sanitize-recover=all -g`，
+    g++ 与 clang 都跑，`-std=c++23`），能做修前修后对照就做；编译单进程（`-j1`）。需要真机的，做成单文件探针加 README（编译命令、期望输出、
+    判定标准），先在本机试跑，由协调人统一上真机。不确定的单列「存疑」。
+  - 结果文件结构：范围与计划、确认问题（文件与行号、类型、描述、触发条件、为什么危险、修改方案（只给方案）、证据）、存疑、验证后确认
+    无问题、待办线索处理情况、新产生的未完成方向、与笔记不符之处。
+  - 协调人逐条复核确认问题（本机复跑探针），汇总成仓库根目录的 `issues.md`；处理时逐项移入本笔记，处理完删除。
+- 审查的中间产物放在不受版本控制的 `.review/`，一轮处理完即并入本笔记并删除；下一轮的探针按各条目与本节的描述重写。
