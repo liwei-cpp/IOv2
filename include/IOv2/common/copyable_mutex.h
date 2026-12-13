@@ -37,9 +37,9 @@ namespace IOv2::detail
  * 进程号可能与父进程相同（fork 进另一个 PID 命名空间时，例如 1 号进程 `unshare` 后 fork），
  * 所以有标记页时不用它。
  *
- * 标记页就在本记录里，不另行 `mmap`：header-only 模式下插件可能有自己的一份记录，插件卸载时
- * 页随记录一起解除映射，不留下来。glibc 先注销插件的 fork 回调、再解除它的映射，回调不会碰到
- * 已解除映射的页。
+ * 标记页就在本记录里，不另行 `mmap`：header-only 模式下插件可能有自己的一份记录，页属于插件
+ * 的映像，不另占进程级的页。登记了回调的模块不会卸载（见 `copyable_mutex_fork_watch`），记录
+ * 与标记页一直有效。
  * @endif
  *
  * @lang{EN}
@@ -59,9 +59,9 @@ namespace IOv2::detail
  * where there is a page.
  *
  * The mark page is part of this record, not mmap()ed apart: in header-only mode a plugin may
- * have a record of its own, and when it is unloaded the page is unmapped with the record rather
- * than left behind. glibc drops the plugin's fork handlers before it unmaps the plugin, so no
- * handler reaches an unmapped page.
+ * have a record of its own, and the page belongs to the plugin's image rather than taking one
+ * of the process's. A module that registered the handlers is never unloaded (see
+ * `copyable_mutex_fork_watch`), so the record and its page stay valid.
  * @endif
  */
 struct fork_state
@@ -223,9 +223,10 @@ inline void copyable_mutex_catch_up_fork() noexcept
  *
  * 共享库模式下各模块各登记一次。这无害：prepare 与 parent 回调成对增减 `forking`，子进程里
  * 第一个执行的子进程回调做完事后清零，其余的什么都不做；包含 IOv2 头文件的模块载入后不可
- * 卸载（见 `iov2_export.h`），登记的回调地址一直有效。header-only 模式下，macOS 上登记回调的
- * 模块同样不可卸载，由后端钉住；Linux 上模块照常卸载，glibc 同时注销它的回调，它的 fork 记录
- * 连同标记页随模块解除映射。
+ * 卸载（见 `iov2_export.h`），登记的回调地址一直有效。header-only 模式下，登记回调的模块同样
+ * 不可卸载：macOS 与 glibc 上由后端钉住（glibc 卸载模块时虽注销其回调，却不等待正在进行的
+ * `fork`，见 `platform/posix/fork_backend.h`），musl 从不卸载模块。这样的插件 `dlclose` 后仍留在
+ * 内存里，再以同一路径 `dlopen` 得到的仍是这一份；要载入新版本，换一个文件名。
  * @endif
  *
  * @lang{EN}
@@ -237,9 +238,11 @@ inline void copyable_mutex_catch_up_fork() noexcept
  * handlers raise and lower `forking` in pairs, and in a child the first child handler to run
  * does the work and clears it, the rest doing nothing; a module that includes IOv2 headers
  * cannot be unloaded (see `iov2_export.h`), so the registered handlers stay mapped. In
- * header-only mode a module registering the handlers cannot be unloaded on macOS either, the
- * backend pinning it; on Linux it unloads as usual, glibc drops its handlers, and its fork
- * record goes with it, the mark page included.
+ * header-only mode a module registering the handlers cannot be unloaded either: on macOS and
+ * glibc the backend pins it (glibc drops a module's handlers as it unloads it, but does not wait
+ * for a `fork` under way; see `platform/posix/fork_backend.h`), and musl never unloads a module.
+ * Such a plugin stays in memory after `dlclose`, and a `dlopen` of the same path gives the same
+ * one again; to load a new version, give it a new file name.
  * @endif
  */
 inline const int copyable_mutex_fork_watch = register_fork_handlers(

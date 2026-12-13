@@ -1324,8 +1324,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 六名审查员分文件并行，方法同第五轮，代号接着第五轮往下排（G–L）。确认问题 6 条、存疑 2 条（其一只涉及文档）。报告在仓库根目录
 `issues.md`，各审查员的完整记录在 `.review/<代号>.md`，探针在 `.review/tmp/<代号>/`，简报在 `.review/BRIEF-r6.md`；本轮未上真机，
 真机探针已备在 `.review/tmp/realmachine-r6/<代号>/`。本节随报告的处理逐项补全：目前移入的是 `lru_cache` 的三项（问题 1 即 G-2 见
-条目 106，问题 5 即 G-1 见条目 107，存疑 G-S1 见条目 108）与 G 的无问题结论（条目 109），报告里的对应部分已删去；其余各项
-（问题 2–4、6，存疑 K D-1）仍在报告里。
+条目 106，问题 5 即 G-1 见条目 107，存疑 G-S1 见条目 108）与 G 的无问题结论（条目 109），以及 fork 后端的两项（问题 2 即 K-1 见
+条目 110，存疑 K D-1 见条目 111）与 K 的无问题结论（条目 112），报告里的对应部分已删去；其余各项（问题 3、4、6）仍在报告里。
 
 | 代号 | 文件 | 结果 |
 |---|---|---|
@@ -1333,7 +1333,7 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 | H | `stamp_input_iterator.h` | 确认 1、存疑 0 |
 | I | `prefix_tree.h` | 确认 0、存疑 0 |
 | J | `clocale_wrapper.h` + `platform/{,posix/,windows/}clocale_backend.h` | 确认 2、存疑 0 |
-| K | `copyable_mutex.h` + `platform/{,posix/,windows/}fork_backend.h` | 确认 1、存疑 1（只涉及文档） |
+| K | `copyable_mutex.h` + `platform/{,posix/,windows/}fork_backend.h` | 确认 1（条目 110）、存疑 1（只涉及文档，条目 111） |
 | L | `sing_temp.h`、`metafunctions.h`、`defs.h`、`iochannel_defs.h`、`iov2_export.h` | 确认 0、存疑 0 |
 
 ### 已修复
@@ -1404,6 +1404,45 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
      - 条目 106–108 的验证：`LruCache*` 用例 clang 23、g++ 16 ASan/UBSan 下 35 条通过、1 条跳过（libstdc++ 上条目 97 的一条），clang 23 +
        libc++ 23 下 36 条通过，clang-cl + xwin `/MT` + Wine 下 36 条通过；clang 23 ASan/UBSan 构建下 `common` 144 条通过、26 条跳过（其余平台的用例与条目 97 的一条），整树 `ctest` 69 项通过。clang-tidy 在新增测试代码上
        无告警（`ExplicitHashConvThrowingKey` 必须隐式的 `operator int` 加注明原因的 NOLINT）。
+110. **Linux（glibc）：header-only 插件被 `dlclose` 时另一线程正在 `fork`，IOv2 的 atfork 回调执行到已解除映射的插件代码，宿主 SIGSEGV**
+     （问题 2，K-1）：条目 95 与类注释说"glibc 先注销插件的回调、再解除映射，回调不会碰到已解除映射的页"，Linux 因此不钉住模块。可 glibc
+     2.44 的 `fork` 在调用每个回调之前释放 `atfork_lock`，`dlclose` 注销回调时不等正在执行的回调，这一保证只对注销之后才开始的 `fork`
+     成立。IOv2 header-only 让每个包含流头文件的模块隐式登记回调，用户没写过 `pthread_atfork`；prepare 回调在第一次 fork 时调
+     `madvise(MADV_WIPEONFORK)`，要拿 mmap 写锁，把窗口拉长成一次阻塞的系统调用。受影响的是有自己一份 fork 记录、因而卸得掉的插件
+     （clang 编、`-fvisibility=hidden`、`-fno-gnu-unique`，即条目 95 针对的那类）；g++ 默认可见性的插件因 `STB_GNU_UNIQUE` 本来卸不掉，
+     共享库模式、macOS 本来就钉住，musl 从不卸载。审查探针 `.review/tmp/K/p3/`（`stress2.cpp` 一线程循环 `dlopen`/`dlclose`，两线程
+     循环 `fork`）：五种插件配置 2 秒 8/8 崩溃，`06ecb083^` 同样 8/8（不是条目 95 的回归），不登记回调的插件 0/8，只有空回调的普通插件
+     5 秒 5/8（glibc 的通病）；崩溃点 `pc-base=0x14c9`，即 prepare 回调里 `call madvise@plt` 之后那条指令，取指失败。
+     - 三个方案：只改文档（写明卸载含 IOv2 的模块时不得有别的线程 fork）；把建标记页挪到登记时（突变实测 3/8，只降低发生率）；钉住。
+       在模块的静态析构里等也不行：`fork` 线程释放 `atfork_lock` 之后、进入 prepare 回调之前，`forking` 计数还是 0，析构看不到它。
+       选了钉住，Linux 与 macOS 一致。代价是这类插件不再可卸载：`dlclose` 后仍在内存里，再以同一路径 `dlopen` 得到的仍是这一份。
+       这是 Linux/macOS 上 C++ 插件的常态（g++ 默认的 `STB_GNU_UNIQUE`、OpenSSL 1.1 起默认钉住 libcrypto、GLib 的
+       `g_module_make_resident`、CPython 从不卸载扩展模块），真要热重载的宿主一般本来就换文件名重新载入，钉住后它们只多占旧版本的内存。
+     - 实现：`posix/fork_backend.h` 新增 glibc 版 `pin_image_of`：`dladdr1(…, RTLD_DL_LINKMAP)` 取 `link_map::l_name`（主程序为空，跳过；
+       不用 `dladdr` 的名字，那是 `argv[0]`），再 `dlopen(name, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE)`，失败清 `dlerror()`。条件只是
+       `__GLIBC__`，两种模式共用：header-only 由 `register_fork_handlers` 在 `pthread_atfork` 之前对三个回调各调一次（与 macOS 同一处），
+       共享库模式的 `pin_module_of`（`src/iov2_objects.cpp`）在 glibc 上改为调用它，原先的同一段逻辑删去；消费者模块的头文件里有它却不调用，
+       不生成代码。`dladdr1`、`RTLD_NOLOAD`、`RTLD_NODELETE` 是 GNU 扩展，g++ 与 clang++ 编译 C++ 时预定义 `_GNU_SOURCE`，在用户的
+       `_POSIX_C_SOURCE` 下也看得见（实测）。glibc 2.34 以前它们在 libdl：头文件模式的 CMake 目标加接口依赖 `$<$<PLATFORM_ID:Linux>:dl>`
+       （写字面 `dl` 与生成器表达式而非 `CMAKE_DL_LIBS`：头文件包不分架构，在使用处求值），`iov2.pc` 在 Linux 上带 `-ldl`；考虑过弱引用
+       （拿不到就不钉、静态链接不拉进 `dlopen`），因会把同一编译单元里用户自己的引用也变成弱引用、忘了 `-ldl` 时运行才出错而不选。
+       musl 从不卸载模块、也没有 `dladdr1`，不钉。
+     - 连带改动：`copyable_mutex.h` 的两段注释（fork 记录、`copyable_mutex_fork_watch`）、`platform/fork_backend.h` 的说明（同时修了
+       条目 111）、`iov2_export.h` 的用法说明、README 中英两处（Linux 要 `-ldl`，模块载入后不可卸载、热重载须换文件名）、CHANGELOG
+       「变更」加一条，「修复」里条目 95 那一条改写为本条（两者都未发布，标记页的改动并入），macOS 那条末尾"Linux 不受影响"改正。
+       条目 95 的存储（标记页在 fork 记录里）保留：它的理由"插件卸载时页随之解除映射"没了，但退回单独 `mmap` 要恢复 CAS 与
+       `drop_fork_mark`，代码并不更少；注释改为"页属于模块，不另占进程级的页"。
+     - 用例：`ForkUnload.AForkAfterAPluginIsUnloadedGivesAHealthyChild` 在 glibc 上改为断言 `dlclose` 后插件仍驻留（与 macOS 合并）；
+       `AnUnloadedPluginLeavesNoForkMarkPageBehind` 失去前提，缩为 `APluginsForkMarkPageIsInItsOwnImage`（只查 fork 记录与标记页在插件
+       自己的映像里）。测试插件仍以 `-fno-gnu-unique` 编译，使驻留只能归因于钉住。
+     - 验证（本机，glibc 2.44）：`stress2` 对 main 的头文件 5/5 崩溃（三次 `pc-base=0x14c9`），改后 5/5 正常（每次约 250 万次载入卸载、
+       1.1–1.3 万次 fork，`badkids=0`），g++ 与 clang++ 编的插件都如此，插件在 `-D_POSIX_C_SOURCE=200809L` 下编译通过；`test_common_fork_unload`
+       在 clang ASan/UBSan 与 g++ release 下 2 条通过、2 条跳过（macOS 专用）；clang-tidy 23 查改动的头文件 0 条（回调转 `const void*` 的
+       三处 `reinterpret_cast` 原只在 macOS 编译，现加注明原因的 NOLINT）；`iov2_objects.cpp` 两个编译器语法检查通过。整树与各平台交给
+       PR 的 CI。
+111. **`platform/fork_backend.h` 的后端接口说明与代码不符**（存疑 K D-1，只涉及文档）：仍写着 `06ecb083` 已删除的 `drop_fork_mark(page)`
+     与无参的 `make_fork_mark()`，也没提后端必须提供的 `fork_mark_storage`，照着写新后端会编译失败。随条目 110 改为"三个函数与一个类型"，
+     写明 `fork_mark_storage` 与 `make_fork_mark(storage)`。
 
 ### 确认无误
 
@@ -1419,6 +1458,16 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
        条目 106 之后，被驱逐的值与旧值在守卫复位之后才析构，此时销毁缓存不触发终止，复跑三种模式仍正常。
      - 移动操作的 `noexcept` 在三库上与条件一致（`g7_move_noexcept.cpp`）。
      - `copyable_atomic.h` 自第五轮未改动，条目 102 的结论仍成立。
+112. `copyable_mutex` 与 fork 后端（K，探针在 `.review/tmp/K/`）：
+     - 条目 91 的修法：6 种 std 互斥量 × 子进程、孙进程、早登记回调 3 个析构位置 × libstdc++、libc++，ASan/UBSan 全过；修前头文件在
+       libc++ 上挂住 27 例，包括此前没跑过的 `recursive_timed_mutex`、`shared_timed_mutex`。
+     - 条目 95 的插件卸载场景：子进程卸载持锁插件、两个插件各一页、卸载后页不再映射、重新载入后状态全新，五种配置全过（条目 110 之前；
+       之后 glibc 上插件不再卸载）。
+     - TSan：父进程里 fork 进行中的析构与加锁，libstdc++、libc++ 两种构建都没有报告。
+     - musl、静态链接、gold：podman 的 alpine 与 fedora 容器里，musl 动态、非 PIE、`-static`、`-static-pie`、gold，以及 glibc 的
+       `-static`、gold 全部通过，标记页都是匿名映射；gold + `-static`（alpine）与 glibc `-static-pie` 链接失败，属工具链问题。
+     - gVisor 的 `MADV_WIPEONFORK`：用 seccomp 模拟"接受但不清零"，只有早登记回调里的加锁和析构会挂住；gVisor 主干源码对它返回
+       EINVAL，走安全的退路，不报。
 
 ### 与旧条目的出入
 
@@ -1428,6 +1477,9 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   `std::swap` 在 `splice` 前就析构了旧值的副本（条目 106）。现行的说法以条目 106 为准。
 - 第五轮 C.md 记的 `reserve_if_hash_may_throw 316–325`、`evict_lru 332–336`、`roll_back_insert 343–348`，在 `d305b01c` 是
   `:358–371`、`:382–389`、`:396–401`；条目 106、107 之后是 `reserve_while_empty :406–413`、`evict_lru :426`、`roll_back_insert :440`。
+- 条目 95 与类注释说"回调不会碰到已解除映射的页"，只对注销之后才开始的 `fork` 成立（条目 110；现已改为钉住，说法随之删去）。
+  条目 104 引用的 `copyable_mutex.h:86–103`、`fork_backend.h:143–170` 指 `mmap` 版，已被 `06ecb083` 作废，在 `d305b01c` 对应
+  `copyable_mutex.h:97–112`、`posix/fork_backend.h:144–186`。
 
 ---
 
@@ -1463,8 +1515,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 
 - CI 没有 Linux + libc++ 的作业：条目 91 的用例只在那种构建里对改前的代码失败。第六轮 K 用 libc++ 23 复现（修前 2 项失败、修后 18 条全过），
   加作业的确切命令在 `.review/K.md` T1；是否加待维护者决定。
-- （六）K-1：glibc 上游对"atfork 回调执行期间 `dlclose` 不等待"是否有 bug 报告或修复未查，glibc 2.34 之前的实现未测；修法取舍（钉住、只改文档、
-  把建页移出 prepare）待维护者决定。"接受 `MADV_WIPEONFORK` 却不清零"的沙箱仍未找到实例（gVisor 主干返回 EINVAL，Firecracker、Kata、WSL1 未查）。
+- （六）K-1（条目 110，已改为钉住）：glibc 上游对"atfork 回调执行期间 `dlclose` 不等待"是否有 bug 报告或修复未查，glibc 2.34 之前的实现
+  （钉住要 `-ldl`）未测。"接受 `MADV_WIPEONFORK` 却不清零"的沙箱仍未找到实例（gVisor 主干返回 EINVAL，Firecracker、Kata、WSL1 未查）。
 - （六）J-1 若真机确认，"`all_name` 换一种能收回的写法"要定义"同一个 locale"的判据（各类别 BCP-47 名 + 代码页），`clocale_saved::name` 收不回时的
   处理要连同用例设计；自定义 locale（如 `Register-LocaleFromLdml`）是 J-1/J-2 的通用触发源。Wine 下 `/MD`（Wine 自己的 ucrtbase）跑
   `.review/tmp/J/w7.cpp`、`sthelena.cpp` 未做。

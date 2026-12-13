@@ -41,8 +41,9 @@
  * @lang{ZH}
  * 用法：
  *  - 默认（IOV2_SHARED、IOV2_EXPORTS 都不定义）：header-only。单例以 inline 变量
- *    在头文件中定义，`IOV2_API` 展开为空。macOS 上，包含了 `copyable_mutex.h`（几乎所有流
- *    头文件都会间接包含）的模块载入后不可卸载，见 `platform/posix/fork_backend.h`。
+ *    在头文件中定义，`IOV2_API` 展开为空。macOS 与 Linux（glibc）上，包含了 `copyable_mutex.h`
+ *    （几乎所有流头文件都会间接包含）的模块载入后不可卸载，见 `platform/posix/fork_backend.h`；
+ *    Linux 上为此要链接 libdl（`-ldl`，CMake 包与 `iov2.pc` 已带上）。
  *  - 消费共享库：定义 `IOV2_SHARED`。头文件只对单例做 `extern` 声明，定义来自库；
  *    Windows 上 `IOV2_API` 展开为 `dllimport`，ELF/Mach-O 上为 default 可见性。
  *  - 构建共享库：同时定义 `IOV2_SHARED` 与 `IOV2_EXPORTS`（仅在 iov2_objects.cpp）。
@@ -107,9 +108,10 @@
  * @lang{EN}
  * Usage:
  *  - Default (neither IOV2_SHARED nor IOV2_EXPORTS): header-only. Singletons are
- *    inline variables defined in the headers; `IOV2_API` expands to nothing. On macOS a
- *    module that includes `copyable_mutex.h` (nearly every stream header does, indirectly)
- *    cannot be unloaded once loaded; see `platform/posix/fork_backend.h`.
+ *    inline variables defined in the headers; `IOV2_API` expands to nothing. On macOS and
+ *    Linux (glibc) a module that includes `copyable_mutex.h` (nearly every stream header
+ *    does, indirectly) cannot be unloaded once loaded; see `platform/posix/fork_backend.h`.
+ *    On Linux that takes libdl (`-ldl`, which the CMake package and `iov2.pc` add).
  *  - Consuming the shared lib: define `IOV2_SHARED`. Headers only `extern`-declare
  *    the singletons; definitions come from the library. On Windows `IOV2_API`
  *    expands to `dllimport`, on ELF/Mach-O to default visibility.

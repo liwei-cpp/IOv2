@@ -220,8 +220,9 @@ if(IOV2_TEST_CONSUMER STREQUAL "installed-shared")
 endif()
 
 # A module in header-only mode registers copyable_mutex's fork child handler as it loads; the
-# suite unloads it and forks. Built without IOV2_TEST_PLUGIN_DEFS, under the bare _POSIX_C_SOURCE
-# a user's build has, and under g++ with -fno-gnu-unique, so that glibc does unload it. Neither
+# suite closes it, checks the pin kept it loaded, and forks. Built without IOV2_TEST_PLUGIN_DEFS,
+# under the bare _POSIX_C_SOURCE a user's build has, and under g++ with -fno-gnu-unique, so that
+# nothing but the pin keeps glibc from unloading it. Neither
 # for the installed-shared consumer, whose modules iov2_export.h pins (see plugin_unload), nor
 # on Windows, which has no fork().
 if(NOT WIN32 AND NOT IOV2_TEST_CONSUMER STREQUAL "installed-shared")

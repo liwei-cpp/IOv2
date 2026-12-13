@@ -83,6 +83,12 @@ if(IOV2_BUILD_SHARED)
 else()
   add_library(iov2 INTERFACE)
   set(IOV2_USAGE INTERFACE)
+  # On Linux the headers pin a module that registers copyable_mutex's fork handlers, through
+  # dladdr1 and dlopen (common/platform/posix/fork_backend.h), which glibc keeps in libdl before
+  # 2.34; later glibc and musl ship a libdl that is empty, so linking it costs nothing. "dl" and
+  # a generator expression rather than CMAKE_DL_LIBS and if(): the header-only package is
+  # architecture-independent, and this is evaluated where it is used.
+  target_link_libraries(iov2 INTERFACE "$<$<PLATFORM_ID:Linux>:dl>")
 endif()
 add_library(IOv2::iov2 ALIAS iov2)
 
@@ -168,8 +174,12 @@ install(FILES "${PROJECT_BINARY_DIR}/IOv2Config.cmake"
         DESTINATION "${IOV2_INSTALL_CMAKEDIR}")
 
 # A .pc file cannot say "on macOS only", so it is written for the platform configuring it.
+# Header-only on Linux takes libdl, for the reason given where the iov2 target is made; the
+# shared library links it itself.
 if(APPLE)
   set(IOV2_PC_PLATFORM_LIBS "-framework CoreFoundation")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT IOV2_BUILD_SHARED)
+  set(IOV2_PC_PLATFORM_LIBS "-ldl")
 else()
   set(IOV2_PC_PLATFORM_LIBS "")
 endif()
