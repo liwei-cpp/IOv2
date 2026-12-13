@@ -66,9 +66,18 @@ struct clocale_wrapper
      *       因此抛 `io_error`。CRT 内部分配失败也会这样只设上一部分，同样拒绝；但它也可能让名字
      *       设对而代码页、BCP-47 名这些派生信息乃至某个类别的数据缺失或出错，这查不出来，所得 locale
      *       可能不完整。
-     * @note Windows 上构造要临时切换调用线程的 locale（per-thread 模式，见 `clocale_user`），用完
-     *       恢复。CRT 内部分配失败时抛 `std::bad_alloc`；调用线程原本就在 per-thread 模式而恢复只做了
-     *       一部分时也抛，这时该线程可能被留在部分切换的 locale 上。
+     * @note Windows 上构造要临时切换一个线程的 locale（per-thread 模式，见 `clocale_user`），用完
+     *       恢复。调用线程在全局模式时切换的是它自己，恢复后回到全局模式、跟随全局 locale。已在
+     *       per-thread 模式时，它的 locale 未必恢复得了（见下一条），先起一个线程确认（每线程记住
+     *       最近几个答案）；不能按原来的名字原样恢复时不动它，改在临时起的线程上做。所以已在 per-thread 模式的线程
+     *       不要在持有加载器锁时（`DllMain`、DLL 的静态初始化）构造：起线程并等它结束会死锁。CRT
+     *       内部分配失败或起不了线程时抛 `std::bad_alloc`。
+     * @note Windows 上 CRT 按线程记着上一次解析的名字，再交进同一个名字或它的读回名时不重新解析。
+     *       于是有的 locale，CRT 读回的名字只在刚解析过它的线程里收得回（如以 `"English_SHN"` 构造，
+     *       读回 `"English_St Helena, Ascension, Tristan da Cunha.1252"`，逗号被当作修饰符的起点），
+     *       或者换个线程会解析成另一个 locale（`"ZZZ_TGO"` 读回 `"Ewe_Togo.utf8"`）。本类保存的
+     *       名字在构造时验证过，在任何线程里都切到同一个 locale：依次试 CRT 的读回名、构造时给的
+     *       名字、BCP-47 写法，都不行时抛 `io_error`。
      * @note Windows 上窄名字按调用线程的代码页解读（`"C"` 下逐字节），与 CRT 相同：同一个含非 ASCII
      *       字符的名字，换一个代码页的线程就是另一个名字。在该代码页下不合法的字节序列（如在 `.utf8`
      *       线程里以 1252 拼写的 `"Norwegian Bokmål_Norway.1252"`）抛 `io_error`；CRT 自己会把它当作
@@ -120,11 +129,26 @@ struct clocale_wrapper
      *       set the name right and leave derived information (code pages, BCP-47 names), or even
      *       a category's data, missing or wrong, which nothing detects, so the locale may be
      *       incomplete.
-     * @note On Windows construction switches the calling thread's locale for a moment (in
-     *       per-thread mode, see `clocale_user`) and puts it back. An allocation failing inside
-     *       the CRT throws `std::bad_alloc`, as does putting back a thread that was in
-     *       per-thread mode already when that is done in part only, which may leave the thread
-     *       on a partly switched locale.
+     * @note On Windows construction switches a thread's locale for a moment (in per-thread
+     *       mode, see `clocale_user`) and puts it back. A calling thread in global mode is the
+     *       one switched, and back in global mode it follows the global locale. For one in
+     *       per-thread mode already, whose locale might not be put back (see the next note), a
+     *       thread is started to make sure (the last few answers kept per thread); if it cannot
+     *       be put back as it was, name and all, the calling thread is left alone and the work
+     *       done on a thread started for it.
+     *       So a thread in per-thread mode should not construct while holding the loader lock
+     *       (in `DllMain`, or a DLL's static initialization): starting a thread and waiting for
+     *       it deadlocks there. An allocation failing inside the CRT, or a thread that cannot be
+     *       started, throws `std::bad_alloc`.
+     * @note On Windows the CRT remembers, per thread, the last name it parsed, and takes that name
+     *       or the one it read back for it again without parsing. So for some locales the name
+     *       the CRT reads back is taken back only in the thread that has just parsed it (built
+     *       from `"English_SHN"`, a locale reads back as
+     *       `"English_St Helena, Ascension, Tristan da Cunha.1252"`, where the `,` starts a
+     *       modifier), or parses into another locale in another thread (`"ZZZ_TGO"` reads back
+     *       as `"Ewe_Togo.utf8"`). The name this class keeps is checked at construction to give
+     *       the same locale in any thread: the CRT's name, the name given and a BCP-47 spelling
+     *       are tried in turn, and if none does, the constructor throws `io_error`.
      * @note On Windows a narrow name is read with the calling thread's code page (byte for byte
      *       under `"C"`), as the CRT reads it: the same name with non-ASCII characters is another
      *       name in a thread of another code page. A byte sequence that code page does not allow
@@ -175,17 +199,17 @@ struct clocale_wrapper
      * @lang{ZH}
      * 复制出一个独立的 locale，名字随之复制。
      * @throws io_error 复制 locale 失败。
-     * @note Windows 上复制与构造一样临时切换调用线程的 locale，切换只做了一部分（CRT 内部分配失败）
-     *       时抛 `io_error`，不会得到缺类别的副本；恢复的情形与构造函数的注记相同。
+     * @note Windows 上复制与构造一样临时切换一个线程的 locale，切换只做了一部分（CRT 内部分配失败）
+     *       时抛 `io_error`，不会得到缺类别的副本；切换哪个线程、如何恢复与构造函数的注记相同。
      * @endif
      *
      * @lang{EN}
      * Copies into an independent locale, the name copied along.
      * @throws io_error Copying the locale fails.
-     * @note On Windows a copy switches the calling thread's locale for a moment as construction
-     *       does; a switch made in part only (an allocation failing inside the CRT) throws
-     *       `io_error` rather than giving a copy with a category missing, and putting the thread
-     *       back is as in the constructor's note.
+     * @note On Windows a copy switches a thread's locale for a moment as construction does; a
+     *       switch made in part only (an allocation failing inside the CRT) throws `io_error`
+     *       rather than giving a copy with a category missing, and which thread is switched and
+     *       how it is put back are as in the constructor's note.
      * @endif
      */
     clocale_wrapper(const clocale_wrapper& val)
@@ -257,8 +281,10 @@ struct clocale_wrapper
      *       类别为 `"C"`。这样的名字同样能交回本类（见构造函数的注记）。
      * @note Windows 上名字是 CRT 的写法，如 `"English_United States.1252"`；CRT 不认 `"POSIX"`，
      *       以它构造会抛异常。少数 locale CRT 报回的名字它自己读不回（较新的 Windows 上 `"quc"`
-     *       报作 `"K'iche'_Guatemala.1252"`），这时报的是构造时给的名字；以 `""` 构造时报
-     *       BCP-47 名字（如 `"quc-Latn-GT"`）。两者同样能交回本类。名字只报纯 ASCII 的：CRT 按调用
+     *       报作 `"K'iche'_Guatemala.1252"`），或只在刚解析过它的线程里读得回（以 `"English_SHN"`
+     *       构造的报作 `"English_St Helena, Ascension, Tristan da Cunha.1252"`，见构造函数的注记），
+     *       这时报的是构造时给的名字；以 `""` 构造时报 BCP-47 名字（如 `"quc-Latn-GT"`、`"en-SH"`）。
+     *       两者同样能交回本类，且是在构造时换了线程状态验证过的。名字只报纯 ASCII 的：CRT 按调用
      *       线程的代码页解读窄名字，含非 ASCII 字符的 CRT 名字（如 `"Norwegian Bokmål_Norway.1252"`）
      *       换一个代码页的线程就不认，这时报 BCP-47 名字（`"nb-NO"`，UTF-8 时为 `"nb-NO.utf8"`）。
      *       BCP-47 名字只表示 locale 默认的 ANSI 代码页与 UTF-8；以别的代码页构造、名字又含非 ASCII
@@ -299,9 +325,12 @@ struct clocale_wrapper
      * @note On Windows the name is spelled the CRT's way, e.g. `"English_United States.1252"`;
      *       the CRT does not know `"POSIX"`, so constructing from it throws. For the few locales
      *       the CRT reports by a name it cannot read back (on newer Windows, `"quc"` as
-     *       `"K'iche'_Guatemala.1252"`) the name is the one the wrapper was built from, or for a
-     *       wrapper built from `""` the BCP-47 name (`"quc-Latn-GT"`, say); either can be handed
-     *       back just the same. Only ASCII names are reported: the CRT reads a narrow name with
+     *       `"K'iche'_Guatemala.1252"`), or reads back only in the thread that has just parsed it
+     *       (a wrapper built from `"English_SHN"` as
+     *       `"English_St Helena, Ascension, Tristan da Cunha.1252"`, see the constructor's note),
+     *       the name is the one the wrapper was built from, or for a wrapper built from `""` the
+     *       BCP-47 name (`"quc-Latn-GT"`, `"en-SH"`, say); either can be handed back just the
+     *       same, as construction checks with the CRT made to parse it afresh. Only ASCII names are reported: the CRT reads a narrow name with
      *       the calling thread's code page, so a CRT name with non-ASCII characters
      *       (`"Norwegian Bokmål_Norway.1252"`) names no locale in a thread of another code page,
      *       and the BCP-47 name is reported instead (`"nb-NO"`, or `"nb-NO.utf8"` for UTF-8). A
@@ -476,9 +505,10 @@ struct clocale_user
      * 构造一个语言环境守卫，切换到指定的语言环境。
      * @param wrapper 要切换到的语言环境；本守卫存续期间须保持存活，见类说明
      * @throws io_error 如果 wrapper 处于 moved-from 状态；Windows 上 `setlocale` 拒绝切换、或只切换了
-     *         部分类别（CRT 内部分配失败时）也抛
-     * @throws std::bad_alloc Windows 上切换失败后，原在 per-thread 模式的线程又只恢复了一部分，
-     *         线程可能停在部分切换的 locale 上
+     *         部分类别（CRT 内部分配失败时）也抛；原在 per-thread 模式的线程，其 locale 事后恢复
+     *         不了时（见析构函数的注记）也抛，线程不动
+     * @throws std::bad_alloc Windows 上切换失败后，原在 per-thread 模式的线程又只恢复了一部分（CRT
+     *         内部分配失败），线程可能停在部分切换的 locale 上；起不了确认恢复用的线程时也抛
      * @note 捕获当前线程的语言环境以便稍后恢复。POSIX 上用 `uselocale`；Windows 上让本线程进入
      *       per-thread locale 模式后 `setlocale`，只影响本线程，析构时连同模式一起恢复。
      * @endif
@@ -489,10 +519,12 @@ struct clocale_user
      *        the class
      * @throws io_error If wrapper is in moved-from state; on Windows also if `setlocale`
      *         refuses the switch or makes it for some categories only (an allocation failing
-     *         inside the CRT)
+     *         inside the CRT), or if a thread that was in per-thread mode could not be put back
+     *         in its locale afterwards (see the destructor's note), the thread left alone
      * @throws std::bad_alloc On Windows, when after a failed switch a thread that was in
-     *         per-thread mode is put back in part only, which may leave it on a partly switched
-     *         locale
+     *         per-thread mode is put back in part only (an allocation failing inside the CRT),
+     *         which may leave it on a partly switched locale; also when the thread that checks
+     *         the putting back cannot be started
      * @note Captures the current thread's locale for later restoration. On POSIX this is
      *       `uselocale`; on Windows the thread enters per-thread locale mode and calls
      *       `setlocale`, which affects this thread alone, and the destructor restores the
@@ -521,7 +553,11 @@ struct clocale_user
      * 恢复之前的语言环境。
      * @note 必须由构造此对象的同一个线程调用
      * @note Windows 上 CRT 内部分配失败时恢复可能不完整：没恢复到的类别停在本守卫切换到的 locale，
-     *       析构无从报告。
+     *       析构无从报告。原在 per-thread 模式的线程，其 locale 名字切不回同一个 locale 时（见
+     *       `clocale_wrapper` 构造函数的注记）改用 BCP-47 写法恢复，此后线程报出的名字就是这个写法；
+     *       两者都不行的（名字只在本线程收得回，代码页又非默认 ANSI 代码页或 UTF-8），构造时已在
+     *       另一个线程上查出，抛 `io_error` 而不切换。查过的答案每线程记住最近几个，同一个
+     *       locale 不再重查。
      * @endif
      *
      * @lang{EN}
@@ -529,7 +565,13 @@ struct clocale_user
      * @note Must be called from the same thread that constructed this object
      * @note On Windows the restoration may be incomplete when an allocation fails inside the CRT:
      *       the categories it does not get to stay on the locale this guard switched to, and a
-     *       destructor has nobody to tell.
+     *       destructor has nobody to tell. A thread that was in per-thread mode, whose locale's
+     *       name does not give that locale back (see the `clocale_wrapper` constructor's note),
+     *       is put back by a BCP-47 spelling, which it reports as its name from then on. Where
+     *       neither does (a name taken back only in the thread, of a code page neither its
+     *       default ANSI one nor UTF-8), construction has found it out on another thread and
+     *       thrown `io_error` without switching. The last few answers are kept per thread,
+     *       so the same locale is not checked again.
      * @endif
      */
     ~clocale_user() noexcept

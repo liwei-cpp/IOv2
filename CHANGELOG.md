@@ -104,6 +104,19 @@
   其余名字抛 `io_error`。第一个 `,` 起的修饰符不再交给 CRT，于是 `"de-DE,x"` 按 `"de-DE"` 接受（CRT 自己拒绝它）。
   Windows 自带的名字都是这一形状：Server 2022、2025 上 887–943 个 locale 及其排序变体，以 BCP-47 名、英文与缩写的
   "语言_国家"名，带或不带代码页，连同 CRT 读回的名字，都照旧接受。
+- Windows 上，`clocale_wrapper` 保存的名字在任何线程里都切得回同一个 locale。UCRT 按线程记着上一次解析的名字及其
+  读回名，再交进其中任一个时不重新解析；此前后端保存 CRT 的读回名、并在同一线程里验证，被这份记忆骗过。真机上
+  `"English_SHN"`、`"Dutch_BES"`（读回名含逗号）、`"ZZZ_NGA"`（`"Edo_Nigeria.1252"`）、`"ZZZ_TZA"` 构造成功，可换个
+  线程拷贝、`clocale_user` 都抛 `io_error`，`ctype_name()` 报出的名字交回构造也抛；`"ZZZ_TGO"`（埃维语、多哥）读回
+  `"Ewe_Togo.utf8"`，换个线程会解析成英文数据的另一个 locale，拷贝与 `clocale_user` 便悄悄切到它。用户缺省 locale
+  为 en-SH 时以 `""` 构造同样如此。现在构造时先让 CRT 忘掉、再交回候选名，确认得到同一个 locale（各类别的 NLS 名
+  与代码页），依次试 CRT 的读回名、构造时给的名字、BCP-47 写法（`"en-SH"`、`"asa.utf8"`），都不行时抛 `io_error`；
+  `ctype_name()` 同样挑选，并且只挑本类构造接受的形状（Wine 上 `"ZZZ_MMR"` 读回的 `"_Myanmar (Burma).936"` 不再
+  报出）。原在 per-thread 模式、locale 是这种名字的线程，构造任何 wrapper 都抛 `std::bad_alloc` 且线程已被改掉，
+  `clocale_user` 结束后线程停在它切换到的 locale。现在调用线程已在 per-thread 模式时，先在临时起的线程上确认它
+  恢复得了（按名字，不行时按 BCP-47 写法，线程此后报出的名字是这个写法；每线程记住最近几个答案，因此不宜在持有
+  加载器锁时进行）；恢复不了时，构造、拷贝与 `""` 的解析改在临时线程上做、调用线程不动，`clocale_user` 抛
+  `io_error`、线程不动。线程原在全局模式时不再保存、恢复它的名字：回到全局模式的线程跟随全局 locale。
 - Windows 上，复合 locale 名的 `LC_TIME` 若用了 `LC_CTYPE` 不接受的代码页（如
   `"LC_TIME=German_Germany.10001;…"`；真机上 10001、50220、52936、55000、57006 等），`timeio<char>`
   不再按 `LC_CTYPE` 的代码页窄化月名、星期名与格式串。UCRT 不报 `LC_TIME` 的代码页，后端借
@@ -866,6 +879,28 @@ have no release line of their own.
   those of the 887 to 943 locales of Server 2022 and 2025 and of their alternate sorts, as
   BCP-47 names and as English and abbreviated "language_country" ones, with or without a code
   page, and the names the CRT reads them back as, are all taken as before.
+- On Windows, the name `clocale_wrapper` keeps switches any thread to the same locale. The UCRT
+  remembers, per thread, the last name it parsed and the name it read back for it, and takes
+  either again without parsing; the backend kept the name the CRT read back and checked it in
+  the same thread, which that memory fooled. On Windows, wrappers built from `"English_SHN"`,
+  `"Dutch_BES"` (read back with a comma), `"ZZZ_NGA"` (`"Edo_Nigeria.1252"`) and `"ZZZ_TZA"`
+  could not be copied or used by `clocale_user` in another thread (`io_error`), nor rebuilt from
+  their `ctype_name()`; `"ZZZ_TGO"` (Ewe, Togo) reads back as `"Ewe_Togo.utf8"`, which another
+  thread parses into another locale with English data, so copies and `clocale_user` switched to
+  that one without a word. A wrapper built from `""` with en-SH as the user's default was the
+  same. Construction now makes the CRT forget before handing a candidate back, and checks that
+  the locale is the same (each category's NLS name and code page), trying the CRT's name, the
+  name given and a BCP-47 spelling (`"en-SH"`, `"asa.utf8"`) in turn; if none does, it throws
+  `io_error`. `ctype_name()` is picked the same way, of the shapes this class takes only (on
+  Wine, `"ZZZ_MMR"`'s `"_Myanmar (Burma).936"` is no longer reported). A thread in per-thread
+  mode in such a locale got `std::bad_alloc` from building any wrapper, its locale changed all
+  the same, and was left on a `clocale_user`'s locale when that ended. Now, when the calling
+  thread is in per-thread mode, a thread started for the purpose first makes sure it can be put
+  back, by its name or else by a BCP-47 spelling (which it reports as its name from then on), the
+  last few answers kept per thread (so not to be done while holding the loader lock); if it
+  cannot be, construction, copying and the parsing of `""` are done on that other thread, the
+  calling thread left alone, and `clocale_user` throws `io_error`, the thread left alone. A thread in global mode no
+  longer has its name saved and put back: back in global mode it follows the global locale.
 - On Windows, when a composite locale name gives `LC_TIME` a code page that `LC_CTYPE` refuses
   (`"LC_TIME=German_Germany.10001;…"`; on Windows 10001, 50220, 52936, 55000, 57006 and others),
   `timeio<char>` no longer narrows month and day names and formats with `LC_CTYPE`'s code page.
