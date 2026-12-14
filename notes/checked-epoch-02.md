@@ -1647,14 +1647,15 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 
 六名审查员分文件并行，方法同第五、六轮（简报要点见本清单末「方法提示」），代号接着第六轮往下排（M–R）。确认问题 2 条、存疑 7 条
 （R-S3 处理时并入问题 1，余 6 条）。报告（仓库根目录 `issues.md`）与各审查员记录、探针（`.review/`）随处理逐项并入本节；目前已并入
-问题 1（R-1，条目 121），其余各项仍在 `issues.md`。本轮新产生的待办已先写进本清单末「本清单未覆盖的范围」，标「（七）」。
+问题 1（R-1，条目 121）与问题 2（P-1，条目 122），其余各项仍在 `issues.md`。本轮新产生的待办已先写进本清单末「本清单未覆盖的范围」，
+标「（七）」。
 
 | 代号 | 文件 | 结果 |
 |---|---|---|
 | M | `lru_cache.h`、`copyable_atomic.h` | 确认 0、存疑 2 |
 | N | `stamp_input_iterator.h` | 确认 0、存疑 0 |
 | O | `prefix_tree.h` | 确认 0、存疑 0 |
-| P | `clocale_wrapper.h` + `platform/{,posix/,windows/}{clocale,env}_backend.h` | 确认 1（问题 2）、存疑 0 |
+| P | `clocale_wrapper.h` + `platform/{,posix/,windows/}{clocale,env}_backend.h` | 确认 1（问题 2，条目 122）、存疑 0 |
 | Q | `copyable_mutex.h` + `platform/{,posix/,windows/}fork_backend.h` | 确认 0、存疑 2 |
 | R | `sing_temp.h`、`metafunctions.h`、`defs.h`、`iochannel_defs.h`、`iov2_export.h` | 确认 1（问题 1，条目 121）、存疑 3（R-S3 并入条目 121） |
 
@@ -1681,12 +1682,43 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
        （并发首次构造，本就在 init 的 @warning 之外）原为空引用，现在也落到 abort。init 的类说明加一条 @warning 写明限制。
      - 用例 `SingTempDeathTest.AnInitMadeInTheSingletonsDestructorEndsTheProcess`、`…ConstructorEndsTheProcess`：子进程装 SIGABRT 处理函数，
        先打印 `sing_temp test: abort` 再 exec `false`（照 `191c05d9`，valgrind 不对 exec 结束的子进程做泄漏检查），把本库的 abort 与别的
-       崩溃区分开。析构那条只在第一次 `~T()` 里经辅助函数建 init，修前不递归、二次析构后正常退出，即"failed to die"；构造那条只取
-       `&pin.get()`，修前非 UBSan 构建不崩溃。修前头文件上（g++ ASan/UBSan）两条都失败：析构那条 failed to die，构造那条子进程死于
+       崩溃区分开。析构那条只在第一次 `~T()` 里经辅助函数建 init，修前不递归、二次析构后正常退出，即"failed to die"；构造那条取了
+       `pin.get()` 即丢弃，修前非 UBSan 构建不崩溃（第一版把地址存进一个从不读取的静态量，clang 23 的 `-Wunused-but-set-global` 在
+       `-Werror` 下报错，`6e08cd38` 改正）。修前头文件上（g++ ASan/UBSan）两条都失败：析构那条 failed to die，构造那条子进程死于
        UBSan 报告、没有标记。
-     - 验证：gcc-release 构建 `test_common`、`test_common_sing_temp_modules` 编译通过（`-Werror`），`SingTemp*` 9 条通过；g++ ASan/UBSan
-       下 9 条通过；审查探针 `p3`、`p4` 在 g++、clang ASan/UBSan 下都在内层 `init()` 处 abort，无 sanitizer 报告。整树、clang-sanitizer、
-       valgrind 与 Windows 交给 PR 的 CI。
+     - 验证：gcc-release 整树编译通过（`-Werror`），`ctest -L common` 4 个测试程序通过；clang-sanitizer 下 `ctest -L common` 4 个测试程序
+       通过；valgrind（`--leak-check=full --trace-children=yes`）下 `SingTemp*` 9 条通过、无报告；clang-cl + xwin `/MT` + Wine 下
+       `test_common` 157 条通过，失败的只有已知的 4 条 Wine UTF-8 用例。审查探针 `p3`、`p4` 在 g++、clang ASan/UBSan 下都在内层 `init()`
+       处 abort，无 sanitizer 报告。
+122. **Windows：`clocale_settle` 以 `"en-US"` 冲缓存后只凭 `clocale_is` 认定候选，构造途中 CRT 分配失败时"构造成功"一个在别的线程切不过去、
+     也复制不了的 wrapper**（问题 2，P-1，`32a71a47`/条目 113 引入）：
+     - 条目 113 的 `clocale_settle`：`clocale_forget(LC_ALL)`（五类设成 `"en-US"`）冲缓存，交候选，以 `clocale_is(id, category)` 认定；
+       `id` 读自构造时的第一次设置。第一次设置中途 CRT 内部分配失败，某个类别的 NLS 名留空而名字与读回都正常（条目 72 那类），`id`
+       便是残缺的。目标名字含 `en-US` 类别（`"en-US"`，或复合名里某类别为 `en-US`）时，冲缓存设的 `"en-US"` 与候选同名，Wine 下的静态
+       UCRT 不重建该类别，残缺状态通过 `clocale_is`，构造成功；别的线程按名字建出完整的 locale，永远对不上 `id`，`clocale_switch_to`
+       恒 false，此后每次 `clocale_user`、每次复制都抛 `io_error`。条目 113 之前同样情形只是"locale 可能不完整"，wrapper 还能用。
+       mock UCRT 上另有一种触发（按条目 61 的部分设置建模）：没设上的类别停在冲缓存的 `en-US`，恰与目标一致，读回的复合名被存进
+       `all_read_back`；只在 mock 上成立。
+     - 为什么条目 113 没测出来：它的验证（Wine 下 `test_common`、逐名探针、真机 CI）都是正常路径，新加的 `clocale_settle`、`clocale_forget`
+       没做分配失败注入；条目 72–75 的注入针对更早的代码，113 之后没重跑。仓库的 `test/common/alloc_failure` 只替换全局 `operator new`，
+       碰不到 UCRT 内部的 `_malloc_base`，clocale 后端的失败路径在仓库里没有自动化覆盖（见「方法提示」）。
+     - 改法：冲缓存之后、交候选之前设 `"C"`（`if (!clocale_forget(LC_ALL) || _wsetlocale(LC_ALL, L"C") == nullptr) throw std::bad_alloc();`）。
+       `"C"` 不经名字缓存，冲缓存的效果不变；它不是任何候选的名字，候选必定重设每个类别，残缺的 `id` 被识破；设置中途失败而没设上的
+       类别停在 `"C"`，任何有名字的 locale 都不与它相同。`clocale_put_back` 第三步（BCP-47 替身，不比读回名）同形，交替身前也设 `"C"`。
+       `clocale_forget` 的其它调用点（本修复后的 `:327` 即 `clocale_put_back` 第二步、`:371`、`:583`、`:897`、`:1076`）没改：它们是否有
+       同样的盲点没有逐一分析，也没有针对性的注入，留作待办（见本清单末）。上面的注入探针会经过其中几处，没有打出问题。
+     - 审查探针（`.review/tmp/P/`）：Wine 11 真 UCRT（clang-cl + xwin `/MT`，自定义 `_malloc_base`/`_calloc_base`/`_realloc_base` 顶替
+       libucrt.lib 的同名目标文件，主线程第 n 次分配失败）`w_inject.cpp`；Linux 上原样编译真实后端的 mock UCRT（方法提示所述）`p2_inject.cpp`。
+     - 修前修后对照：
+       - Wine `w_inject`（构造成功而另一线程拷贝或切换失败即为坏点）：`en-US` 修前 `ok=132 thrown=17 broken=5`、修后 `ok=275 thrown=26
+         broken=0`；某类别为 `en-US`、LC_CTYPE 为 `German_Germany.1252` 的复合名修前 4 个坏点、修后 0（`ok=169 thrown=185`）；
+         `English_United States.1252` 修前修后都是 0（修后 `ok=535 thrown=165`）。
+       - mock `p2_inject`（7 个名字 × 4 种调用线程状态 × 逐点注入）：g++、clang ASan/UBSan 下修前 `ok=1979 threw=517 bad=20`、修后
+         `ok=2549 threw=583 wrong_success=0 silent_change=0 bad=0`，sanitizer 无报告。
+       - Wine `w_inject2`（调用线程 per-thread，构造、复制、守卫、`clocale_native_name` 逐点注入；自身 locale `Japanese_Japan.932`、
+         `ZZZ_MMR`、`English_SHN`，`main`/`other` 两种模式）：修后全部 `wrong=0 silent_change=0`。
+     - 验证：clang-cl + xwin `/MT` + Wine 下 `test_common` 157 条通过，失败的只有已知的 4 条 Wine UTF-8 用例。修法依赖的"同名不重建"只在
+       Wine 上见到；不论真机是否如此，设 `"C"` 之后候选必与当前名字不同，修法都成立。真机复核与是否把 mock 注入做成仓库用例见本清单末。
 
 ## 本清单未覆盖的范围
 
@@ -1772,7 +1804,12 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   三家标准库都在转换处 UB（clang UBSan 在 libstdc++、libc++ 内部报告），条目 107"这类键在 libc++、MSVC 上能用"对它不成立。
 - （七）存疑 M-S1 若走文档路线，可同时加一条死亡测试：`std::optional<tagged_value>` 替换为 `nullopt`，旧值副本在赋值中析构、调用缓存即终止。
 - （七）存疑 R-S1/O 的定性：MSVC STL 上 hash 在 rehash 中抛出时 `prefix_tree::add` 丢失此前的串（标准允许），是否在 `add` 的注释里写明待定。
-- （七）P-1 若只修 `clocale_settle`、不按首选方案一并处理 `clocale_put_back` 第三步（替身，`:332`，不比读回名），后者要单独看。
+- （七）条目 122 只改了 `clocale_settle` 与 `clocale_put_back` 第三步。`clocale_forget` 的其它调用点（条目 122 所列）之后若也是"交一个
+  可能与 `"en-US"` 同名的名字、再以某个 identity 认定"，就有同样的盲点；要逐一分析，并对每处做针对性的分配失败注入（Wine `/MT` 顶替
+  `_malloc_base`，mock UCRT 开 ASan）。另一种做法是让 `clocale_forget` 本身在设 `"en-US"` 后再设 `"C"`，一处覆盖全部，但要对全部调用点
+  重做注入。
+- （七）clocale 后端的分配失败路径在仓库里没有自动化用例（`test/common/alloc_failure` 只替换 `operator new`）。可把条目 122 的 mock UCRT
+  注入（Linux 上原样编译真实 Windows 后端，开 ASan/UBSan）做成仓库用例，让 Linux CI 每次跑；是否做待维护者定。
 - （七）未做、只记录：`-ffast-math`（`-ffinite-math-only`）下 `lru_cache` 的 `!(key == key)` 会被折叠为假，NaN 键不再被挡住（调用方违约，
   不在四类内）；`sing_temp` 在 Windows DLL + header-only 多模块下的行为（`iov2_export.h` 的 @warning 已把它排除在契约外）。
 - （七）Wine 自带的 builtin `ucrtbase.dll`（`/MD`）有 LC_ALL 读回名簿记错误与 EBCDIC 乱码，`ALongCompositeNameBuilds`、
@@ -1832,4 +1869,13 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   - 结果文件结构：范围与计划、确认问题（文件与行号、类型、描述、触发条件、为什么危险、修改方案（只给方案）、证据）、存疑、验证后确认
     无问题、待办线索处理情况、新产生的未完成方向、与笔记不符之处。
   - 协调人逐条复核确认问题（本机复跑探针），汇总成仓库根目录的 `issues.md`；处理时逐项移入本笔记，处理完删除。
+- （七）改动 `platform/windows/clocale_backend.h` 时，分配失败注入是必跑项，不能只跑正常路径（条目 122 就是条目 113 漏了这一步）：
+  - Wine `/MT` 真 UCRT：探针自己定义 `_malloc_base`、`_calloc_base`、`_realloc_base`（经 `HeapAlloc`/`HeapReAlloc`），顶替 libucrt.lib
+    的同名目标文件；线程局部计数，只让主线程（或只让其它线程）第 n 次分配失败，n 从 1 试到不再失败。构造成功的在另一线程拷贝并建
+    `clocale_user`，调用线程处于 per-thread 模式时另查调用前后读回名与 identity 是否不变（未抛 `bad_alloc` 时必须不变）。
+  - mock UCRT（见上）：同样逐点注入，可开 ASan/UBSan；`_wsetlocale` 中途失败时按条目 61 只设上部分类别。
+  - 名字至少取 `en-US`、某类别为 `en-US` 的复合名、`English_United States.1252`、`""`；调用线程的自身 locale 至少取能按原名恢复的
+    （`Japanese_Japan.932`）与恢复不了的（Wine 上的 `ZZZ_MMR`）。
+- （七）只用 gcc 编过不够：clang 23 的 `-Wunused-but-set-global` 等警告在 `-Werror` 下是错误（条目 121 的第一版用例即如此），提交前至少再
+  用 clang 或 clang-cl 编一次改到的测试。
 - 审查的中间产物放在不受版本控制的 `.review/`，一轮处理完即并入本笔记并删除；下一轮的探针按各条目与本节的描述重写。
