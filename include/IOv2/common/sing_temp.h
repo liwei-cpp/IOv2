@@ -175,6 +175,10 @@ public:
      *          模式下不要自行构造这些类型的 init 对象。
      * @warning 计数从 0 起、真正构造单例的那一次假定没有并发：惯用的 inline init 对象在
      *          静态初始化期间完成它。
+     * @warning 不支持在单例自身的构造与析构中使用它：`T` 的构造函数，以及未登记退出钩子时
+     *          `T` 的析构函数，其调用链里（直接或经别的函数）不得构造 `T::init`，否则进程
+     *          以 `std::abort()` 终止。前者此时尚无单例可给；后者的单例正在被析构，内层
+     *          init 析构时会再析构一次。登记了钩子时，钩子里构造 init 不受此限。
      * @warning 如果派生类定义了在构造期间使用的静态成员，它们必须在 init 对象
      *          之前初始化。使用 `inline static` 可以确保这一点。
      * @endif
@@ -201,6 +205,13 @@ public:
      * @warning The construction that starts the count from zero, the one that builds the
      *          singleton, is assumed not to race: the idiomatic inline init object does it
      *          during static initialization.
+     * @warning The singleton cannot be used in its own construction and destruction: no
+     *          `T::init` may be constructed from `T`'s constructor, nor, when no exit hook
+     *          is registered, from `T`'s destructor, directly or through other functions;
+     *          the process ends with `std::abort()` if one is. In the first there is no
+     *          singleton to give yet; in the second the singleton is being destroyed, and
+     *          the nested init would destroy it again as it goes. An init made in an exit
+     *          hook is not affected.
      * @warning If the derived class defines static members used during construction,
      *          they must be initialized BEFORE the init object. Use `inline static`
      *          to ensure this.
@@ -216,8 +227,21 @@ public:
 
             // Only the first init constructs. A singleton with an exit hook stays alive, so
             // an init that comes after the count fell to 0 finds it and does not rebuild it.
-            if (sing_temp::s_init_count.fetch_add(1) != 0 || sing_temp::s_instance != nullptr)
+            //
+            // An init made inside T() or inside the ~T() an init runs is not supported, and
+            // ends the process here rather than in a null reference or a double destruction
+            // further on. The state tells both apart from every allowed case: in T() the
+            // count is not 0 yet there is no singleton; in ~T() the count is 0, there is no
+            // hook, and the singleton is still there, as it is set to null only after ~T().
+            const std::size_t before = sing_temp::s_init_count.fetch_add(1);
+            if (sing_temp::s_instance != nullptr)
+            {
+                if (before == 0 && sing_temp::s_exit_hook == nullptr)
+                    std::abort();
                 return;
+            }
+            if (before != 0)
+                std::abort();
             try {
                 // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
                 sing_temp::s_instance = ::new (sing_temp::storage()) T();
