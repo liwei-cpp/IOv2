@@ -1646,18 +1646,19 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 ## 第七轮（2026-12-13，基于 `e7f53943`）：`common/`
 
 六名审查员分文件并行，方法同第五、六轮（简报要点见本清单末「方法提示」），代号接着第六轮往下排（M–R）。确认问题 2 条、存疑 7 条
-（R-S3 处理时并入问题 1，余 6 条）。报告（仓库根目录 `issues.md`）与各审查员记录、探针（`.review/`）随处理逐项并入本节；目前已并入
-问题 1（R-1，条目 121）与问题 2（P-1，条目 122），其余各项仍在 `issues.md`。本轮新产生的待办已先写进本清单末「本清单未覆盖的范围」，
-标「（七）」。
+（R-S3 处理时并入问题 1，余 6 条）。报告（仓库根目录 `issues.md`）与各审查员记录、探针（`.review/`）随处理逐项并入本节：问题 1（R-1）
+为条目 121，问题 2（P-1）为条目 122，其余 6 条存疑（M-S1、M-S2、Q-S1、Q-S2、R-S1、R-S2）合并为条目 123，确认无误的见条目 124–129。报告、审查员记录与探针都已并入，
+`issues.md` 与 `.review/` 已于 2026-12-14 删除（条目中引用的 `.review/tmp/…` 探针随之不存）。本轮新产生的
+待办已先写进本清单末「本清单未覆盖的范围」，标「（七）」。
 
 | 代号 | 文件 | 结果 |
 |---|---|---|
-| M | `lru_cache.h`、`copyable_atomic.h` | 确认 0、存疑 2 |
+| M | `lru_cache.h`、`copyable_atomic.h` | 确认 0、存疑 2（条目 123） |
 | N | `stamp_input_iterator.h` | 确认 0、存疑 0 |
 | O | `prefix_tree.h` | 确认 0、存疑 0 |
 | P | `clocale_wrapper.h` + `platform/{,posix/,windows/}{clocale,env}_backend.h` | 确认 1（问题 2，条目 122）、存疑 0 |
-| Q | `copyable_mutex.h` + `platform/{,posix/,windows/}fork_backend.h` | 确认 0、存疑 2 |
-| R | `sing_temp.h`、`metafunctions.h`、`defs.h`、`iochannel_defs.h`、`iov2_export.h` | 确认 1（问题 1，条目 121）、存疑 3（R-S3 并入条目 121） |
+| Q | `copyable_mutex.h` + `platform/{,posix/,windows/}fork_backend.h` | 确认 0、存疑 2（条目 123，只改文档） |
+| R | `sing_temp.h`、`metafunctions.h`、`defs.h`、`iochannel_defs.h`、`iov2_export.h` | 确认 1（问题 1，条目 121）、存疑 3（R-S3 并入条目 121，R-S1、R-S2 为条目 123） |
 
 ### 已修复
 
@@ -1684,7 +1685,7 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
        先打印 `sing_temp test: abort` 再 exec `false`（照 `191c05d9`，valgrind 不对 exec 结束的子进程做泄漏检查），把本库的 abort 与别的
        崩溃区分开。析构那条只在第一次 `~T()` 里经辅助函数建 init，修前不递归、二次析构后正常退出，即"failed to die"；构造那条取了
        `pin.get()` 即丢弃，修前非 UBSan 构建不崩溃（第一版把地址存进一个从不读取的静态量，clang 23 的 `-Wunused-but-set-global` 在
-       `-Werror` 下报错，`6e08cd38` 改正）。修前头文件上（g++ ASan/UBSan）两条都失败：析构那条 failed to die，构造那条子进程死于
+       `-Werror` 下报错，`7fe93881` 改正）。修前头文件上（g++ ASan/UBSan）两条都失败：析构那条 failed to die，构造那条子进程死于
        UBSan 报告、没有标记。
      - 验证：gcc-release 整树编译通过（`-Werror`），`ctest -L common` 4 个测试程序通过；clang-sanitizer 下 `ctest -L common` 4 个测试程序
        通过；valgrind（`--leak-check=full --trace-children=yes`）下 `SingTemp*` 9 条通过、无报告；clang-cl + xwin `/MT` + Wine 下
@@ -1719,6 +1720,139 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
          `ZZZ_MMR`、`English_SHN`，`main`/`other` 两种模式）：修后全部 `wrong=0 silent_change=0`。
      - 验证：clang-cl + xwin `/MT` + Wine 下 `test_common` 157 条通过，失败的只有已知的 4 条 Wine UTF-8 用例。修法依赖的"同名不重建"只在
        Wine 上见到；不论真机是否如此，设 `"C"` 之后候选必与当前名字不同，修法都成立。真机复核与是否把 mock 注入做成仓库用例见本清单末。
+123. **`unordered_key` 收紧为哈希与 `==` 都 `noexcept`、结果就是 `size_t` 与 `bool`；`lru_cache` 删去为可抛哈希做的回滚清空，注明供库内部
+     使用**（存疑 M-S2、R-S1、R-S2 合并处理，连同 M-S1、Q-S1、Q-S2 的文档）：
+     - M-S2：MSVC STL 上 Capacity 大于 65536 的缓存，rehash 中哈希或比较抛出时 `_Forced_rehash` 的 `_Clear_guard` 清空整张表，
+       `roll_back_insert` 跟着清空链表，被清掉的旧项在缓存仍忙时析构，它们对缓存的调用全被拒绝（审查探针 `.review/tmp/M/p4_msvc_clear_reentry.cpp`，
+       Wine 上 `refused=8`）。调研时验证过把它们 splice 进 `evicted` 推迟析构的改法（Wine 上 `refused=8` → 0），代价是 MSVC 上每次插入
+       多一次哨兵分配，且仍要为 MSVC 写专属用例。
+     - R-S1：同一 `_Clear_guard` 让 `prefix_tree::add` 在用户 `CharT` 的哈希于 rehash 中抛出时清空整层子节点，此前加入的串丢失
+       （`.review/tmp/R/p1_key_vs_stl.cpp`，Wine 上 401 次注入 8 次丢串）。
+     - R-S2：概念比 Cpp17Hash 宽。哈希返回浮点时，三家标准库把越界值转成 `size_t` 都是未定义行为（clang UBSan 在 libstdc++
+       `hashtable_policy.h:1102`、libc++ `unordered_map:658` 报出），推翻了条目 107"这类键在 libc++、MSVC 上能用"的理由；隐式转换会抛的
+       结果在 libstdc++ 上经 `prefix_tree` 同样终止进程，条目 97 只记了 `lru_cache`。
+     - 定性：维护者决定不再为可抛的哈希、`==` 做任何补救，改为在概念上要求它们 `noexcept`、结果分别就是 `std::size_t` 与 `bool`
+       （`{ h(a) } noexcept -> std::same_as<std::size_t>`，`h` 为 `const std::hash<T>&`；`{ a == b } noexcept -> std::same_as<bool>`）。
+       理由：`lru_cache` 只在库内部使用（`ori_facet_buf.h` 的两个缓存，键为 `std::string` 与 `detail::msg_key`，哈希 `noexcept`、`==` 默认），
+       `prefix_tree` 只用于字符类型，收紧对库内无影响；而条目 97、105、106、107 与本轮 M-S2、R-S1、R-S2 一再说明，靠猜标准库在扩容时
+       求值哪个表达式来决定预留或回滚，总有猜漏的键。收紧后 rehash 里没有能抛的用户代码，三家标准库的扩容只剩分配可能失败，且都在改动
+       之前分配。条目 97、107 两度不收紧的决定（不比标准容器更严）就此推翻：哈希返回整数而非 `size_t` 的键也不再接受。
+     - `lru_cache` 的改动：`roll_back_insert` 只剩撤下新项一步，内联进 `try_put`、`put` 的 `catch`；`try_put` @note 里 MSVC 清空的例外
+       删去；`reserve_while_empty` 保留（预留不比扩到满时多占桶，且省去扩容时对每个键重新求哈希），注释改写为不再关乎正确性；
+       `evict_lru` 注释改为只有 `evicted` 的构造可能抛出。类说明写明供库内部使用，哈希或 `==` 里调用缓存时拒绝的异常逃出 `noexcept`、
+       进程终止。`prefix_tree` 只改 `@tparam CharT`；R-S1 不再可能发生，`add` 的注释不用补。
+     - M-S1（只改文档并加用例）：值没有自己的移动操作时，`put` 替换中"移出"旧值只是拷贝，项里仍留着完整的旧值，若赋值在内部析构它
+       （`std::optional` 赋 `nullopt`、`std::variant` 换备选项、copy-and-swap）而析构调用缓存，调用被拒绝、异常逃出析构函数、进程终止
+       （`.review/tmp/M/p1_replace_wrapper.cpp`）。缓存分不出这样的值，类说明的 @note 写明值的移动须带走资源。用例
+       `LruCacheBusyDeathTest.ACopyOnlyValueCallingTheCacheAsItIsReplacedEndsTheProcess`（`std::optional<tagged_value>` 换成 `nullopt`）把现状钉住。
+     - Q-S1（只改文档）：经 glibc `dlmopen` 载入另一链接命名空间的模块，fork 回调登记在那个命名空间的 libc，宿主 fork 不执行，该模块里的
+       `copyable_mutex` 在子进程里与裸用 `TMutex` 相同（`.review/tmp/Q/p1_pin/`，`dlmopen` 时 `child gen=0`、子进程卡住）。`copyable_mutex`
+       类说明里与"登记失败""绕过回调的 fork"写在一起。
+     - Q-S2（只改文档）：`a0947e8e` 之后 header-only 程序 `-static` 链接时 glibc 链接器对 `pin_image_of` 里的 `dlopen` 告警，
+       `-Wl,--fatal-warnings` 即失败。在 fedora 容器（glibc-static）里用 g++、clang++ 复现：告警 1 条、加 `--fatal-warnings` 时 rc=1，程序运行
+       正确（`child_ok=1`）。静态程序只有主程序、`l_name` 为空，运行时从不调用 `dlopen`。收窄到 `__PIC__ && !__PIE__` 会让 i386 上不带
+       `-fPIC` 的共享库失去钉住，不采用；`pin_image_of` 的说明与 CHANGELOG 写明告警可忽略。
+     - 第七轮「与笔记不符之处」里要改头文件的两处一并改了（只改注释）：`lru_cache` 类说明说调用期间移动缓存、缓存析构期间项调用缓存都
+       "进程终止"，实测自移动赋值先判 `this == &val` 返回、什么也不改，析构期间项的调用抛 `logic_error`、在析构函数里接住就不终止，
+       改为照实写；`pin_image_of` 与 CHANGELOG 把"`dlclose` 不等待进行中的 fork"写成 glibc 的一般行为，改为 2.36 起（Q 在容器里
+       实测 2.31、2.35 上 0/5 崩溃，2.36、2.44 上 5/5）。
+     - 用例：`test_lru_cache.cpp` 删去哈希、`==`、结果转换可抛的六种键及依赖它们的 11 条用例（rehash 不丢键、满时比较抛出回滚、大缓存
+       rehash 清空后一致、哈希里调用缓存被拒绝），改为 `static_assert` 排除五种键（哈希可抛、`==` 可抛、`==` 结果非 `bool`、哈希结果为
+       可转换的类类型、哈希返回 `double`）；新增 `ACopyThrowingWhileFullKeepsTheCapacity`（满时键的拷贝逐次抛出）、
+       `LruCacheBusyDeathTest.ACallFromTheHashEndsTheProcess` 与上面 M-S1 那条；大容量用例改用 `int` 键。
+     - CHANGELOG：「变更」记为源代码不兼容。
+     - 验证（只编实例化 `lru_cache`、`prefix_tree` 的目标，其余改动只是注释）：gcc-release 的 `test_common` 140 条、`test_facet_timeio`
+       130 条、`test_locale` 全部通过（`-Werror`）；`src/iov2_objects.cpp` 在 g++、clang++ 下 `-fsyntax-only -Werror` 通过；clang-sanitizer
+       与 valgrind 下 `LruCache*:PrefixTree*` 55 条通过、无报告；clang-cl + xwin `/MT` + Wine 下三个目标编过，`test_common` 149 条通过、
+       失败的只有已知的 4 条 Wine UTF-8 用例，`test_facet_timeio`、`test_locale` 的失败（28、63 条：`.UTF-8` locale 建不起来、Wine 的
+       `__std_tzdb_*` 是桩）与 main 的头文件编出的程序逐条相同。
+
+### 确认无误
+
+以下行号以 `e7f53943` 为准；"三库"同第五轮，"四套工具链"为 g++、clang、clang + libc++ 23.1.6（都开 ASan/UBSan）与 clang-cl + MSVC STL
+（Wine）。可抛哈希、`==` 的键在条目 123 之后已不满足 `unordered_key`，下面涉及它们的几项只作当时的记录。
+
+124. `sing_temp`、`metafunctions`、`defs`、`iochannel_defs`、`iov2_export`（R，探针在 `.review/tmp/R/`）：
+     - `IOV2_HAS_CHRONO_TZDB`（`defs.h:83–103`）与 `locate_zone` 实际能否使用一致：libstdc++ 新、旧 ABI，libc++ 加与不加
+       `-fexperimental-library`（`p5_tzdb.cpp`）。
+     - `iov2_export.h`：`a0947e8e` 只改了注释，宏分支与条目 120 的实测一致。`iochannel_defs.h` 未变，条目 24、80 仍成立。
+     - `sing_temp` 的过度对齐：`alignas(4096)` 的 `T` 在四种构建上都按 4096 对齐（`p7_overaligned.cpp`）。
+     - `==` 会抛的键：三库上 `unordered_map`、`lru_cache`、`prefix_tree` 的插入、查找都把异常交出，表不乱；MSVC 唯一的 terminate 路径
+       是 `erase(key)`，库内不按键删除。libc++ 23.1.6 不依赖哈希或 `==` 是否 noexcept，三类键都不丢数据。
+125. `prefix_tree`（O，探针在 `.review/tmp/O/`）：
+     - 可抛键的异常安全（`p1_keys.cpp`）：7 种键（哈希、`==`、explicit 或隐式转 `size_t`、`==` 结果转 `bool`、拷贝、哈希与 `==` 都可抛）
+       在三库上逐次注入，跑 `add`（含 rehash）、`max_match`、移动、自移动、swap：异常都正常交出，ASan/UBSan/LSan 与 CRT 泄漏检查无
+       报告，移动类操作不调用用户代码。例外是隐式转 `size_t` 可抛的键在 libstdc++ 上 terminate（`prefix_tree.h:290` →
+       `hashtable.h:815–817`），与条目 97 同源，并入 R-S2（条目 123）。
+     - `%Z` → `max_match` 的路径真跑出来了（`p2_zone.cpp`）：char、wchar_t 共 32 个输入，libstdc++ 与 libc++ 输出逐字相同；clang 源码
+       覆盖率证明执行了 channel 版的 `max_match`，包括 ASCII 守卫与压回循环 `:499`。
+     - 边界（`p4_edges.cpp`）：960 例覆盖空键、最长匹配边界、输入在键中间或恰在键尾结束、自移动，5 种迭代器，三库 `bad=0`；两个突变
+       作阳性对照得 `bad=146`、`bad=44`；协调人 g++ ASan/UBSan 复跑 `cases=960 bad=0`。
+     - 条目 100 中只靠读码的结论（`p3_reason.cpp`）：值拷贝在 `out = node_ptr->val` 抛出时输入停在当前字符；树移动后指向根值的指针
+       留在源对象，指向子节点值的随节点转移；向量构造的上界对 64、128 位 `TValue` 都不误报。noexcept 特征（`p5_traits.cpp`）与
+       `:95` 的注释一致。
+126. `stamp_input_iterator`（N，探针在 `.review/tmp/N/`）：
+     - `3ca68bca`（与哨兵比较改为成员）无回归（`p1_cmp.cpp`，16 个 CASE 各自编译）：四种写法 `it==s`、`s==it`、`it!=s`、`s!=it`；
+       哨兵为另一种 stamp、能转成 stamp 的类型、stamp 的派生类、`stamp<stamp<…>>`、自带无约束模板 `==` 的哨兵、被包装者同时有成员
+       `==`/`!=`（P2468 配对）；放进 `optional`、`pair`、`tuple`、`variant`、`basic_const_iterator`、`move_iterator`、
+       `reverse_iterator`、`common_iterator`、`ranges::subrange`/`find`/`distance`，三个特化都测。四套工具链 `bad=0`；8 个 CASE 修前
+       编译失败、修后通过。唯一不通过的 stamp 在左的 `W == optional<W>`：clang 系报二义、g++ 编过，标准库的 `basic_const_iterator`
+       在 clang 上完全一样（`p1b_bci.cpp -DLEFT`），是编译器在 CWG 1391 偏序上的分歧。
+     - 条目 59、81，放回途中分配失败（`p2_rollback_oom.cpp`）：`rollback()`、`--`、`++` 逐次注入，四套工具链 `bad=0`；"先出记录再
+       压回"的突变得 16 处 BAD；协调人复跑 `throws: rollback=8 --=8 ++=170 bad=0`。
+     - 条目 58，回退后撤回 eof 报告（`p4_timeio.cpp`），经 `timeio::get` 的 `%EY`：输入 `"TE"` 时纪元格式全失败，通道原样剩 `"TE"`，
+       `saw_eof` 为假；双向 stamp 配原始末尾迭代器、配 `counted_iterator` + `default_sentinel` 都对；单趟可后退迭代器的停点与多趟一致。
+     - 条目 60：逐个 `--` 连退全部 63 步通过。条目 96，移动的 noexcept 与强保证（`p5_move.cpp`）：四套工具链 `bad=0`。
+127. `lru_cache`、`copyable_atomic`（M，探针在 `.review/tmp/M/`）：
+     - `edcc764b` 的重入守卫（`p2_busy_fuzz.cpp`）：在哈希、`==`、键和值的拷贝、移动、赋值各处随机回调缓存，115 万到 128 万次；被拒的
+       调用都是抛异常、什么也不改，外层结果与参照 LRU 模型逐项一致，`m_busy` 不残留；四套工具链 ASan/UBSan 干净。
+     - 类说明列出的终止路径全部实测会终止（`p3_terminate_paths.cpp`）；条目 108 只靠推理的"链表里那份键在守卫复位后析构，重入安全"
+       实测成立。
+     - 条目 107"容量 ≤ 2^16 预留后不再 rehash"（`p5_capscan.cpp`）：100 多个容量，三库成立；65537 作阳性对照确实扩容。
+     - `edcc764b` 改写的替换、插入分支：故障注入叠加值析构时的重入，`bad=0`，守卫期间析构的只有被回滚的新项（`p6_fault_fuzz.cpp`、
+       `p6b_classify.cpp`）。条目 106–108 的用例做成单文件 `p7_r106_108.cpp`：clang-cl `/MT`、`/MD` 在 Wine 上 PASS，修前
+       （`edcc764b^`）g++ 上 4 条失败。
+     - `copyable_atomic.h` 自 `fc7edb4a` 未改，条目 102 仍成立。
+128. `clocale_wrapper` 与 env/clocale 后端（P，探针在 `.review/tmp/P/`）：
+     - `32a71a47`、`0456727f` 的新路径（mock UCRT 原样编译真实后端）：`run_untouched`/自建线程、守卫恢复、8 项答案缓存的淘汰、缩写写法
+       逐条走过，`bad=0`，ASan/UBSan/LSan 干净。
+     - 条目 72–75：Wine `/MT` 真 UCRT 上注入复跑，per-thread 调用线程与工作移到自建线程两种情形 `wrong=0 silent_change=0`。
+     - 条目 116 在 Wine 上的枚举：1184 个 locale 建成 101 个，`ctype_name()` 全为 ASCII，三种线程里交回得同一 LC_CTYPE，`bad=0`；另 5 个
+       非 ANSI 代码页因缩写为通用 `ZZZ` 或解析为中性名被拒，属文档写明的拒绝。
+     - Wine `/MD`（builtin ucrtbase）跑 `test_clocale_wrapper`：条目 113、114、116 的用例全部通过；另 5 条失败（`AnEbcdicCodePageIsNamedInAscii`
+       退出码 3）属 builtin ucrtbase 与真 UCRT 的差异。
+129. `copyable_mutex` 与 fork 后端（Q，探针在 `.review/tmp/Q/`）：
+     - 条目 91 在 libc++ 23.1.6 上的修前修后对照：只把析构改回 `= default` 的副本在 `ALockTheChildDestroysWithoutTakingItDoesNotBlock`
+       `:440` 失败两处（`shared_mutex`、`timed_mutex`）；修后 18 条全过，plain 与 ASan/UBSan 相同；仓库整树按 libc++ 构建
+       `ctest -L common` 4/4。
+     - K-1（条目 110）在各版本 glibc 上（修前头文件的压力探针，容器）：2.31、2.35 0/5 崩溃（`dlclose` 与 fork 串行化），2.36 与 2.44
+       5/5；修后各版本 0/5。钉住在旧 glibc 上不必要但无害；2.31 上漏 `-ldl` 在链接期报错。
+     - 条目 95 的探针重写（`mark_probe.cpp`、`plugin.cpp` + `unload_host.cpp`）：x86_64 的 fedora、alpine 容器里 g++/clang × PIE、
+       非 PIE、`-static`、`-static-pie`、gold、lld、ASan 全部 `PASS mark=page`；插件四种配置 `kids_ok=50`、`unloaded=0`；"接受却不
+       清零"的突变得 `FAIL fails=3`。
+     - COPY 重定位后的 64 KiB 对齐：x86_64 上 bfd、gold、lld 都保住，`MADV_WIPEONFORK` 成功；aarch64 clang + lld 交叉链接（未运行）
+       非 PIE 产生 `R_AARCH64_COPY`、地址 64 KiB 对齐，PIE 走 GOT。对齐保不住也只退回比较进程号。
+     - 钉住的模块就是回调所在的模块：`LD_PRELOAD` 插桩 `__register_atfork`，21 种情形（`-fvisibility-inlines-hidden`、`-Bsymbolic`、
+       宿主 `-rdynamic`、依赖库先初始化、`LD_PRELOAD`、`dlmopen`）全部 `INVARIANT-OK`。
+     - `forking` 不下溢（条目 44 的前提，此前只是推理）：glibc 2.44、2.36 上约 2000 次 fork 与 4000 次登记交错，prepare 与 parent
+       回调次数始终相等。条目 71 的 PID 命名空间用例在本机真跑（未跳过），libc++ 下也通过。musl 构建不引用 `dlopen`。
+
+### 与旧条目的出入
+
+- 「本清单未覆盖的范围」里为 libc++ CI 作业拟的命令：`cmake -S .` 配出的是库工程，应为 `-S test`；「方法提示」里的 libc++ 封装整树
+  构建时撞上 `-Werror`，要加 `-Wno-unused-command-line-argument`（Q；该项已在本清单末改正）。
+- 条目 110 与 `posix/fork_backend.h` 的注释把"`dlclose` 不等待进行中的 fork"写成 glibc 的一般行为，实测只自 2.36 起（2.31、2.35
+  串行化）；注释已由条目 123 改正。公开检索指向 BZ#24595/27054 在 2022-05 的修复，提交号未读到（Q）。
+- 条目 115 的四处行号、第六轮「与旧条目的出入」里的 `clocale_enter_thread_mode :160` 已失效，条目 114 的候选数（三个）现为四个（条目
+  116 加了缩写）。`e7f53943` 上的行号见审查员 P 的记录第 7 节（P）。
+- 条目 94、97、99 引用的 `lru_cache.h:307`、`:343` 已失效，`reserve_limit` 在 `e7f53943` 是 `:392`。类说明两处字面出入（调用期间的
+  自移动赋值不终止；缓存析构期间项在 try/catch 里调用缓存不终止）已由条目 123 照实改写（M）。
+- 条目 59 说 `rollback()` 放回途中抛出"只读码"，其实第四轮条目 81 已做过注入。`e7f53943` 上三处成员 `operator==` 在
+  `stamp_input_iterator.h:241`、`:398`、`:547`，ichannel 特化的 `default_sentinel_t` 构造在 `:485`（N）。笔记引用的 `prefix_tree.h`
+  行号与 `e7f53943` 全部一致（O）。
+- 条目 120 写 `/MT` 下的 `#error` 在 `iov2_export.h:210`；`e7f53943` 上 `#if` 在 `:211`、`#error` 在 `:212`。
+- `metafunctions.h` 不含 noexcept 谓词（条目 107 删除了 `lru_cache` 里的判断，`prefix_tree` 从未有过），第六轮待办里的"谓词对照"实际
+  对照的是概念允许的键与三库内部 trait 之间的缝；条目 123 收紧概念后这道缝已不存在。
 
 ## 本清单未覆盖的范围
 
@@ -1727,8 +1861,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 删除；第六轮真机核实见该轮同名小节，其探针还在分支 `probe/r6-realmachine`（删分支前以条目的描述为准）。第二轮、第三轮「未覆盖」
 小节里的旧项仍有效，第五轮对它们的推进见第五轮「真机核实」末项。
 
-第七轮（2026-12-13，基于 `e7f53943`，代号 M–R）新产生的方向放在各段末尾并标「（七）」；本轮对旧项的推进集中记在本节末
-「（七）本轮已推进的旧项」，处理第七轮报告（`issues.md`）时再并入各条目、删去已了结的旧项。
+第七轮（2026-12-13，基于 `e7f53943`，代号 M–R）新产生的方向放在各段末尾并标「（七）」；本轮对旧项的推进已并入各旧项，了结的已删去。
+第七轮的报告、审查员记录与探针都已并入第七轮各条目，`issues.md` 与 `.review/` 已于 2026-12-14 删除。
 
 **需真机**
 
@@ -1738,8 +1872,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   为空）作触发源仍未在真机上造过；条目 113 的修法不依赖名字形状，预期同样处理。
 - （六）条目 113 依赖 UCRT 未公开的行为：每线程只记一个名字、设另一个有名字的 locale 即冲掉。只在 Server 2022、2025（`windows-2022`、
   `windows-latest`）与 Wine 11 上验证；将来 UCRT 改了，最多退回条目 113 之前的表现。Windows 10/11 客户端、更早的 UCRT 未查。
-- 条目 95 的标记页：arm64 4K 页内核已在第六轮真机核实；16K/64K 页内核仍缺机器（Ampere/Graviton 的 64K 内核、Asahi 16K）。第六轮的探针
-  用仓库真头文件，重写时照此：
+- 条目 95 的标记页：arm64 4K 页内核已在第六轮真机核实；x86_64 的 fedora、alpine 容器各配置已在第七轮照下面的描述重写探针跑过（条目 129）；
+  16K/64K 页内核仍缺机器（Ampere/Graviton 的 64K 内核、Asahi 16K）。探针用仓库真头文件，再写时照此：
   - `mark_probe.cpp`：打印 `fork_mark_storage` 的 `/proc/self/maps` 行；另一线程持锁时 fork 三轮，早登记（构造函数优先级 101）的子进程
     回调读标记（应为 0，即内核已清零），第 3 轮在早登记回调里加被持有的锁，子进程、孙进程各加一次锁。末行打印
     `RESULT PASS|FAIL mark=page|none fails=N`。
@@ -1750,9 +1884,10 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   - 判定：主程序都应 `mark=page fails=0`，maps 行为匿名映射（偏移 0、设备 `00:00`、inode 0），早登记回调看到 0。`mark=none` 不是错误（退回
     比进程号），64K 页时 storage 恰好一页，大于 64K 的页应得 `mark=none`。`fails>0`，或 `mark=page` 而早登记回调看到非 0，才是问题。
     插件在条目 110 钉住之后 `unloaded=0` 是预期，`mark_made`、`anonymous`、`kids_ok` 应都是 50。
-- （六）arm64 上 64 KiB 对齐的 `fork_mark_storage` 经 libiov2.so 的 COPY 重定位进主程序后对齐能否保住（第六轮 K 只测了定义在主程序里的
-  情形；保不住则标记页 `madvise` 失败、退回比进程号，属降级）。
-- （六）条目 116 的缩写写法：真机上只试了 nb-NO（`.850`、ISCII）；其它英文名含非 ASCII 的 locale 未逐一枚举。
+- （六）arm64 上 64 KiB 对齐的 `fork_mark_storage` 经 libiov2.so 的 COPY 重定位进主程序后对齐能否保住（保不住则标记页 `madvise` 失败、
+  退回比进程号，属降级）。第七轮 x86_64 上 bfd、gold、lld 实测保住，aarch64 只做了 clang + lld 的交叉链接（条目 129），运行仍待真机。
+- （六）条目 116 的缩写写法：真机上只试了 nb-NO（`.850`、ISCII）。Wine 上第七轮已枚举 1184 个 locale，建成的 101 个 `bad=0`（条目 128）；
+  真机统计见下面（七）一项。
 - （六）条目 106–108 的用例在 MSVC STL 上只用 clang-cl + xwin `/MT` 在 Wine 下跑过；cl.exe 与 `/MD` 未跑，可与其它真机项同批。
 - （七）P-1（`clocale_settle` 以 `"en-US"` 冲缓存）的机理只在 Wine 11 的静态 UCRT 与 mock 上成立："候选与当前类别同名时 UCRT 不重建该类别、
   分配失败的类别 NLS 名留空"要上真机确认。探针做法：clang-cl/cl `/MT`，自己定义 `_malloc_base`、`_calloc_base`、`_realloc_base`
@@ -1765,10 +1900,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   属 CRT 行为，真机表现未查，是否补文档由维护者定。
 - （七）cl.exe 前端与 `/MD` 未跑的几组单文件探针（都在 Wine 下以 clang-cl 跑过），可与上面各项同批：
   - `stamp_input_iterator` 的哨兵比较 16 个 CASE（`3ca68bca`）：`/MT`、`/MD`、`/MTd` 各一次；`W == optional<W>` 在各编译器上本就分歧，只记录不判。
-  - 条目 106–108 与存疑 M-S1、M-S2 的单文件版（不依赖 googletest）。
-  - `prefix_tree` 的可抛键注入（7 种键 × `add`/`max_match`/移动/swap）交 `cl /fsanitize=address /MT`：本机 clang 不带 Windows 的 ASan
-    运行库，MSVC 上只做了 `/MTd` 的 CRT 泄漏检查。期望：hash 或 `==` 可抛的键有"丢串"的运行（标准允许的 `_Clear_guard`），
-    无 ASan 报告、无 `TERMINATE`。
+  - 条目 106–108 与存疑 M-S1 的单文件版（不依赖 googletest）。M-S2 与 `prefix_tree` 的可抛键注入随条目 123 失效：这样的键已不满足
+    `unordered_key`。
 - （七）条目 95、110 的 arm64 补充：aarch64 上 GNU ld、gold 与 g++ 在 PIE 下是否产生 COPY 重定位（第七轮只用 clang + lld 交叉链接看过：
   非 PIE 有 `R_AARCH64_COPY` 且 64 KiB 对齐，PIE 走 GOT），4.x 内核加载 PIE 时 `p_align` 不生效的情形。
 - （七）hppa 等以函数描述符表示函数指针的 glibc 架构上，`pin_image_of(&prepare)` 拿到的可能是 ld.so 管理的描述符地址而非模块内地址，
@@ -1776,8 +1909,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 
 **本机可做、未做**
 
-- CI 没有 Linux + libc++ 的作业：条目 91 的用例只在那种构建里对改前的代码失败。第六轮 K 用 libc++ 23 复现（修前 2 项失败、修后 18 条全过），
-  是否加作业待维护者决定。K 拟的命令（ubuntu-latest，未在 CI 上跑过；googletest 由工程 FetchContent 随 `CMAKE_CXX_FLAGS` 一起用 libc++ 编）：
+- CI 没有 Linux + libc++ 的作业：条目 91 的用例只在那种构建里对改前的代码失败。第六轮 K、第七轮 Q 用 libc++ 23 复现（修前 2 项失败、修后
+  18 条全过，条目 129），是否加作业待维护者决定。K 拟的命令（ubuntu-latest，未在 CI 上跑过；googletest 由工程 FetchContent 随 `CMAKE_CXX_FLAGS` 一起用 libc++ 编）：
   ```
   sudo apt-get update && sudo apt-get install -y clang libc++-dev libc++abi-dev cmake ninja-build
   cmake -S . -B build-libcxx -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ \
@@ -1785,25 +1918,15 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   cmake --build build-libcxx --target test_common test_common_fork_unload
   ctest --test-dir build-libcxx -L common --output-on-failure
   ```
-- （六）K-1（条目 110，已改为钉住）：glibc 上游对"atfork 回调执行期间 `dlclose` 不等待"是否有 bug 报告或修复未查，glibc 2.34 之前的实现
-  （钉住要 `-ldl`）未测。"接受 `MADV_WIPEONFORK` 却不清零"的沙箱仍未找到实例（gVisor 主干返回 EINVAL，Firecracker、Kata、WSL1 未查）。
-- （六）G 为条目 107 做的编译期对照（把 STL 判断 hash 是否抛出的谓词抄出来，与 STL 内部 trait 逐项比）可推广到 `prefix_tree`
-  （`prefix_tree.h:97` 也以 `unordered_key` 约束）等其它用 `unordered_key` 的地方，未做。
+- （六）K-1（条目 110，已改为钉住）：glibc 上游对"atfork 回调执行期间 `dlclose` 不等待"的修复提交号未读到（回补情况见下面（七）一项）。
+  第七轮已在容器里测 2.31、2.35、2.36（条目 129）。"接受 `MADV_WIPEONFORK` 却不清零"的沙箱仍未找到实例（gVisor 主干返回 EINVAL，Firecracker、Kata、WSL1 未查）。
 - （六）条目 113 的已知限制，属设计取舍，未做：per-thread 线程第一次遇到某个 locale 要起线程，持有加载器锁时会死锁（无公开 API 可检测，
-  只写进文档）。Wine 下 `/MD`（Wine 自己的 ucrtbase）跑条目 113 的用例未做。
+  只写进文档）。
 - （七）上面 libc++ 作业的命令有两处错：`cmake -S .` 配出的是库工程、没有测试目标，应为 `-S test`；「方法提示」里的 libc++ 封装整树构建时
   撞上 `-Werror`，要加 `-Wno-unused-command-line-argument`。第七轮 Q 照改后的做法在本机整树构建，`ctest -L common` 4/4 通过。
-- （七）存疑 Q-S2：`a0947e8e` 之后 header-only 程序 `-static` 链接多出 glibc 的 `dlopen` 告警（`-Wl,--fatal-warnings` 即失败）。若采用
-  收窄方案（只在 `__PIC__ && !__PIE__` 时钉住），i386 上不带 `-fPIC` 编的共享库不再被钉住，需先定这种库是否在支持范围内。
-- （七）存疑 Q-S1：经 `dlmopen` 载入的插件，其 fork 回调登记在另一命名空间的 libc，宿主 fork 不执行。只需补文档；补时可附第七轮的
-  `nsplug.cpp`/`nshost.cpp` 形状作用例（普通 `dlopen` 子进程 `gen=1`，`dlmopen` 子进程 `gen=0` 并卡住）。
 - （七）glibc 2.34、2.35 稳定分支对 BZ#27054 一类修复（fork 执行回调时不再持有登记表的锁）的回补：ubuntu 22.04 的 2.35 实测无窗口，
-  其它发行版未查；条目 110 的注释把"不等待进行中的 fork"写成 glibc 的一般行为，实测自 2.36 起才如此。具体上游提交号未读到
-  （sourceware 拒绝自动抓取）。
-- （七）存疑 R-S2：`unordered_key` 是否收紧为"经 `const std::hash<T>&` 调用、结果 `same_as<size_t>`"，待维护者定。新论据：hash 返回浮点时
-  三家标准库都在转换处 UB（clang UBSan 在 libstdc++、libc++ 内部报告），条目 107"这类键在 libc++、MSVC 上能用"对它不成立。
-- （七）存疑 M-S1 若走文档路线，可同时加一条死亡测试：`std::optional<tagged_value>` 替换为 `nullopt`，旧值副本在赋值中析构、调用缓存即终止。
-- （七）存疑 R-S1/O 的定性：MSVC STL 上 hash 在 rehash 中抛出时 `prefix_tree::add` 丢失此前的串（标准允许），是否在 `add` 的注释里写明待定。
+  其它发行版未查。具体上游提交号未读到（sourceware 拒绝自动抓取）。条目 110 的注释原把"不等待进行中的 fork"写成 glibc 的一般行为，
+  条目 123 已在 `pin_image_of` 的说明与 CHANGELOG 里改为"2.36 起；实测 2.31、2.35 不崩"；查到回补情况后按发行版细化。
 - （七）条目 122 只改了 `clocale_settle` 与 `clocale_put_back` 第三步。`clocale_forget` 的其它调用点（条目 122 所列）之后若也是"交一个
   可能与 `"en-US"` 同名的名字、再以某个 identity 认定"，就有同样的盲点；要逐一分析，并对每处做针对性的分配失败注入（Wine `/MT` 顶替
   `_malloc_base`，mock UCRT 开 ASan）。另一种做法是让 `clocale_forget` 本身在设 `"en-US"` 后再设 `"C"`，一处覆盖全部，但要对全部调用点
@@ -1814,16 +1937,6 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   不在四类内）；`sing_temp` 在 Windows DLL + header-only 多模块下的行为（`iov2_export.h` 的 @warning 已把它排除在契约外）。
 - （七）Wine 自带的 builtin `ucrtbase.dll`（`/MD`）有 LC_ALL 读回名簿记错误与 EBCDIC 乱码，`ALongCompositeNameBuilds`、
   `AnEbcdicCodePageIsNamedInAscii` 等 5 条用例在其下失败或退出，属环境问题；将来若在 Wine `/MD` 下跑 CI，需排除这几条。
-- （七）本轮已推进的旧项（并入时据此改写或删除上面对应各项）：
-  - 「G 的编译期对照推广到 `prefix_tree`」：已做，并推进到运行（R、O：4 类键 × `unordered_map`/`lru_cache`/`prefix_tree` × 三家标准库；
-    O：7 种可抛键的逐次注入）。`metafunctions.h` 一侧已无 noexcept 谓词可对照（条目 107 删除了判断），结论见第七轮报告的 R-S1、R-S2。
-  - 「Wine 下 `/MD` 跑条目 113 的用例」：已做，条目 113、114、116 的用例全部通过（另 5 条失败属 builtin ucrtbase 问题，见上）。
-  - 「K-1：glibc 2.34 之前未测」：已在容器里测 2.31、2.35、2.36（见上一项与第七轮报告）。"接受却不清零"的沙箱仍未找到实例。
-  - 「arm64 上 COPY 重定位后的 64 KiB 对齐」：x86_64 上 bfd、gold、lld 实测保住；aarch64 只做了 clang + lld 的交叉链接，运行仍待真机。
-  - 「条目 95 的标记页」：第七轮按上面的描述重写了探针，在 x86_64 的 fedora、alpine 容器里各配置全部 `PASS mark=page`，插件 `kids_ok=50`；
-    阳性对照（接受 `MADV_WIPEONFORK` 却不清零的突变）得 `FAIL fails=3`。16K/64K 页内核仍缺机器。
-  - 「条目 116 未逐一枚举」：Wine 上枚举 1184 个 locale，建成的 101 个 `bad=0`；真机统计见上。
-  - 「CI 没有 Linux + libc++ 的作业」：本机已用 libc++ 23.1.6 做修前修后对照（修前 `:440` 两处失败，修后 18 条全过）；加不加作业仍待维护者。
 
 **方法提示**
 
