@@ -328,9 +328,12 @@ inline clocale_put_back_by clocale_put_back(const std::wstring& name, const cloc
         return clocale_put_back_by::name;
     try
     {
+        // From "C", as in clocale_settle: the steps before leave the categories "en-US" or as
+        // name set them, and a category the stand-in names the same would not be set again.
         const std::wstring stand_in = clocale_bcp47_spelling(id, name, LC_ALL);
-        return !stand_in.empty() && set(stand_in.c_str(), false) ? clocale_put_back_by::stand_in
-                                                                 : clocale_put_back_by::none;
+        return !stand_in.empty() && _wsetlocale(LC_ALL, L"C") != nullptr && set(stand_in.c_str(), false)
+                   ? clocale_put_back_by::stand_in
+                   : clocale_put_back_by::none;
     }
     catch (...)   // std::bad_alloc building the spelling
     {
@@ -747,7 +750,15 @@ inline std::optional<clocale_settled> clocale_settle(int category, std::initiali
     {
         if (candidate.empty())
             continue;
-        if (!clocale_forget(LC_ALL))
+        // Then "C": it goes past the CRT's memory of names, so forgetting still holds, and it is
+        // no candidate's name. Forgetting leaves every category "en-US", and the static UCRT
+        // under Wine does not set again a category the candidate names "en-US" as well: one the
+        // first setting left without its data, for want of memory inside the CRT, stayed so and
+        // passed for id, which was read from it. A category a setting failing midway leaves
+        // alone stayed "en-US" too, and passed for an id whose category is "en-US". From "C"
+        // the candidate sets every category again, and one left alone is "C", which no locale
+        // with a name passes for.
+        if (!clocale_forget(LC_ALL) || _wsetlocale(LC_ALL, L"C") == nullptr)
             throw std::bad_alloc();
         const std::wstring name(candidate);
         if (_wsetlocale(category, name.c_str()) == nullptr)
