@@ -388,6 +388,9 @@ jobs:
       uses: codecov/codecov-action@v7
       with:
         files: coverage.info
+        # The portability jobs upload windows and macos; codecov.yml waits for all
+        # three before it reports the merged figure.
+        flags: linux
         # `files` adds to what the uploader finds on its own, it does not replace
         # it -- and what it finds here is every .gcno under build/gcc-coverage,
         # which its gcov plugin then turns into .gcov and uploads alongside. That
@@ -746,7 +749,8 @@ jobs:
   # installed forms, as install-paths does on Linux: the headers-only package
   # through a find_package consumer, and the shared library under the whole suite.
   # A few entries carry one more check, each explained at its matrix field:
-  # shared_configs, headers_alone, windows_h, locales, user_locale and tsan_preset.
+  # shared_configs, headers_alone, windows_h, locales, user_locale, tsan_preset
+  # and coverage_preset.
   # No container: the GHCR image is Linux-only, and the point here is the
   # platform's own compiler, standard library and C runtime.
   portability:
@@ -780,6 +784,12 @@ jobs:
           - name: windows-clang-cl
             os: windows-latest
             preset: windows-clangcl-release
+            # The suite again with clang's source-based coverage, uploaded to
+            # Codecov under the windows flag: the platform/windows backends and
+            # the _WIN32 branches that the Linux coverage job never compiles.
+            # clang-cl, not cl: MSVC has no coverage llvm-cov can read.
+            coverage_preset: windows-clangcl-coverage
+            coverage_flag: windows
             jobs: 4
             keep_going: -k 0      # Ninja
           - name: windows-msvc-debug
@@ -822,6 +832,10 @@ jobs:
             locales: >-
               en_US.UTF-8 zh_CN.UTF-8 de_DE.UTF-8 de_CH.UTF-8 fr_CA.UTF-8
               tr_TR.UTF-8 zh_CN.eucCN cs_CZ.ISO8859-2 ru_RU.KOI8-R
+            # Coverage under the macos flag, as windows-clang-cl does: the
+            # __APPLE__ branches of the posix backends.
+            coverage_preset: macos-clang-coverage
+            coverage_flag: macos
             jobs: 3
             keep_going: -k        # make
           - name: macos-clang-asan
@@ -981,6 +995,53 @@ jobs:
         ctest --preset ${{ matrix.tsan_preset }}
       env:
         TSAN_OPTIONS: halt_on_error=1:exitcode=66:history_size=7
+
+    - name: Build and run the coverage tests
+      id: coverage
+      if: ${{ !cancelled() && matrix.coverage_preset }}
+      working-directory: test
+      shell: bash
+      run: |
+        cmake --preset ${{ matrix.coverage_preset }}
+        cmake --build --preset ${{ matrix.coverage_preset }} --parallel ${{ matrix.jobs }}
+        # Each suite writes its profiles under build/<preset>/profiles; CTest
+        # sets LLVM_PROFILE_FILE (test/CMakeLists.txt).
+        ctest --preset ${{ matrix.coverage_preset }} --parallel ${{ matrix.jobs }}
+
+    - name: Generate the coverage report
+      id: coverage_report
+      if: ${{ !cancelled() && steps.coverage.outcome == 'success' }}
+      shell: bash
+      run: |
+        # The tools of the compiler that built the tests: Xcode's on macOS, the
+        # pinned LLVM on PATH on Windows.
+        if [ "$RUNNER_OS" = macOS ]; then
+          LLVM_PROFDATA=$(xcrun -f llvm-profdata)
+          LLVM_COV=$(xcrun -f llvm-cov)
+          export LLVM_PROFDATA LLVM_COV
+        fi
+        bash .github/scripts/llvm-coverage.sh build/${{ matrix.coverage_preset }} coverage.info
+
+    - name: Upload coverage to Codecov
+      if: ${{ !cancelled() && steps.coverage_report.outcome == 'success' }}
+      uses: codecov/codecov-action@v7
+      with:
+        files: coverage.info
+        # Merged with the other platforms' uploads into the one figure; the flag
+        # keeps each platform's own figure apart. codecov.yml waits for all three.
+        flags: ${{ matrix.coverage_flag }}
+        # As in the coverage job: only the file named, nothing the uploader finds.
+        disable_search: true
+        plugins: noop
+        fail_ci_if_error: true
+        token: ${{ secrets.CODECOV_TOKEN }}
+
+    - name: Upload coverage.info
+      if: ${{ !cancelled() && steps.coverage_report.outcome == 'success' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: coverage-${{ matrix.coverage_flag }}
+        path: coverage.info
 
     - name: Install the Release and Debug libiov2 into one prefix, and link each
       id: configs

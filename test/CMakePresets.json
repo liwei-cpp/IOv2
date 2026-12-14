@@ -92,6 +92,13 @@
       "displayName": "g++, coverage (-O0 -g --coverage)",
       "cacheVariables": { "IOV2_TEST_MODE": "coverage" }
     },
+    {
+      "name": "clang-coverage",
+      "inherits": "clang",
+      "displayName": "clang++, coverage (-O0 -g -fprofile-instr-generate -fcoverage-mapping)",
+      "description": "Each test writes a .profraw where LLVM_PROFILE_FILE says; llvm-profdata and llvm-cov export the LCOV report.",
+      "cacheVariables": { "IOV2_TEST_MODE": "coverage" }
+    },
 
     {
       "name": "gcc-installed-shared",
@@ -184,6 +191,14 @@
       "environment": { "CC": "clang-cl", "CXX": "clang-cl" }
     },
     {
+      "name": "windows-clangcl-coverage",
+      "inherits": "windows",
+      "displayName": "clang-cl, coverage (/Od /Z7 -fprofile-instr-generate -fcoverage-mapping)",
+      "description": "As clang-coverage: each test writes a .profraw where LLVM_PROFILE_FILE says.",
+      "environment": { "CC": "clang-cl", "CXX": "clang-cl" },
+      "cacheVariables": { "IOV2_TEST_MODE": "coverage" }
+    },
+    {
       "name": "windows-msvc-installed-shared",
       "inherits": "windows",
       "displayName": "MSVC cl, release, against an installed iov2.dll",
@@ -220,6 +235,13 @@
       "cacheVariables": { "IOV2_TEST_MODE": "tsan" }
     },
     {
+      "name": "macos-clang-coverage",
+      "inherits": "macos",
+      "displayName": "Apple clang, coverage (-O0 -g -fprofile-instr-generate -fcoverage-mapping)",
+      "description": "As clang-coverage: each test writes a .profraw where LLVM_PROFILE_FILE says.",
+      "cacheVariables": { "IOV2_TEST_MODE": "coverage" }
+    },
+    {
       "name": "macos-clang-installed-shared",
       "inherits": "macos",
       "displayName": "Apple clang, release, against an installed libiov2.dylib",
@@ -236,6 +258,9 @@
     { "name": "gcc-sanitizer", "configurePreset": "gcc-sanitizer" },
     { "name": "clang-sanitizer", "configurePreset": "clang-sanitizer" },
     { "name": "gcc-coverage", "configurePreset": "gcc-coverage" },
+    { "name": "clang-coverage", "configurePreset": "clang-coverage" },
+    { "name": "windows-clangcl-coverage", "configurePreset": "windows-clangcl-coverage" },
+    { "name": "macos-clang-coverage", "configurePreset": "macos-clang-coverage" },
     { "name": "gcc-installed-shared", "configurePreset": "gcc-installed-shared" },
     { "name": "gcc-installed-header-only", "configurePreset": "gcc-installed-header-only" },
     { "name": "win-clangcl-xwin-release", "configurePreset": "win-clangcl-xwin-release" },
@@ -279,6 +304,9 @@
     { "name": "gcc-sanitizer", "inherits": "base", "configurePreset": "gcc-sanitizer" },
     { "name": "clang-sanitizer", "inherits": "base", "configurePreset": "clang-sanitizer" },
     { "name": "gcc-coverage", "inherits": "base", "configurePreset": "gcc-coverage" },
+    { "name": "clang-coverage", "inherits": "base", "configurePreset": "clang-coverage" },
+    { "name": "windows-clangcl-coverage", "inherits": "base", "configurePreset": "windows-clangcl-coverage" },
+    { "name": "macos-clang-coverage", "inherits": "base", "configurePreset": "macos-clang-coverage" },
     { "name": "gcc-installed-shared", "inherits": "base", "configurePreset": "gcc-installed-shared" },
     { "name": "gcc-installed-header-only", "inherits": "base", "configurePreset": "gcc-installed-header-only" },
     { "name": "win-clangcl-xwin-release", "inherits": "base", "configurePreset": "win-clangcl-xwin-release" },

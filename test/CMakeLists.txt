@@ -145,7 +145,17 @@ foreach(suite_dir IN LISTS IOV2_TEST_SUITE_DIRS)
     # VALGRIND_OPTS is the per-test hook. MEMORYCHECK_COMMAND_OPTIONS applies to
     # the whole run, but valgrind reads this variable itself, and CTest can set it
     # on one test.
-    set(suite_environment "VALGRIND_OPTS=--fair-sched=yes")
+    list(APPEND suite_environment "VALGRIND_OPTS=--fair-sched=yes")
+  endif()
+  # Clang's coverage writes each process's counts where LLVM_PROFILE_FILE says
+  # (IOv2TestOptions.cmake). One file per process, named for its suite: the
+  # death tests and forked children are processes too, and a pid can come back
+  # within a run. Not %m's shared pool, which every process of a binary merges
+  # into: the partial-write tests run under an RLIMIT_FSIZE that cuts a profile
+  # off after a few bytes, and that would ruin the pool along with it.
+  if(IOV2_TEST_MODE STREQUAL "coverage" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    list(APPEND suite_environment
+        "LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/profiles/${suite_slug}-%p.profraw")
   endif()
 
   set_tests_properties(${IOV2_SUITE_NAME} PROPERTIES
