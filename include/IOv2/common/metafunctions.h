@@ -319,10 +319,16 @@ namespace IOv2
 
     /**
      * @lang{ZH}
-     * 判断类型 T 能否作为无序容器（`std::unordered_map` 等）在默认哈希器与判等器下的键。
+     * 判断类型 T 能否作为本库无序结构（`lru_cache`、`prefix_tree`）在默认哈希器与判等器下的键。
      *
-     * 要求 T 可判等，且 `std::hash<T>` 可默认构造、以 `const T&` 调用的结果可转换为
-     * `std::size_t`。没有特化的 `std::hash<T>` 是被禁用的特化，不满足本概念。
+     * 要求 T 可判等，`std::hash<T>` 可默认构造；经 `const std::hash<T>&` 以 `const T&` 调用
+     * 不抛出、结果就是 `std::size_t`，两个 `const T&` 的 `==` 不抛出、结果就是 `bool`。没有特化
+     * 的 `std::hash<T>` 是被禁用的特化，不满足本概念。
+     *
+     * 比标准库对无序容器键的要求严：哈希与判等可能抛出、或结果要经转换的键，各家标准库的处理
+     * 不一（libstdc++ 在 noexcept 函数里重算哈希而终止进程，MSVC STL 扩容中途抛出即清空整个
+     * 表，结果为浮点时转换越界是未定义行为），本库不为它们各写一套应对，一律不收。标准库的
+     * 哈希与判等（字符类型、`std::string`、`std::filesystem::path` 等）都满足。
      *
      * 不要求可拷贝：只能移动的类型同样可以作为无序容器的键。需要拷贝键的使用者应另行约束。
      *
@@ -330,13 +336,23 @@ namespace IOv2
      * @endif
      *
      * @lang{EN}
-     * Whether type T can serve as the key of an unordered container (such as
-     * `std::unordered_map`) under the default hasher and key-equality predicate.
+     * Whether type T can serve as the key of this library's unordered structures (`lru_cache`,
+     * `prefix_tree`) under the default hasher and key-equality predicate.
      *
-     * Requires T to be equality comparable, and `std::hash<T>` to be default-constructible
-     * with its call on a `const T&` yielding something convertible to `std::size_t`. A
-     * `std::hash<T>` that has not been specialized is a disabled specialization and does
-     * not satisfy this concept.
+     * Requires T to be equality comparable and `std::hash<T>` default-constructible; its call
+     * through a `const std::hash<T>&` on a `const T&` must not throw and must yield
+     * `std::size_t` itself, and `==` on two `const T&` must not throw and must yield `bool`
+     * itself. A `std::hash<T>` that has not been specialized is a disabled specialization
+     * and does not satisfy this concept.
+     *
+     * Stricter than the standard library's requirements on an unordered container's key: a
+     * key whose hash or `==` may throw, or whose result needs a conversion, is handled
+     * differently by each standard library (libstdc++ hashes again inside a noexcept
+     * function and ends the process, the MSVC STL empties the whole table should a rehash
+     * throw midway, and a floating-point result converted out of range is undefined), and
+     * rather than meet each, this library takes none of them. The standard library's hashes
+     * and comparisons (character types, `std::string`, `std::filesystem::path`, ...) all
+     * qualify.
      *
      * Copyability is not required: a move-only type can be an unordered container's key as
      * well. Users that copy keys must constrain that separately.
@@ -346,8 +362,10 @@ namespace IOv2
      */
     template <typename T>
     concept unordered_key = std::equality_comparable<T>
-                         && requires (const T& v) {
-                                { std::hash<T>{}(v) } -> std::convertible_to<std::size_t>;
+                         && std::default_initializable<std::hash<T>>
+                         && requires (const std::hash<T>& h, const T& a, const T& b) {
+                                { h(a) } noexcept -> std::same_as<std::size_t>;
+                                { a == b } noexcept -> std::same_as<bool>;
                             };
 
     /**

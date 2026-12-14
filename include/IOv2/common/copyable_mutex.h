@@ -282,7 +282,10 @@ namespace IOv2
  * 里加锁不受保护）。这一切靠程序启动时登记的 `pthread_atfork` 回调；登记失败时本类不报错，此后
  * fork 出的子进程里与裸用 `TMutex` 相同。glibc 只在内存不足时登记失败；macOS 的登记表有上限
  * （`vm_page_size / 24` 项，x86_64 上 170、arm64 上 682，登记永不删除），header-only 模式下每个
- * 使用 IOv2 的模块各占一项，表被程序里别的登记占满时 IOv2 的登记也失败（返回 `ENOMEM`）。平时的
+ * 使用 IOv2 的模块各占一项，表被程序里别的登记占满时 IOv2 的登记也失败（返回 `ENOMEM`）。
+ * 回调登记在载入该模块的那份 libc 里：经 glibc 的 `dlmopen` 载入另一链接命名空间的模块，登记进
+ * 那个命名空间自己的 libc，程序 fork 时不会执行，该模块里的本类在子进程里同样与裸用 `TMutex`
+ * 相同；绕过回调的 fork（裸 `clone`、`_Fork()`）也是如此。平时的
  * 代价是每次加锁多三次读；不 fork 的进程里重建从不发生，没有 `fork()` 的平台上不登记任何东西。重建只救回锁，不修复它保护的数据：持锁线程若正改到一半，
  * 子进程看到的就是半截状态（glibc 在 fork 时重置 `FILE` 的锁，取舍相同）。
  *
@@ -339,7 +342,11 @@ namespace IOv2
  * `TMutex`. glibc fails to register only when out of memory; macOS caps its table
  * (`vm_page_size / 24` entries, 170 on x86_64 and 682 on arm64, never removed), in
  * header-only mode every module using IOv2 takes an entry, and once other registrations in
- * the program fill the table, IOv2's fails too (with `ENOMEM`). The
+ * the program fill the table, IOv2's fails too (with `ENOMEM`). The handlers go to the libc
+ * that loaded the module: a module glibc's `dlmopen` loads into another link namespace
+ * registers them with that namespace's own libc, which the program's fork does not run, and
+ * in the child this class in that module behaves as a bare `TMutex` as well; so does it after
+ * a fork that bypasses the handlers (a bare `clone`, `_Fork()`). The
  * everyday cost is three extra loads per lock; in a process that never forks no rebuild
  * happens, and on platforms without `fork()` nothing is registered. The rebuild saves the lock only, not
  * the data it guards: if the holder was halfway through a change, the child sees it half

@@ -35,7 +35,8 @@ namespace IOv2
  * @lang{ZH}
  * 做最长前缀匹配的前缀树（Trie），用于 IOv2 内部组件。
  *
- * @tparam CharT 字符类型，必须可比较且可哈希
+ * @tparam CharT 字符类型，满足 `unordered_key`：哈希与 `==` 不抛出，结果分别就是 `std::size_t`
+ *               与 `bool`
  * @tparam TValue 与字符串关联的值类型，必须可比较
  *
  * @note 此类供内部使用，不提供完整的公共接口（如 remove、clear、size）。
@@ -63,7 +64,8 @@ namespace IOv2
  * @lang{EN}
  * A prefix tree (trie) for longest-prefix matching, used by IOv2's internal components.
  *
- * @tparam CharT Character type, must be equality comparable and hashable
+ * @tparam CharT Character type, satisfying `unordered_key`: its hash and `==` do not throw,
+ *               and yield `std::size_t` and `bool` themselves
  * @tparam TValue Value type associated with strings, must be equality comparable
  *
  * @note This class is intended for internal use and does not provide a comprehensive

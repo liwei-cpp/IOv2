@@ -13,6 +13,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -43,7 +44,7 @@ namespace
             }
         }
         ThrowingKey& operator=(const ThrowingKey&) = default;
-        bool operator==(const ThrowingKey& other) const { return val == other.val; }
+        bool operator==(const ThrowingKey& other) const noexcept { return val == other.val; }
     };
 
     // 132 bytes, so get() returns const LargeValue* rather than an optional.
@@ -51,133 +52,6 @@ namespace
     {
         int val;
         char padding[128];
-    };
-
-    // Fault injection: hashing throws on the throw_at-th call.
-    struct HashThrowingKey
-    {
-        int val;
-        static inline int hash_count = 0;
-        static inline int throw_at = -1;
-
-        bool operator==(const HashThrowingKey&) const = default;
-    };
-
-    // Fault injection: == throws on the throw_at-th call. Hashing never throws, and puts every
-    // key in one bucket, so that a rehash has keys to compare.
-    struct EqThrowingKey
-    {
-        int val;
-        static inline int eq_count = 0;
-        static inline int throw_at = -1;
-
-        bool operator==(const EqThrowingKey& other) const
-        {
-            if (throw_at != -1 && ++eq_count >= throw_at)
-                throw std::runtime_error("Simulated == failure");
-            return val == other.val;
-        }
-    };
-
-    // Fault injection: == is noexcept, but yields a class whose conversion to bool throws on the
-    // throw_at-th call. Hashing puts every key in one bucket, as for EqThrowingKey.
-    struct ConvThrowingKey
-    {
-        int val;
-        static inline int conv_count = 0;
-        static inline int throw_at = -1;
-
-        struct result
-        {
-            bool v;
-            operator bool() const
-            {
-                if (throw_at != -1 && ++conv_count >= throw_at)
-                    throw std::runtime_error("Simulated conversion failure");
-                return v;
-            }
-            bool operator!() const { return !static_cast<bool>(*this); }
-        };
-
-        // A rewritten != needs an == that yields bool, so != is spelled out.
-        result operator==(const ConvThrowingKey& other) const noexcept { return {val == other.val}; }
-        result operator!=(const ConvThrowingKey& other) const noexcept { return {val != other.val}; }
-    };
-
-    // Fault injection: == is noexcept and yields a class with a nothrow explicit operator bool,
-    // which static_cast<bool> picks, and an implicit conversion to int that throws on the
-    // throw_at-th call, which a copy-initialization of bool goes through, as std::equal_to's
-    // return does. Hashing puts every key in one bucket, as for EqThrowingKey.
-    struct ImplicitConvThrowingKey
-    {
-        int val;
-        static inline int conv_count = 0;
-        static inline int throw_at = -1;
-
-        struct result
-        {
-            bool v;
-            explicit operator bool() const noexcept { return v; }
-            operator int() const
-            {
-                if (throw_at != -1 && ++conv_count >= throw_at)
-                    throw std::runtime_error("Simulated implicit conversion failure");
-                return v ? 1 : 0;
-            }
-            bool operator!() const noexcept { return !v; }
-        };
-
-        result operator==(const ImplicitConvThrowingKey& other) const noexcept { return {val == other.val}; }
-        result operator!=(const ImplicitConvThrowingKey& other) const noexcept { return {val != other.val}; }
-    };
-
-    // Fault injection: hashing is noexcept, but yields a class whose conversion to size_t throws
-    // on the throw_at-th call. unordered_key admits it, while std::hash's own requirements want
-    // size_t itself.
-    struct HashConvThrowingKey
-    {
-        int val;
-        static inline int conv_count = 0;
-        static inline int throw_at = -1;
-
-        struct hash_value
-        {
-            std::size_t v;
-            operator std::size_t() const
-            {
-                if (throw_at != -1 && ++conv_count >= throw_at)
-                    throw std::runtime_error("Simulated hash conversion failure");
-                return v;
-            }
-        };
-
-        bool operator==(const HashConvThrowingKey&) const = default;
-    };
-
-    // Fault injection: hashing is noexcept and yields a class with two ways to size_t: an
-    // implicit operator int that never throws, and an explicit operator size_t that throws on the
-    // throw_at-th call. A copy-initialization takes the first; the MSVC STL's static_cast, a
-    // direct-initialization, the second.
-    struct ExplicitHashConvThrowingKey
-    {
-        int val;
-        static inline int conv_count = 0;
-        static inline int throw_at = -1;
-
-        struct hash_value
-        {
-            std::size_t v;
-            // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor): the implicit way is the point
-            operator int() const noexcept { return static_cast<int>(v); }
-            explicit operator std::size_t() const
-            {
-                if (throw_at != -1 && ++conv_count >= throw_at)
-                    throw std::runtime_error("Simulated explicit hash conversion failure");
-                return v;
-            }
-        };
-
-        bool operator==(const ExplicitHashConvThrowingKey&) const = default;
     };
 
     // Counts its hash calls, which are noexcept, as is ==.
@@ -192,57 +66,7 @@ namespace
 template <>
 struct std::hash<ThrowingKey>
 {
-    std::size_t operator()(const ThrowingKey& k) const { return hash<int>{}(k.val); }
-};
-
-template <>
-struct std::hash<HashThrowingKey>
-{
-    std::size_t operator()(const HashThrowingKey& k) const
-    {
-        if (HashThrowingKey::throw_at != -1
-            && ++HashThrowingKey::hash_count >= HashThrowingKey::throw_at)
-            throw std::runtime_error("Simulated hash failure");
-        return hash<int>{}(k.val);
-    }
-};
-
-template <>
-struct std::hash<EqThrowingKey>
-{
-    std::size_t operator()(const EqThrowingKey&) const noexcept { return 0; }
-};
-
-template <>
-struct std::hash<ConvThrowingKey>
-{
-    std::size_t operator()(const ConvThrowingKey&) const noexcept { return 0; }
-};
-
-template <>
-struct std::hash<ImplicitConvThrowingKey>
-{
-    std::size_t operator()(const ImplicitConvThrowingKey&) const noexcept { return 0; }
-};
-
-template <>
-struct std::hash<HashConvThrowingKey>
-{
-    HashConvThrowingKey::hash_value operator()(const HashConvThrowingKey& k) const noexcept
-    {
-        return {hash<int>{}(k.val)};
-    }
-};
-
-static_assert(IOv2::unordered_key<ConvThrowingKey>);
-static_assert(IOv2::unordered_key<ImplicitConvThrowingKey>);
-template <>
-struct std::hash<ExplicitHashConvThrowingKey>
-{
-    ExplicitHashConvThrowingKey::hash_value operator()(const ExplicitHashConvThrowingKey& k) const noexcept
-    {
-        return {static_cast<std::size_t>(k.val)};
-    }
+    std::size_t operator()(const ThrowingKey& k) const noexcept { return hash<int>{}(k.val); }
 };
 
 template <>
@@ -255,18 +79,65 @@ struct std::hash<CountingKey>
     }
 };
 
-static_assert(IOv2::unordered_key<HashConvThrowingKey>);
-static_assert(IOv2::unordered_key<ExplicitHashConvThrowingKey>);
-// The call and the copy-initialization are nothrow; the direct-initialization is not.
-static_assert(std::is_nothrow_convertible_v<ExplicitHashConvThrowingKey::hash_value, std::size_t>);
-static_assert(!noexcept(static_cast<std::size_t>(std::declval<const ExplicitHashConvThrowingKey::hash_value&>())));
-// The call is nothrow; the conversion a map makes of its result is not.
-static_assert(std::is_nothrow_invocable_v<const std::hash<HashConvThrowingKey>&, const HashConvThrowingKey&>);
-static_assert(!std::is_nothrow_convertible_v<HashConvThrowingKey::hash_value, std::size_t>);
-// The two conversions a cache has to ask about part ways here.
-static_assert(noexcept(static_cast<bool>(std::declval<const ImplicitConvThrowingKey&>() ==
-                                         std::declval<const ImplicitConvThrowingKey&>())));
-static_assert(!std::is_nothrow_convertible_v<ImplicitConvThrowingKey::result, bool>);
+// unordered_key wants a hash and == that do not throw, and yield size_t and bool themselves: a
+// rehash calls both on every key, and a conversion of their results would run there too.
+namespace
+{
+    struct hash_may_throw { int v; bool operator==(const hash_may_throw&) const noexcept = default; };
+    struct eq_may_throw { int v; bool operator==(const eq_may_throw& o) const { return v == o.v; } };
+    struct eq_not_bool
+    {
+        int v;
+        struct result { bool b; operator bool() const noexcept { return b; } };
+        result operator==(const eq_not_bool& o) const noexcept { return {v == o.v}; }
+        result operator!=(const eq_not_bool& o) const noexcept { return {v != o.v}; }
+    };
+    struct hash_not_size_t { int v; bool operator==(const hash_not_size_t&) const noexcept = default; };
+    struct hash_double { int v; bool operator==(const hash_double&) const noexcept = default; };
+}
+
+template <>
+struct std::hash<hash_may_throw>
+{
+    std::size_t operator()(const hash_may_throw& k) const { return static_cast<std::size_t>(k.v); }
+};
+
+template <>
+struct std::hash<eq_may_throw>
+{
+    std::size_t operator()(const eq_may_throw& k) const noexcept { return static_cast<std::size_t>(k.v); }
+};
+
+template <>
+struct std::hash<eq_not_bool>
+{
+    std::size_t operator()(const eq_not_bool& k) const noexcept { return static_cast<std::size_t>(k.v); }
+};
+
+template <>
+struct std::hash<hash_not_size_t>
+{
+    struct result { std::size_t h; operator std::size_t() const noexcept { return h; } };
+    result operator()(const hash_not_size_t& k) const noexcept { return {static_cast<std::size_t>(k.v)}; }
+};
+
+// A double converted to size_t out of its range is undefined behaviour.
+template <>
+struct std::hash<hash_double>
+{
+    double operator()(const hash_double& k) const noexcept { return k.v * 1e30; }
+};
+
+static_assert(!IOv2::unordered_key<hash_may_throw>);
+static_assert(!IOv2::unordered_key<eq_may_throw>);
+static_assert(!IOv2::unordered_key<eq_not_bool>);
+static_assert(!IOv2::unordered_key<hash_not_size_t>);
+static_assert(!IOv2::unordered_key<hash_double>);
+static_assert(IOv2::unordered_key<ThrowingKey>);
+static_assert(IOv2::unordered_key<int>);
+static_assert(IOv2::unordered_key<double>);
+static_assert(IOv2::unordered_key<char>);
+static_assert(IOv2::unordered_key<std::string>);
 
 TEST(LruCache, Basic)
 {
@@ -512,8 +383,8 @@ TEST(LruCache, MoveAssignmentOverAFilledCacheLeavesBothUsable)
     EXPECT_EQ(*s7, 700);
 }
 
-// The keys' trip wires are static, so a case that left one armed would derail
-// whichever case ran next. The fixture disarms them on both sides instead of
+// The key's trip wire is static, so a case that left it armed would derail
+// whichever case ran next. The fixture disarms it on both sides instead of
 // trusting each case to clean up after itself.
 class LruCacheFaultInjection : public ::testing::Test
 {
@@ -521,121 +392,12 @@ protected:
     void SetUp() override { disarm_all(); }
     void TearDown() override { disarm_all(); }
 
-    static void disarm_all()
-    {
-        arm(-1);
-        arm_hash(-1);
-        arm_eq(-1);
-        arm_conv(-1);
-        arm_implicit_conv(-1);
-        arm_hash_conv(-1);
-        arm_explicit_hash_conv(-1);
-    }
-
-    static void arm_explicit_hash_conv(int throw_at)
-    {
-        ExplicitHashConvThrowingKey::conv_count = 0;
-        ExplicitHashConvThrowingKey::throw_at = throw_at;
-    }
+    static void disarm_all() { arm(-1); }
 
     static void arm(int throw_at)
     {
         ThrowingKey::copy_count = 0;
         ThrowingKey::throw_at = throw_at;
-    }
-
-    static void arm_hash(int throw_at)
-    {
-        HashThrowingKey::hash_count = 0;
-        HashThrowingKey::throw_at = throw_at;
-    }
-
-    static void arm_eq(int throw_at)
-    {
-        EqThrowingKey::eq_count = 0;
-        EqThrowingKey::throw_at = throw_at;
-    }
-
-    static void arm_conv(int throw_at)
-    {
-        ConvThrowingKey::conv_count = 0;
-        ConvThrowingKey::throw_at = throw_at;
-    }
-
-    static void arm_implicit_conv(int throw_at)
-    {
-        ImplicitConvThrowingKey::conv_count = 0;
-        ImplicitConvThrowingKey::throw_at = throw_at;
-    }
-
-    static void arm_hash_conv(int throw_at)
-    {
-        HashConvThrowingKey::conv_count = 0;
-        HashConvThrowingKey::throw_at = throw_at;
-    }
-
-    // A cache of 16 holds keys 1-8, and putting key 9 fails at its n-th hash (or ==) for
-    // n = 1, 2, ... until the put goes through. A failed put must leave 1-8 in and 9 out, and the
-    // cache must then fill up to 16 without losing a key. With moved_from, the cache is one a
-    // filled cache was moved out of: its map is empty again, with the fewest buckets.
-    template <typename Key>
-    static void put_ninth_key_failing_each_call(bool use_put, bool moved_from)
-    {
-        const auto arm_key = [](int throw_at) {
-            if constexpr (std::is_same_v<Key, HashThrowingKey>)
-                arm_hash(throw_at);
-            else if constexpr (std::is_same_v<Key, EqThrowingKey>)
-                arm_eq(throw_at);
-            else if constexpr (std::is_same_v<Key, ConvThrowingKey>)
-                arm_conv(throw_at);
-            else if constexpr (std::is_same_v<Key, ImplicitConvThrowingKey>)
-                arm_implicit_conv(throw_at);
-            else if constexpr (std::is_same_v<Key, ExplicitHashConvThrowingKey>)
-                arm_explicit_hash_conv(throw_at);
-            else
-                arm_hash_conv(throw_at);
-        };
-
-        bool went_through = false;
-        for (int n = 1; !went_through && n <= 1000; ++n)
-        {
-            SCOPED_TRACE(std::string(use_put ? "put" : "try_put") + (moved_from ? ", moved from" : "") +
-                         ", call #" + std::to_string(n) + " throws");
-            lru_cache<Key, int, 16> cache;
-            if (moved_from)
-            {
-                for (int k = 1; k <= 16; ++k)
-                    cache.put({k}, k);
-                const lru_cache<Key, int, 16> taker(std::move(cache));
-            }
-            for (int k = 1; k <= 8; ++k)
-                cache.put({k}, k * 10);
-
-            arm_key(n);
-            try
-            {
-                if (use_put)
-                    cache.put({9}, 90);
-                else
-                    (void)cache.try_put({9}, 90);
-                went_through = true;
-            }
-            catch (const std::runtime_error&) {}
-            arm_key(-1);
-
-            const auto present = [&](int k) { return cache.get({k}).has_value(); };
-            for (int k = 1; k <= 8; ++k)
-                EXPECT_TRUE(present(k)) << "key " << k;
-            EXPECT_EQ(present(9), went_through);
-
-            for (int k = 10; k <= 17; ++k)
-                cache.put({k}, k * 10);
-            int held = 0;
-            for (int k = 1; k <= 17; ++k)
-                held += present(k) ? 1 : 0;
-            EXPECT_EQ(held, 16);
-        }
-        EXPECT_TRUE(went_through);
     }
 };
 
@@ -684,118 +446,49 @@ TEST_F(LruCacheFaultInjection, TryPutRollsBackWhenTheMapInsertThrows)
     EXPECT_FALSE(cache.get(ThrowingKey(2)).has_value());
 }
 
-// A full cache evicts, and evicting hashes the victim's key. That used to come after the new
-// item was in, outside the try: a hash throwing there left the new item in, and the cache one
-// past its capacity for good. Whichever hash throws now, the new key is not left in and the
-// capacity holds.
-TEST_F(LruCacheFaultInjection, AHashThrowingWhileFullKeepsTheCapacity)
+// A full cache evicts before the key is copied into the map. Whichever copy of the key throws,
+// the new key is not left in, the capacity holds, and the cache goes on working.
+TEST_F(LruCacheFaultInjection, ACopyThrowingWhileFullKeepsTheCapacity)
 {
     for (const bool use_put : {true, false})
-        for (int n = 1; n <= 8; ++n)
+    {
+        bool went_through = false;
+        for (int n = 1; !went_through && n <= 16; ++n)
         {
-            SCOPED_TRACE(std::string(use_put ? "put" : "try_put") + ", hash #" + std::to_string(n));
-            lru_cache<HashThrowingKey, int, 2> cache;
-            cache.put({1}, 10);
-            cache.put({2}, 20);
+            SCOPED_TRACE(std::string(use_put ? "put" : "try_put") + ", copy #" + std::to_string(n));
+            lru_cache<ThrowingKey, int, 2> cache;
+            cache.put(ThrowingKey(1), 10);
+            cache.put(ThrowingKey(2), 20);
 
-            arm_hash(n);
-            bool threw = false;
+            arm(n);
             try
             {
                 if (use_put)
-                    cache.put({3}, 30);
+                    cache.put(ThrowingKey(3), 30);
                 else
-                    (void)cache.try_put({3}, 30);
+                    (void)cache.try_put(ThrowingKey(3), 30);
+                went_through = true;
             }
-            catch (const std::runtime_error&) { threw = true; }
-            arm_hash(-1);
+            catch (const std::runtime_error&) {}
+            arm(-1);
 
-            const auto present = [&](int k) { return cache.get({k}).has_value() ? 1 : 0; };
-            if (threw)
-            {
-                EXPECT_EQ(present(3), 0);
-            }
+            const auto present = [&](int k) { return cache.get(ThrowingKey(k)).has_value() ? 1 : 0; };
+            EXPECT_EQ(present(3), went_through ? 1 : 0);
             EXPECT_LE(present(1) + present(2) + present(3), 2);
 
             // Still a working cache of two.
-            cache.put({4}, 40);
-            cache.put({5}, 50);
+            cache.put(ThrowingKey(4), 40);
+            cache.put(ThrowingKey(5), 50);
             EXPECT_EQ(present(1) + present(2) + present(3) + present(4) + present(5), 2);
-            EXPECT_EQ(cache.get({5}).value_or(-1), 50);
+            EXPECT_EQ(cache.get(ThrowingKey(5)).value_or(-1), 50);
         }
+        EXPECT_TRUE(went_through);
+    }
 }
 
-// The MSVC STL's rehash hashes and compares every key again, and clears the whole map should
-// either throw. Putting the ninth key into a cache of 16 grows its eight buckets, so a throw
-// there used to lose every key the cache held, and leave their nodes behind to be evicted in
-// place of live ones. A cache whose hash or == may throw now reserves its buckets while empty.
-// Elsewhere a rehash calls neither, and these cases held before.
-TEST_F(LruCacheFaultInjection, AHashThrowingInARehashLosesNoKey)
-{
-    for (const bool use_put : {true, false})
-        for (const bool moved_from : {false, true})
-            put_ninth_key_failing_each_call<HashThrowingKey>(use_put, moved_from);
-}
-
-TEST_F(LruCacheFaultInjection, AnEqualityThrowingInARehashLosesNoKey)
-{
-    for (const bool use_put : {true, false})
-        for (const bool moved_from : {false, true})
-            put_ninth_key_failing_each_call<EqThrowingKey>(use_put, moved_from);
-}
-
-// == is noexcept, but its result's conversion to bool may throw, and the MSVC STL's rehash
-// compares through std::equal_to, which converts inside. The reservation used to look at == alone
-// and leave this key out.
-TEST_F(LruCacheFaultInjection, AConversionThrowingInARehashLosesNoKey)
-{
-    for (const bool use_put : {true, false})
-        for (const bool moved_from : {false, true})
-            put_ninth_key_failing_each_call<ConvThrowingKey>(use_put, moved_from);
-}
-
-// std::equal_to returns a == b as bool, a copy-initialization: an explicit operator bool does not
-// count there, and a result that has a nothrow one besides a throwing conversion to int throws in
-// the MSVC STL's rehash. The reservation used to ask static_cast<bool>, which picks the explicit
-// one, and left this key out.
-TEST_F(LruCacheFaultInjection, AnImplicitConversionThrowingInARehashLosesNoKey)
-{
-    for (const bool use_put : {true, false})
-        for (const bool moved_from : {false, true})
-            put_ninth_key_failing_each_call<ImplicitConvThrowingKey>(use_put, moved_from);
-}
-
-// unordered_key lets the hash return a type that only converts to size_t, and the MSVC STL's
-// rehash converts it. The reservation used to ask the call alone, nothrow here, and left this
-// key out: a conversion throwing in the rehash emptied the cache. libstdc++ takes such a hash
-// for nothrow too, caches no hash codes, and converts again in a noexcept function as it links
-// a node in: the process ends there, whatever the cache does.
-TEST_F(LruCacheFaultInjection, AHashConversionThrowingInARehashLosesNoKey)
-{
-#if defined(__GLIBCXX__)
-    GTEST_SKIP() << "libstdc++ ends the process when this conversion throws";
-#else
-    for (const bool use_put : {true, false})
-        for (const bool moved_from : {false, true})
-            put_ninth_key_failing_each_call<HashConvThrowingKey>(use_put, moved_from);
-#endif
-}
-
-// The hash's result converts to size_t two ways, and the MSVC STL's rehash takes the explicit
-// one, which may throw. Whether to reserve was once decided by predicting that, and the
-// prediction asked the implicit conversion only: the cache did not reserve, and a throw in the
-// rehash emptied it. Every cache within the limit reserves now. libstdc++ and libc++ convert by
-// copy-initialization, never reach the explicit one, and so never throw here.
-TEST_F(LruCacheFaultInjection, AnExplicitHashConversionThrowingInARehashLosesNoKey)
-{
-    for (const bool use_put : {true, false})
-        for (const bool moved_from : {false, true})
-            put_ninth_key_failing_each_call<ExplicitHashConvThrowingKey>(use_put, moved_from);
-}
-
-// A cache within the limit reserves its buckets while empty, whatever its hash and == may throw,
-// and so never rehashes: no put hashes more than a few keys. A rehash would hash every key the
-// map holds (the MSVC STL always, libstdc++ for a nothrow hash, whose codes it does not keep).
+// A cache within the limit reserves its buckets while empty, and so never rehashes: no put
+// hashes more than a few keys. A rehash would hash every key the map holds (the MSVC STL always,
+// libstdc++ for a nothrow hash, whose codes it does not keep).
 TEST(LruCache, ACacheWithinTheLimitNeverRehashes)
 {
     lru_cache<CountingKey, int, 256> cache;
@@ -811,136 +504,24 @@ TEST(LruCache, ACacheWithinTheLimitNeverRehashes)
         EXPECT_EQ(cache.get({k}).value_or(-1), k) << "key " << k;
 }
 
-// A cache whose hash may throw used to reserve its whole capacity on its first put. Too large a
-// capacity failed that reservation on every put, and the cache stayed empty; at SIZE_MAX the
-// standard libraries' reserve converts 2^64 to size_t, which is undefined. Past a limit, the
-// cache now grows as it fills, as it did before the reservation.
+// A cache reserves its buckets on its first put. Too large a capacity would fail that
+// reservation on every put, and the cache stay empty; at SIZE_MAX the standard libraries'
+// reserve converts 2^64 to size_t, which is undefined. Past a limit, the cache grows as it fills.
 template <std::size_t Capacity>
 static void expect_a_large_cache_to_work()
 {
-    lru_cache<HashThrowingKey, int, Capacity> cache;
+    lru_cache<int, int, Capacity> cache;
     for (int k = 1; k <= 100; ++k)
         cache.put({k}, k * 10);
     for (int k = 1; k <= 100; ++k)
         EXPECT_EQ(cache.get({k}).value_or(-1), k * 10) << "key " << k;
 }
 
-TEST(LruCache, AVeryLargeCapacityWithAThrowingHashWorks)
+TEST(LruCache, AVeryLargeCapacityWorks)
 {
     // Too many buckets to allocate: 2^40 where size_t has 64 bits, 2^30 where it has 32.
     expect_a_large_cache_to_work<std::size_t{1} << (sizeof(std::size_t) >= 8 ? 40 : 30)>();
     expect_a_large_cache_to_work<static_cast<std::size_t>(-1)>();
-}
-
-// A cache past the limit has no reservation, and on the MSVC STL a throw in a rehash clears its
-// map. The rollback then clears the list as well: the cache loses its keys, but none is left as
-// a node the map has lost, to be put again as a duplicate or evicted in place of a live entry.
-// Elsewhere the rehash calls no hash, and the keys stay.
-TEST_F(LruCacheFaultInjection, ALargeCacheStaysConsistentWhenARehashThrows)
-{
-    constexpr std::size_t capacity = (std::size_t{1} << 16) + 1;
-    constexpr int cap = static_cast<int>(capacity);
-
-    for (const bool use_put : {true, false})
-    {
-        bool went_through = false;
-        for (int n = 1; !went_through && n <= 1000; ++n)
-        {
-            SCOPED_TRACE(std::string(use_put ? "put" : "try_put") + ", hash #" + std::to_string(n));
-            lru_cache<HashThrowingKey, int, capacity> cache;
-            for (int k = 1; k <= 8; ++k)
-                cache.put({k}, k * 10);
-
-            arm_hash(n);
-            try
-            {
-                if (use_put)
-                    cache.put({9}, 90);
-                else
-                    (void)cache.try_put({9}, 90);
-                went_through = true;
-            }
-            catch (const std::runtime_error&) {}
-            arm_hash(-1);
-
-            const auto present = [&](int k) { return cache.get({k}).has_value(); };
-            int held = 0;
-            for (int k = 1; k <= 8; ++k)
-                held += present(k) ? 1 : 0;
-            EXPECT_TRUE(held == 0 || held == 8) << held << " of keys 1-8 held";
-            EXPECT_EQ(present(9), went_through);
-            if (went_through)
-                continue;
-
-            // Fill the cache with keys 1 to cap. An orphaned node would be evicted on the way,
-            // and take the live entry of its key with it.
-            for (int k = 1; k <= cap; ++k)
-                cache.put({k}, k);
-            int missing = 0;
-            for (int k = 1; k <= cap; ++k)
-                missing += cache.get({k}) == k ? 0 : 1;
-            EXPECT_EQ(missing, 0);
-
-            // Still a cache of cap: one more key evicts the least recently used, key 1.
-            cache.put({cap + 1}, 0);
-            EXPECT_FALSE(present(1));
-            EXPECT_TRUE(present(2));
-        }
-        EXPECT_TRUE(went_through);
-    }
-}
-
-// A full cache evicts, and the MSVC STL's erase by key calls == under a noexcept that only looks
-// at the hash: an == throwing there used to end the process instead of reaching the rollback.
-// The eviction now finds the item first and erases it by iterator. Whichever comparison throws,
-// the new key is not left in and the capacity holds.
-template <typename Key, typename Arm>
-static void put_into_a_full_cache_failing_each_comparison(Arm arm_key)
-{
-    for (const bool use_put : {true, false})
-    {
-        bool went_through = false;
-        for (int n = 1; !went_through && n <= 100; ++n)
-        {
-            SCOPED_TRACE(std::string(use_put ? "put" : "try_put") + ", comparison #" + std::to_string(n));
-            lru_cache<Key, int, 2> cache;
-            cache.put({1}, 10);
-            cache.put({2}, 20);
-
-            arm_key(n);
-            try
-            {
-                if (use_put)
-                    cache.put({3}, 30);
-                else
-                    (void)cache.try_put({3}, 30);
-                went_through = true;
-            }
-            catch (const std::runtime_error&) {}
-            arm_key(-1);
-
-            const auto present = [&](int k) { return cache.get({k}).has_value() ? 1 : 0; };
-            EXPECT_EQ(present(3), went_through ? 1 : 0);
-            EXPECT_LE(present(1) + present(2) + present(3), 2);
-
-            // Still a working cache of two.
-            cache.put({4}, 40);
-            cache.put({5}, 50);
-            EXPECT_EQ(present(1) + present(2) + present(3) + present(4) + present(5), 2);
-            EXPECT_EQ(cache.get({5}).value_or(-1), 50);
-        }
-        EXPECT_TRUE(went_through);
-    }
-}
-
-TEST_F(LruCacheFaultInjection, AnEqualityThrowingWhileFullIsRolledBack)
-{
-    put_into_a_full_cache_failing_each_comparison<EqThrowingKey>([](int n) { arm_eq(n); });
-}
-
-TEST_F(LruCacheFaultInjection, AConversionThrowingWhileFullIsRolledBack)
-{
-    put_into_a_full_cache_failing_each_comparison<ConvThrowingKey>([](int n) { arm_conv(n); });
 }
 
 // A key unequal to itself -- a double NaN -- was cached: never found again, and at its eviction
@@ -1119,14 +700,7 @@ TEST_F(LruCacheReentry, AReplacedValueWithoutASwapMayPutIntoTheCacheAsItIsDestro
 
 namespace
 {
-    // A key whose hash, and a value whose copy, call a hook once when one is set.
-    struct hooked_key
-    {
-        int val;
-        static inline std::function<void()> on_hash;
-        bool operator==(const hooked_key&) const = default;
-    };
-
+    // A value whose copy calls a hook once when one is set.
     // Copy operations only, on purpose: every copy, a move included, passes the hook.
     struct hooked_value  // NOLINT(cppcoreguidelines-special-member-functions)
     {
@@ -1145,39 +719,8 @@ namespace
     };
 }
 
-template <>
-struct std::hash<hooked_key>
-{
-    std::size_t operator()(const hooked_key& k) const
-    {
-        if (const auto call = std::exchange(hooked_key::on_hash, nullptr))
-            call();
-        return hash<int>{}(k.val);
-    }
-};
-
 // A call into the cache from user code one of its calls runs would find it half changed. It is
 // refused with std::logic_error before it changes anything, and the outer call fails with it.
-TEST(LruCacheBusy, ACallFromTheHashIsRefused)
-{
-    lru_cache<hooked_key, int, 4> cache;
-    cache.put(hooked_key{1}, 10);
-
-    bool refused = false;
-    hooked_key::on_hash = [&] {
-        try { (void)cache.get(hooked_key{1}); }
-        catch (const std::logic_error&) { refused = true; throw; }
-    };
-    EXPECT_THROW(cache.put(hooked_key{2}, 20), std::logic_error);
-    EXPECT_TRUE(refused);
-    hooked_key::on_hash = nullptr;
-
-    EXPECT_EQ(cache.get(hooked_key{1}).value_or(-1), 10);
-    EXPECT_FALSE(cache.get(hooked_key{2}).has_value());
-    cache.put(hooked_key{2}, 20);   // and the cache is not left busy
-    EXPECT_EQ(cache.get(hooked_key{2}).value_or(-1), 20);
-}
-
 TEST(LruCacheBusy, ACallFromACopyOfTheValueIsRefused)
 {
     lru_cache<int, hooked_value, 4> cache;
@@ -1244,8 +787,36 @@ namespace
 template <>
 struct std::hash<calling_key>
 {
-    std::size_t operator()(const calling_key& k) const noexcept { return hash<int>{}(k.v); }
+    // Calls on_hash once when one is set.
+    static inline std::function<void()> on_hash;
+    std::size_t operator()(const calling_key& k) const noexcept
+    {
+        if (const auto call = std::exchange(on_hash, nullptr))
+            call();
+        return hash<int>{}(k.v);
+    }
 };
+
+namespace
+{
+    // Calls the cache from the hash, which unordered_key has be noexcept.
+    void hash_a_key_that_calls_the_cache()
+    {
+        say_terminate_on_terminate();
+        lru_cache<calling_key, int, 4> cache;
+        cache.put({1}, 1);
+        std::hash<calling_key>::on_hash = [&] { (void)cache.get({1}); };
+        cache.put({2}, 2);
+        std::hash<calling_key>::on_hash = nullptr;
+    }
+}
+
+// A call from the hash finds the cache busy and is refused; the refusal leaves a noexcept
+// function, and the process ends.
+TEST(LruCacheBusyDeathTest, ACallFromTheHashEndsTheProcess)
+{
+    EXPECT_DEATH(hash_a_key_that_calls_the_cache(), "lru_cache test: std::terminate");
+}
 
 namespace
 {
@@ -1293,5 +864,30 @@ namespace
 TEST(LruCacheBusyDeathTest, AKeyCallingTheCacheAsItIsEvictedEndsTheProcess)
 {
     EXPECT_DEATH(evict_a_key_that_calls_the_cache(), "lru_cache test: std::terminate");
+}
+
+namespace
+{
+    // Replaces a value that has no move of its own with an empty optional. Moving the old value
+    // out copies it, the item keeps a whole old value, and the assignment destroys that inside
+    // put(), the cache busy.
+    void replace_a_copy_only_value_that_calls_the_cache()
+    {
+        say_terminate_on_terminate();
+        lru_cache<int, std::optional<tagged_value>, 2> cache;
+        cache.put(1, tagged_value(1));
+        tagged_value::armed = 1;
+        tagged_value::on_destroy = [&] { (void)cache.get(2); };
+        cache.put(1, std::nullopt);
+        tagged_value::armed = -1;
+    }
+}
+
+// The old value a replacement destroys once the cache is whole may call it; for a value without
+// a move of its own, the copy left in the item is destroyed inside the assignment instead, its
+// call is refused, and as the refusal leaves a destructor, the process ends (see the class).
+TEST(LruCacheBusyDeathTest, ACopyOnlyValueCallingTheCacheAsItIsReplacedEndsTheProcess)
+{
+    EXPECT_DEATH(replace_a_copy_only_value_that_calls_the_cache(), "lru_cache test: std::terminate");
 }
 #endif

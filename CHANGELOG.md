@@ -55,6 +55,16 @@
   载入后不可卸载，与 macOS 和共享库模式相同：`dlclose` 之后它仍留在内存里，再以同一路径 `dlopen`
   得到的仍是这一份，要载入新版本须换一个文件名。原因见「修复」里 Linux 插件卸载一条。为此 Linux 上
   要链接 libdl（`-ldl`，glibc 2.34 起是空库）：CMake 包与 `iov2.pc` 已带上，不经它们构建的须自行加上。
+  以 `-static` 链接时 glibc 的链接器会对其中的 `dlopen` 告警（加 `-Wl,--fatal-warnings` 即链接失败），
+  可以忽略：静态程序里运行时从不调用它。
+- **源代码不兼容**：概念 `unordered_key<T>` 收紧，`std::hash<T>` 的调用与 `T` 的 `==` 须为 `noexcept`，结果分别
+  就是 `std::size_t` 与 `bool`，不再接受只能转换过去的类型。`lru_cache` 的键与 `prefix_tree` 的字符类型随之。
+  标准库的哈希与内建类型、`std::string` 等都满足；此前接受、现在编译不过的有：哈希或 `==` 可能抛出的键、
+  哈希返回浮点数的键（转换成 `size_t` 越界即未定义行为）、哈希返回整数类型而非 `size_t` 的键。理由：扩容时
+  标准库对每个键重新求哈希、比较，其中抛出时 libstdc++ 在若干路径上终止进程，MSVC STL 清空整张表；
+  `lru_cache` 为此做的预留与回滚都靠猜标准库的实现，几次猜漏。现在 MSVC STL 上 Capacity 大于 65536 的
+  缓存扩容中途也不会清空。哈希或 `==` 里调用同一个缓存时，拒绝的异常逃出 `noexcept`，进程终止。
+- `lru_cache` 注明供库内部使用。
 
 #### 废弃
 
@@ -86,12 +96,13 @@
   和可能抛出的隐式转换（如 `operator int`）、哈希结果有不抛的隐式转换和可能抛出的 `explicit operator size_t`。
   漏判时缓存不预留，扩容中途抛出就清空整个缓存，违反 Capacity ≤ 65536 时不会清空的承诺。预留在三种标准库上
   都不比逐步扩容到满时多占哈希桶，只是提前分配；从不装满的缓存会多占，容量 65536 时至多约 1 MiB。
-  libstdc++ 上哈希结果的转换抛出时由标准库终止进程，与 `lru_cache` 无关。
+  libstdc++ 上哈希结果的转换抛出时由标准库终止进程，与 `lru_cache` 无关。这些键现在都不再满足
+  `unordered_key`（见「变更」），预留仍保留，只为省去扩容。
 - Linux（glibc）上，以 header-only 方式包含 IOv2 的插件被 `dlclose` 时，宿主进程不再因另一线程
   正在 `fork`（包括 `system()`、`popen()`）而偶发崩溃。`copyable_mutex.h` 在模块载入时以
   `pthread_atfork` 登记回调；glibc 卸载模块时注销它们，却不等待正在进行的 `fork`：`fork` 在调用
   每个回调之前释放登记表的锁，已取到插件回调的那次 `fork` 随后执行到已解除映射的代码（SIGSEGV），
-  崩在与插件无关的线程里。受影响的是有自己一份 fork 记录、因而卸得掉的插件：以 `-fvisibility=hidden`
+  崩在与插件无关的线程里（glibc 2.36 起如此，实测 2.31、2.35 不崩）。受影响的是有自己一份 fork 记录、因而卸得掉的插件：以 `-fvisibility=hidden`
   或 `-fno-gnu-unique` 编译，或 clang 编、宿主不含 IOv2；g++ 默认编出的插件本来就卸不掉。现在这样的
   模块载入后不可卸载（见「变更」）。`copyable_mutex` 的 fork 标记页也改为 fork 记录里整页对齐的零
   初始化成员，不再另行 `mmap`：记录因此在 x86 上大 4 KiB，在其他架构上大 64 KiB（Linux 在那里的
@@ -810,6 +821,22 @@ have no release line of their own.
   again, so a new version has to be loaded under a new file name. Why is in the Linux plugin
   unloading entry under "Fixed". On Linux this takes libdl (`-ldl`, an empty library from glibc
   2.34 on): the CMake package and `iov2.pc` add it, and a build going through neither has to.
+  Linked with `-static`, a program draws glibc's linker warning about that `dlopen` (and fails
+  to link with `-Wl,--fatal-warnings`); it can be ignored, as a static program never calls it.
+- **Source incompatible**: the concept `unordered_key<T>` is tighter: calling `std::hash<T>` and
+  `T`'s `==` have to be `noexcept`, and yield `std::size_t` and `bool` themselves, no longer a
+  type that only converts to them. `lru_cache`'s key and `prefix_tree`'s character type follow.
+  The standard library's hashes and the built-in types, `std::string` and the like qualify;
+  what was accepted and no longer compiles: a key whose hash or `==` may throw, one whose hash
+  returns a floating-point number (its conversion to `size_t` out of range is undefined), one
+  whose hash returns an integer type other than `size_t`. Why: as a map grows, the standard
+  library hashes and compares every key again, and a throw there ends the process on several
+  libstdc++ paths and empties the whole map on the MSVC STL; what `lru_cache` reserved and
+  rolled back for it rested on predicting the standard libraries, and the predictions missed
+  several times. On the MSVC STL a cache of a Capacity above 65536 no longer empties should its
+  map grow. A call into the same cache from the hash or `==` is refused by an exception that
+  leaves a `noexcept` function, and the process ends.
+- `lru_cache` is documented as for the library's internal use.
 
 #### Deprecated
 
@@ -859,14 +886,16 @@ have no release line of their own.
   to 65536 never does. On none of the three standard libraries does a reserved map hold more
   buckets than one grown full; reserving only takes them sooner, and costs a cache that never
   fills, at most about 1 MiB at a Capacity of 65536. On libstdc++ a throw in the hash result's
-  conversion ends the process in the standard library, whatever the cache does.
+  conversion ends the process in the standard library, whatever the cache does. None of these
+  keys satisfies `unordered_key` now (see Changed); the reservation stays, only to save the map
+  growing.
 - On Linux (glibc), a host no longer crashes now and then when it `dlclose`s a plugin that
   includes IOv2 in header-only mode while another thread forks (`system()` and `popen()`
   included). `copyable_mutex.h` registers `pthread_atfork` handlers as a module loads; glibc
   drops them as it unloads the module, but does not wait for a `fork` under way: `fork`
   releases the handler table's lock before it calls each handler, and a `fork` that had taken
   the plugin's handler then ran unmapped code (SIGSEGV), in a thread with nothing to do with the
-  plugin. Affected was a plugin with a fork record of its own, and so unloadable: built with
+  plugin (so from glibc 2.36 on; 2.31 and 2.35 did not crash as tested). Affected was a plugin with a fork record of its own, and so unloadable: built with
   `-fvisibility=hidden` or `-fno-gnu-unique`, or by clang for a host without IOv2; one g++
   builds by default could not be unloaded anyway. Such a module now cannot be unloaded once
   loaded (see "Changed"). The fork mark page `copyable_mutex` uses is also a page-aligned,

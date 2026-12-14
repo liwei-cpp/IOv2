@@ -30,12 +30,13 @@ namespace IOv2
 {
 /**
  * @lang{ZH}
- * 简单的最近最少使用（LRU）缓存。
+ * 简单的最近最少使用（LRU）缓存，供本库内部使用。
  *
  * 当缓存达到容量上限时，最久未被访问的项将被驱逐。
  * get() 和 put() 操作的平均时间复杂度为 O(1)。
  *
- * @tparam TK 键类型，必须可复制、可比较且可哈希
+ * @tparam TK 键类型，必须可复制，且满足 `unordered_key`：哈希与 `==` 不抛出，结果分别就是
+ *            `std::size_t` 与 `bool`
  * @tparam TV 值类型，必须可复制
  * @tparam Capacity 缓存的最大容量
  *
@@ -45,11 +46,14 @@ namespace IOv2
  *       这样的键存进去也查不到。键的 `==` 还须对其余的值是等价关系，哈希须与 `==` 一致。
  *
  * @note 被驱逐的值与 `put()` 替换下来的旧值，析构时可以调用本缓存的成员：它们在调用返回、缓存
- *       恢复一致之后才析构。除此之外，本缓存的成员函数运行期间不得再调用本缓存，缓存会查出来：
+ *       恢复一致之后才析构。替换时旧值移出项外，项里那份在赋值中析构，因此值的移动须转走其资源；
+ *       只能拷贝的值移出后项里仍是一份完整的旧值，它在赋值中析构时调用本缓存，同下文一样被拒。
+ *       除此之外，本缓存的成员函数运行期间不得再调用本缓存，缓存会查出来：
  *       在其中运行的用户代码（键与值的拷贝、移动、赋值，哈希，`==`，驱逐时键的析构，插入失败回滚时
- *       新项的析构）调用 `get()`、`put()`、`try_put()`，这次调用抛 `std::logic_error`，什么也不改；
- *       调用若出自析构函数，异常逃出析构函数，进程终止。缓存析构、移动构造、移动赋值期间调用本缓存
- *       （包括其中析构的项），或在本缓存的调用期间析构、移动它，进程同样终止（`std::terminate`）。
+ *       新项的析构）调用 `get()`、`put()`、`try_put()`，这次调用抛 `std::logic_error`，什么也不改。
+ *       缓存析构、移动构造、移动赋值期间其中析构的项调用本缓存，同样被拒。调用出自析构函数或不抛出
+ *       的哈希、`==` 时，异常若未在其中接住便逃出它们，进程终止。在本缓存的调用期间析构或移动它，
+ *       进程终止（`std::terminate`）；自移动赋值除外，它什么也不改。
  *
  * @par 示例
  * @code
@@ -63,12 +67,13 @@ namespace IOv2
  * @endif
  *
  * @lang{EN}
- * A simple Least Recently Used (LRU) cache.
+ * A simple Least Recently Used (LRU) cache, for this library's own use.
  *
  * When the cache reaches capacity, the least recently accessed item is evicted.
  * Both get() and put() operations have O(1) average time complexity.
  *
- * @tparam TK Key type, must be copyable, equality comparable, and hashable
+ * @tparam TK Key type, must be copyable and satisfy `unordered_key`: its hash and `==` do not
+ *            throw, and yield `std::size_t` and `bool` themselves
  * @tparam TV Value type, must be copyable
  * @tparam Capacity Maximum number of items to store
  *
@@ -80,14 +85,19 @@ namespace IOv2
  *
  * @note An evicted value, and an old value `put()` replaces, may call this cache's members as
  *       they are destroyed: that comes once the call has returned and the cache is whole again.
+ *       A replaced old value is moved out of the item, and what the move leaves there is
+ *       destroyed in the assignment, so a value's move must take its resources along: one that
+ *       can only be copied leaves a whole old value in the item, and that calling this cache as
+ *       it is destroyed in the assignment is refused like the calls below.
  *       Otherwise this cache may not be called while one of its member functions runs, and it
  *       finds out: user code run inside one (copying, moving or assigning a key or a value,
  *       hashing, `==`, destroying a key as it is evicted, destroying a new item as a failed insert
  *       is rolled back) that calls `get()`, `put()` or `try_put()` has that call throw
- *       `std::logic_error`, changing nothing; from a destructor, the exception leaves the
- *       destructor and ends the process. Calling this cache while it is destroyed, move
- *       constructed or move assigned (an item destroyed there included), or destroying or moving
- *       it while one of its calls runs, likewise ends the process (`std::terminate`).
+ *       `std::logic_error`, changing nothing. So is a call from an item destroyed while the cache
+ *       is destroyed, move constructed or move assigned. Made from a destructor, or from the hash
+ *       or `==`, which do not throw, the call's exception leaves them unless caught there, and
+ *       ends the process. Destroying or moving this cache while one of its calls runs ends the
+ *       process (`std::terminate`); a self-move assignment excepted, which changes nothing.
  *
  * @par Example
  * @code
@@ -242,10 +252,8 @@ public:
      * @param key 键
      * @param value 值
      * @return 如果插入了新项返回 true；键已存在，或键不等于自身（不缓存，见类说明）时返回 false
-     * @note 插入新项时若抛出异常（拷贝键或值、哈希、比较、分配内存），新项不会留在缓存里，缓存仍
-     *       一致且不超过容量；缓存已满时，最久未使用的项可能已被驱逐。例外：在 MSVC STL 上，
-     *       Capacity 大于 65536 且键的哈希或比较可能抛出时，哈希表扩容中途抛出会清空整个缓存
-     *       （缓存仍一致、可用）。
+     * @note 插入新项时若抛出异常（拷贝或移动键与值、分配内存），新项不会留在缓存里，缓存仍一致且
+     *       不超过容量；缓存已满时，最久未使用的项可能已被驱逐。
      * @throw std::logic_error 在本缓存的另一次调用期间被调用（见类说明）。
      * @endif
      *
@@ -259,12 +267,9 @@ public:
      * @param value The value
      * @return true if a new item was inserted; false if the key already existed, or is unequal
      *         to itself (not cached; see the class)
-     * @note If inserting a new item throws (copying the key or value, hashing, comparing,
-     *       allocating), the item is not left in the cache, which stays consistent and within
-     *       its capacity; when the cache was full, the least recently used item may have been
-     *       evicted. The exception: on the MSVC STL, with a Capacity above 65536 and a key whose
-     *       hash or comparison may throw, a throw while the map grows empties the whole cache
-     *       (which stays consistent and usable).
+     * @note If inserting a new item throws (copying or moving the key or value, allocating), the
+     *       item is not left in the cache, which stays consistent and within its capacity; when the cache
+     *       was full, the least recently used item may have been evicted.
      * @throw std::logic_error If called while another call on this cache runs (see the class).
      * @endif
      */
@@ -289,7 +294,7 @@ public:
 
         reserve_while_empty();
         // The new item is copied in first, as value may refer to the item about to be evicted;
-        // the eviction comes inside the try, so a hash or == throwing there changes nothing.
+        // the eviction comes inside the try, so an allocation failing there changes nothing.
         m_cache_list.emplace_front(key, value);
         const auto l_it = m_cache_list.begin();
         try
@@ -300,7 +305,11 @@ public:
         }
         catch (...)
         {
-            roll_back_insert(l_it);
+            // What throws above is an allocation, or a copy or move of the key, and leaves the
+            // map as it was but for an eviction already done, which took the item off the list as
+            // well (a rehash cannot empty the map, the hash and == not throwing: unordered_key).
+            // So the map matches the list once the new item is off it.
+            m_cache_list.erase(l_it);
             throw;
         }
 
@@ -379,7 +388,7 @@ public:
         }
         catch (...)
         {
-            roll_back_insert(l_it);
+            m_cache_list.erase(l_it);   // as in try_put
             throw;
         }
     }
@@ -391,18 +400,15 @@ private:
     // libraries' reserve converts 2^64 to size_t, which is undefined.
     static constexpr std::size_t reserve_limit = std::size_t{1} << 16;
 
-    // Called before an insert changes anything. The MSVC STL's rehash hashes and compares every
-    // key again, and clears the whole map should either throw; an empty map rehashes without
-    // them. Reserved while empty, the map never rehashes again: an insert follows its eviction,
-    // so the map holds at most Capacity items, and its buckets only grow, or move with the items.
-    // A clear() or a copy added later must keep that.
-    // Every cache reserves, whatever its hash and == may throw. Reserving only for those that
-    // might meant predicting the MSVC STL's own test (the hash's result converted by static_cast,
-    // == through std::equal_to's copy-initialization to bool), and each prediction missed a case.
-    // It saves nothing either: a map reserved for Capacity items has, once full, no more buckets
-    // than one grown to them on any of the three standard libraries, so reserving only spends the
-    // memory sooner, for a cache that never fills.
-    // A cache past reserve_limit grows its map as it fills; roll_back_insert() covers it.
+    // Called before an insert changes anything. Reserved while empty, the map never rehashes
+    // again: an insert follows its eviction, so the map holds at most Capacity items. That spends
+    // no more than a full cache would: a map reserved for Capacity items has, once full, no more
+    // buckets than one grown to them on any of the three standard libraries, so reserving only
+    // spends the memory sooner, for a cache that never fills.
+    // Rehashing would be safe as well. It hashes and compares every key again, and the MSVC STL
+    // empties the whole map should either throw; with unordered_key neither can, and each
+    // standard library allocates the new buckets before it changes anything. A cache past
+    // reserve_limit grows its map as it fills.
     void reserve_while_empty()
     {
         if constexpr (Capacity <= reserve_limit)
@@ -417,12 +423,10 @@ private:
     // and would otherwise run inside pop_back(), between the eviction and the insert, which then
     // found another item at the front. The map's copy of the key is destroyed by erase(), the
     // cache busy: a key's destructor calling it ends the process (see the class). The item is
-    // always in the map, as put() and try_put()
-    // keep a key unequal to itself out. It is found first and erased by iterator: the MSVC STL's
-    // erase by key on a map of unique keys is noexcept whenever the hash is, though it calls ==
-    // as well, so an == throwing there would end the process. find() and the list evicted gets
-    // let an exception through to the rollback, with nothing changed; erase by iterator calls no
-    // ==, and the MSVC STL hashes there before it changes anything. The splice cannot throw.
+    // always in the map, as put() and try_put() keep a key unequal to itself out. Only the list
+    // evicted gets may throw (the MSVC STL allocates in a list's default constructor), and lets
+    // the exception through to the rollback with nothing changed: find() and erase() call no
+    // more than the hash and ==, which do not throw (unordered_key), and the splice cannot throw.
     void evict_lru(std::optional<list_type>& evicted)
     {
         const auto victim = std::prev(m_cache_list.end());
@@ -430,18 +434,6 @@ private:
         evicted.emplace();
         m_cache_map.erase(m_it);
         evicted->splice(evicted->begin(), m_cache_list, victim);
-    }
-
-    // Takes the new item, at l_it, back off the list. Should the insert have rehashed the map and
-    // the MSVC STL cleared it, the list is cleared too: the cache loses what it held, but no node
-    // is left without its map entry, to be put again as a duplicate or evicted in place of a live
-    // entry. An eviction or insert that throws otherwise leaves the map matching the list once the
-    // new item is off it.
-    void roll_back_insert(typename list_type::iterator l_it) noexcept
-    {
-        m_cache_list.erase(l_it);
-        if (m_cache_map.size() != m_cache_list.size())
-            m_cache_list.clear();
     }
 
     // Marks the cache busy for one member function. A call that finds it busy already comes from
