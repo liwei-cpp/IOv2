@@ -137,7 +137,8 @@ inline void pin_image_of(const void* addr) noexcept
  * header-only 模式下为什么要钉：glibc 卸载模块时注销它登记的回调，却不等待正在进行的
  * `fork`：`fork` 在调用每个回调之前释放登记表的锁，`dlclose` 注销回调时不等它。另一线程的
  * `fork` 已取到本模块的回调、尚未执行完时模块解除映射，那次 `fork` 就执行到已解除映射的代码，
- * 宿主进程崩溃，崩在与模块无关的线程里。钉住后模块永不卸载，回调一直有效。
+ * 宿主进程崩溃，崩在与模块无关的线程里。钉住后模块永不卸载，回调一直有效。这是 glibc 2.36 起的
+ * 行为；实测 2.31、2.35 上 `dlclose` 与 `fork` 互相等待，不会崩，钉住在那里不必要，但无害。
  *
  * 做法：`dladdr1` 取模块的 `link_map`，按其中的名字以 `RTLD_NOLOAD | RTLD_NODELETE` 再打开一次。
  * 不用 `dladdr` 给的名字：主程序的那个取自 `argv[0]`，由 exec 的调用方决定，按它 `dlopen` 会去
@@ -147,6 +148,10 @@ inline void pin_image_of(const void* addr) noexcept
  * `dladdr1` 与这两个标志是 GNU 扩展；g++ 与 clang++ 编译 C++ 时预定义 `_GNU_SOURCE`，用户另
  * 定义 `_POSIX_C_SOURCE` 也看得见。glibc 2.34 以前它们在 libdl 里，IOv2 的 CMake 包与 `iov2.pc`
  * 在 header-only 模式下带上 `-ldl`。musl 从不卸载模块，不需要钉住。
+ *
+ * 静态链接（`-static`）时 glibc 的链接器会告警 `Using 'dlopen' in statically linked
+ * applications requires at runtime the shared libraries...`，加 `-Wl,--fatal-warnings` 即链接失败。
+ * 告警可以忽略：静态程序只有主程序一个模块，名字为空，上面就返回了，运行时从不调用 `dlopen`。
  * @endif
  *
  * @lang{EN}
@@ -160,7 +165,9 @@ inline void pin_image_of(const void* addr) noexcept
  * calls each handler, and `dlclose` does not wait for it as it drops them. Should the module
  * be unmapped while another thread's `fork` has taken one of its handlers and not finished it,
  * that `fork` runs unmapped code, and the host crashes, in a thread with nothing to do with the
- * module. Pinned, the module is never unloaded, and its handlers stay valid.
+ * module. Pinned, the module is never unloaded, and its handlers stay valid. That is glibc's
+ * behaviour from 2.36 on; on 2.31 and 2.35, as tested, `dlclose` and `fork` wait for each
+ * other and nothing crashes: the pin is needless there, though harmless.
  *
  * How: `dladdr1` gives the module's `link_map`, and the module is opened once more by the name
  * there, with `RTLD_NOLOAD | RTLD_NODELETE`. Not by the name `dladdr` gives: the main
@@ -173,6 +180,11 @@ inline void pin_image_of(const void* addr) noexcept
  * C++, so they are seen even where the user defines `_POSIX_C_SOURCE`. Before glibc 2.34 they
  * are in libdl, which IOv2's CMake package and `iov2.pc` add in header-only mode. musl never
  * unloads a module, and needs no pin.
+ *
+ * Linked with `-static`, a program draws glibc's linker warning `Using 'dlopen' in statically
+ * linked applications requires at runtime the shared libraries...`, and fails to link with
+ * `-Wl,--fatal-warnings`. The warning can be ignored: a static program has the main program as
+ * its only module, whose name is empty, so the function returns above and never calls `dlopen`.
  * @endif
  */
 inline void pin_image_of(const void* addr) noexcept
