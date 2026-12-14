@@ -120,6 +120,10 @@ elseif(IOV2_TEST_MODE STREQUAL "tsan")
     target_link_options(iov2_test_options INTERFACE -fsanitize=thread)
   endif()
 elseif(IOV2_TEST_MODE STREQUAL "coverage")
+  # g++ measures with gcov, which lcov reads. Clang, clang-cl and Apple clang
+  # measure with clang's source-based coverage instead: each run writes a
+  # .profraw where LLVM_PROFILE_FILE says, and llvm-profdata and llvm-cov turn
+  # those into the same LCOV report (see the coverage steps in ci.yml).
   if(MSVC)
     if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
       message(FATAL_ERROR
@@ -127,6 +131,22 @@ elseif(IOV2_TEST_MODE STREQUAL "coverage")
     endif()
     target_compile_options(iov2_test_options INTERFACE
         /Od /Z7 -fprofile-instr-generate -fcoverage-mapping)
+    # The objects name their runtime themselves (/DEFAULTLIB:clang_rt.profile...),
+    # but CMake links with the linker directly, not through the clang-cl driver
+    # that would have put clang's runtime directory on the library path.
+    execute_process(
+        COMMAND "${CMAKE_CXX_COMPILER}" /clang:-print-runtime-dir
+        OUTPUT_VARIABLE iov2_clang_runtime_dir
+        OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT IS_DIRECTORY "${iov2_clang_runtime_dir}")
+      message(FATAL_ERROR
+          "clang-cl reports no runtime directory ('${iov2_clang_runtime_dir}'), "
+          "so the profile runtime coverage links against cannot be found")
+    endif()
+    target_link_options(iov2_test_options INTERFACE "/LIBPATH:${iov2_clang_runtime_dir}")
+  elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(iov2_test_options INTERFACE
+        -g -O0 -fprofile-instr-generate -fcoverage-mapping)
     target_link_options(iov2_test_options INTERFACE -fprofile-instr-generate)
   else()
     target_compile_options(iov2_test_options INTERFACE -g -O0 --coverage)

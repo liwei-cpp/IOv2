@@ -1,0 +1,17 @@
+# Coverage comes in three uploads per commit, one per platform, each under its
+# flag: linux (the coverage job, g++ and gcov), windows and macos (the
+# windows-clang-cl and macos-clang portability jobs, clang source-based
+# coverage). Codecov merges them into one figure: a line counts once any
+# platform compiled it, and as covered once any platform ran it. Code a platform
+# never compiles -- the other platforms' backends -- is in no denominator there.
+#
+# Without the wait, the first upload to arrive would be reported as the
+# commit's figure, and the number would move when the others came in. A commit
+# where a platform's job fails before uploading therefore gets no status: look
+# at that job, not at Codecov.
+codecov:
+  notify:
+    after_n_builds: 3
+
+comment:
+  after_n_builds: 3
