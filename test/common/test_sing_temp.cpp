@@ -311,12 +311,10 @@ class self_using_on_construction : public sing_temp<self_using_on_construction>
     friend sing_temp<self_using_on_construction>;
 
 public:
-    static inline const self_using_on_construction* seen = nullptr;
-
     static void use()
     {
         const init pin;
-        seen = &pin.get();
+        (void)pin.get();
     }
 
 private:
