@@ -5,9 +5,14 @@
 
 #include <gtest/gtest.h>
 
+#include <csignal>
+#include <cstdio>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
+#if __has_include(<unistd.h>)
+#include <unistd.h>
+#endif
 
 using namespace IOv2;
 
@@ -243,3 +248,97 @@ TEST(SingTemp, AnInitAfterTheSingletonWasDestroyedConstructsItAgain)
     }
     EXPECT_EQ(probe::destructions, 2);
 }
+
+#if GTEST_HAS_DEATH_TEST
+namespace
+{
+// The death tests' SIGABRT handler says so, and the death is told from a crash, or from a
+// singleton used in its own construction or destruction that let the init through.
+void say_abort_on_abort()
+{
+    std::signal(SIGABRT, [](int) {
+        // Flushed: the UCRT buffers stderr redirected to a file.
+        std::fputs("sing_temp test: abort\n", stderr);
+        std::fflush(stderr);
+#if __has_include(<unistd.h>)
+        // Where it can, the child ends by exec rather than by the signal: valgrind checks a
+        // process for leaks as it ends, an exec runs no exit check. false fails, as
+        // EXPECT_DEATH wants; if it cannot run, abort() goes on.
+        ::execlp("false", "false", static_cast<char*>(nullptr));  // NOLINT(cppcoreguidelines-pro-type-vararg)
+#endif
+    });
+}
+
+// A singleton that registers no hook and, being destroyed, goes through a function that
+// pins it with an init of its own, as a logger's helper would. Only the first destruction
+// does, so before the init refused it the singleton was destroyed twice and the process
+// went on.
+class self_using_on_destruction : public sing_temp<self_using_on_destruction>
+{
+    friend sing_temp<self_using_on_destruction>;
+
+public:
+    static inline bool used = false;
+
+    static void use()
+    {
+        const init pin;
+        (void)pin.get();
+    }
+
+private:
+    self_using_on_destruction() = default;
+    ~self_using_on_destruction()
+    {
+        if (!used)
+        {
+            used = true;
+            use();
+        }
+    }
+};
+
+void destroy_a_singleton_that_uses_itself()
+{
+    say_abort_on_abort();
+    const self_using_on_destruction::init lifetime;
+}
+
+// A singleton whose constructor goes through a function that pins it with an init of its
+// own. Before the init refused it, that init gave a reference bound to null.
+class self_using_on_construction : public sing_temp<self_using_on_construction>
+{
+    friend sing_temp<self_using_on_construction>;
+
+public:
+    static inline const self_using_on_construction* seen = nullptr;
+
+    static void use()
+    {
+        const init pin;
+        seen = &pin.get();
+    }
+
+private:
+    self_using_on_construction() { use(); }
+    ~self_using_on_construction() = default;
+};
+
+void construct_a_singleton_that_uses_itself()
+{
+    say_abort_on_abort();
+    const self_using_on_construction::init lifetime;
+}
+}
+
+// Neither is supported: the init made inside ~T() or T() ends the process.
+TEST(SingTempDeathTest, AnInitMadeInTheSingletonsDestructorEndsTheProcess)
+{
+    EXPECT_DEATH(destroy_a_singleton_that_uses_itself(), "sing_temp test: abort");
+}
+
+TEST(SingTempDeathTest, AnInitMadeInTheSingletonsConstructorEndsTheProcess)
+{
+    EXPECT_DEATH(construct_a_singleton_that_uses_itself(), "sing_temp test: abort");
+}
+#endif
