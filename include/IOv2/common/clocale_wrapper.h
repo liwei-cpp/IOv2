@@ -63,9 +63,9 @@ struct clocale_wrapper
      *       glibc 接受重复的类别（以后一个为准）与末尾的多个 `;`，Windows 后端两者都拒绝。
      * @note Windows 上简单名字也要五个类别都设上。CRT 只要有一个类别接受就报成功，不接受的类别沿用
      *       调用线程原来的 locale：LC_CTYPE 不接受 10001、50220 等代码页而其余类别接受，`".10001"`
-     *       因此抛 `io_error`。CRT 内部分配失败也会这样只设上一部分，同样拒绝；但它也可能让名字
-     *       设对而代码页、BCP-47 名这些派生信息乃至某个类别的数据缺失或出错，这查不出来，所得 locale
-     *       可能不完整。
+     *       因此抛 `io_error`。CRT 内部分配失败也会只设上一部分，或让名字设对而某个类别的数据缺失；
+     *       UCRT 此时把 errno 设成 `ENOMEM`，据此一律抛 `std::bad_alloc`，不会得到不完整的 locale。
+     *       分配失败若发生在 Windows NLS 函数内部（不经 UCRT 的堆）则查不出来。
      * @note Windows 上构造要临时切换一个线程的 locale（per-thread 模式，见 `clocale_user`），用完
      *       恢复。调用线程在全局模式时切换的是它自己，恢复后回到全局模式、跟随全局 locale。已在
      *       per-thread 模式时，它的 locale 未必恢复得了（见下一条），先起一个线程确认（每线程记住
@@ -125,10 +125,10 @@ struct clocale_wrapper
      *       as soon as one category takes it, leaving those that do not as the calling thread
      *       had them: LC_CTYPE refuses code pages such as 10001 and 50220 that the other
      *       categories take, so `".10001"` throws `io_error`. An allocation failing inside the
-     *       CRT can set a name partly in the same way, and that is rejected too; but it can also
-     *       set the name right and leave derived information (code pages, BCP-47 names), or even
-     *       a category's data, missing or wrong, which nothing detects, so the locale may be
-     *       incomplete.
+     *       CRT can set a name partly too, or set it right with a category's data missing; the
+     *       UCRT then sets errno to `ENOMEM`, by which such a call throws `std::bad_alloc`, never
+     *       giving an incomplete locale. One failing inside the Windows NLS functions (not on the
+     *       UCRT's heap) goes untold.
      * @note On Windows construction switches a thread's locale for a moment (in per-thread
      *       mode, see `clocale_user`) and puts it back. A calling thread in global mode is the
      *       one switched, and back in global mode it follows the global locale. For one in
@@ -199,17 +199,20 @@ struct clocale_wrapper
      * @lang{ZH}
      * 复制出一个独立的 locale，名字随之复制。
      * @throws io_error 复制 locale 失败。
-     * @note Windows 上复制与构造一样临时切换一个线程的 locale，切换只做了一部分（CRT 内部分配失败）
-     *       时抛 `io_error`，不会得到缺类别的副本；切换哪个线程、如何恢复与构造函数的注记相同。
+     * @throws std::bad_alloc Windows 上 CRT 内部分配失败，或起不了线程。
+     * @note Windows 上复制与构造一样临时切换一个线程的 locale，CRT 内部分配失败时抛
+     *       `std::bad_alloc`，不会得到缺类别的副本；切换哪个线程、如何恢复与构造函数的注记相同。
      * @endif
      *
      * @lang{EN}
      * Copies into an independent locale, the name copied along.
      * @throws io_error Copying the locale fails.
-     * @note On Windows a copy switches a thread's locale for a moment as construction does; a
-     *       switch made in part only (an allocation failing inside the CRT) throws `io_error`
-     *       rather than giving a copy with a category missing, and which thread is switched and
-     *       how it is put back are as in the constructor's note.
+     * @throws std::bad_alloc On Windows, when an allocation fails inside the CRT or a thread
+     *         cannot be started.
+     * @note On Windows a copy switches a thread's locale for a moment as construction does; an
+     *       allocation failing inside the CRT throws `std::bad_alloc` rather than giving a copy
+     *       with a category missing, and which thread is switched and how it is put back are as
+     *       in the constructor's note.
      * @endif
      */
     clocale_wrapper(const clocale_wrapper& val)
@@ -507,11 +510,10 @@ struct clocale_user
      * @lang{ZH}
      * 构造一个语言环境守卫，切换到指定的语言环境。
      * @param wrapper 要切换到的语言环境；本守卫存续期间须保持存活，见类说明
-     * @throws io_error 如果 wrapper 处于 moved-from 状态；Windows 上 `setlocale` 拒绝切换、或只切换了
-     *         部分类别（CRT 内部分配失败时）也抛；原在 per-thread 模式的线程，其 locale 事后恢复
-     *         不了时（见析构函数的注记）也抛，线程不动
-     * @throws std::bad_alloc Windows 上切换失败后，原在 per-thread 模式的线程又只恢复了一部分（CRT
-     *         内部分配失败），线程可能停在部分切换的 locale 上；起不了确认恢复用的线程时也抛
+     * @throws io_error 如果 wrapper 处于 moved-from 状态；Windows 上 `setlocale` 拒绝切换也抛；原在
+     *         per-thread 模式的线程，其 locale 事后恢复不了时（见析构函数的注记）也抛，线程不动
+     * @throws std::bad_alloc Windows 上 CRT 内部分配失败（线程先恢复；恢复时又分配失败的，原在
+     *         per-thread 模式的线程可能停在部分切换的 locale 上），或起不了确认恢复用的线程
      * @note 捕获当前线程的语言环境以便稍后恢复。POSIX 上用 `uselocale`；Windows 上让本线程进入
      *       per-thread locale 模式后 `setlocale`，只影响本线程，析构时连同模式一起恢复。
      * @endif
@@ -521,13 +523,12 @@ struct clocale_user
      * @param wrapper The locale to switch to; it has to stay alive while this guard does, see
      *        the class
      * @throws io_error If wrapper is in moved-from state; on Windows also if `setlocale`
-     *         refuses the switch or makes it for some categories only (an allocation failing
-     *         inside the CRT), or if a thread that was in per-thread mode could not be put back
-     *         in its locale afterwards (see the destructor's note), the thread left alone
-     * @throws std::bad_alloc On Windows, when after a failed switch a thread that was in
-     *         per-thread mode is put back in part only (an allocation failing inside the CRT),
-     *         which may leave it on a partly switched locale; also when the thread that checks
-     *         the putting back cannot be started
+     *         refuses the switch, or if a thread that was in per-thread mode could not be put
+     *         back in its locale afterwards (see the destructor's note), the thread left alone
+     * @throws std::bad_alloc On Windows, when an allocation fails inside the CRT (the thread is
+     *         put back first; one failing there too may leave a thread that was in per-thread
+     *         mode on a partly switched locale), or when the thread that checks the putting back
+     *         cannot be started
      * @note Captures the current thread's locale for later restoration. On POSIX this is
      *       `uselocale`; on Windows the thread enters per-thread locale mode and calls
      *       `setlocale`, which affects this thread alone, and the destructor restores the

@@ -286,9 +286,9 @@
 - Windows 上，`clocale_wrapper` 只接受 CRT 为五个类别都设上的简单名字，否则抛 `io_error`。CRT 只要
   有一个类别接受就报成功，不接受的类别沿用调用线程原来的 locale：当前的 Windows 上 LC_CTYPE 不接受
   10001、50220、52936 等 14 个代码页而其余类别接受，`".10001"`、`"English_United States.50220"`
-  此前得到 `LC_CTYPE` 为调用线程原 locale 的混合 locale（`ctype_name()` 报 `"C"`）。CRT 内部分配
-  失败也会这样只设上一部分，构造时同样拒绝；`clocale_user` 的切换只成功一部分时也抛 `io_error`，
-  以复合名字构造的 wrapper 也一样（此前只查简单名字）。CRT 按名字新建 locale 对象时也会这样，缺了类别
+  此前得到 `LC_CTYPE` 为调用线程原 locale 的混合 locale（`ctype_name()` 报 `"C"`）。`clocale_user`
+  的切换只成功一部分时也抛 `io_error`，以复合名字构造的 wrapper 也一样（此前只查简单名字）。CRT 内部
+  分配失败也会这样只设上一部分，见下面 errno 的一条。CRT 按名字新建 locale 对象时也会这样，缺了类别
   照样返回，名字却全对，ctype 等 facet 便按 `"C"` 建表；现在构造与复制都直接取线程切换后、核对过的
   locale。调用线程原在 per-thread 模式时，构造、复制、解析初始 locale 与切换失败之后的恢复若只完成
   一部分，抛 `std::bad_alloc`，此前照常返回而线程停在混合 locale 上。
@@ -320,6 +320,19 @@
   不是它，也无法退回。包装只有四个关系运算符、没有 `<=>` 的随机访问迭代器时，改为转发这四个运算符，
   不再提供 `<=>`：此前 `<=>` 按被包装者缺失的那个推导，比较两个这样的 stamp 即编译失败，`timeio::get`
   也编不过。
+- Windows 上，CRT 内部分配失败一律抛 `std::bad_alloc`。UCRT 每次分配失败都把 errno 设成 `ENOMEM`，
+  而 `setlocale` 在这时可能返回空指针、只设上部分类别，也可能名字全对而某个类别的数据是空的，单看
+  结果分不出来；后端此前各处凭结果猜，有几处猜错。现在每次 `setlocale` 都看 errno：
+  - `clocale_wrapper` 构造、拷贝与 `clocale_user` 遇分配失败时，此前有时抛 `io_error`；拷贝有时得到
+    一个在别的线程里再也拷贝不了的 wrapper。现在抛 `std::bad_alloc`。
+  - 解析初始 locale（没有设置 `LC_ALL`、`LC_*`、`LANG` 时取用户缺省 locale）此前可能悄悄得到 `"C"`，
+    现在抛 `std::bad_alloc`。
+  - 已在 per-thread 模式的调用线程，构造、拷贝、解析初始 locale 之后恢复时，此前可能悄悄换成 locale
+    的 BCP-47 写法（`Japanese_Japan.932` 变成 `ja`），现在恢复不了原名即抛 `std::bad_alloc`。
+  - 一次分配失败不再让该线程此后的 `clocale_user` 一直抛 `io_error`：此前"恢复不了"的答案连同分配
+    失败造成的一并记住，直到被别的答案挤掉。
+
+  分配失败发生在 Windows NLS 函数内部（不经 UCRT 的堆）时 errno 不变，仍查不出来。
 
 ### [2.0.0] - 2026-11-29
 
@@ -1178,10 +1191,10 @@ have no release line of their own.
   a name, leaving those that do not as the calling thread had them: on current Windows LC_CTYPE
   refuses 14 code pages that the other categories take, among them 10001, 50220 and 52936, so
   `".10001"` or `"English_United States.50220"` gave a mixed locale whose `LC_CTYPE` was the
-  calling thread's (`ctype_name()` reporting `"C"`). An allocation failing inside the CRT sets a
-  name partly in the same way; construction rejects that too, and a `clocale_user` whose switch
-  takes only partly throws `io_error` as well, now also for a wrapper built from a composite name
-  (only simple names were checked). The CRT creating a locale object from a name does the same,
+  calling thread's (`ctype_name()` reporting `"C"`). A `clocale_user` whose switch takes only
+  partly throws `io_error` as well, now also for a wrapper built from a composite name (only
+  simple names were checked). An allocation failing inside the CRT sets a name partly in the
+  same way; see the errno entry below. The CRT creating a locale object from a name does the same,
   returning it with a category missing and every name right, so that the ctype and other facets
   built their tables as in `"C"`; construction and copying now take the thread's locale once
   switched and checked. For a calling thread that was in per-thread mode already, putting it back
@@ -1231,6 +1244,26 @@ have no release line of their own.
   four relational operators but no `<=>`, it forwards those four instead of a `<=>`; a `<=>`
   deduced from the missing one made comparing two such stamps a compile error, and
   `timeio::get` did not compile with them.
+- On Windows, an allocation failing inside the CRT throws `std::bad_alloc`, always. The UCRT
+  sets errno to `ENOMEM` whenever one fails, while `setlocale` may then return null, set some
+  categories only, or get every name right with a category's data missing, which the result
+  alone does not tell; the backend used to guess from the result, and guessed wrong in places.
+  Every `setlocale` now looks at errno:
+  - Constructing or copying a `clocale_wrapper`, and `clocale_user`, sometimes threw `io_error`
+    on an allocation failure, and a copy could come out unable ever to be copied in another
+    thread. They throw `std::bad_alloc` now.
+  - Resolving the initial locale (the user's default, when no `LC_ALL`, `LC_*` or `LANG` is
+    set) could silently give `"C"`; it throws `std::bad_alloc` now.
+  - A calling thread already in per-thread mode, put back after constructing, copying or
+    resolving the initial locale, could silently be put back by the locale's BCP-47 spelling
+    (`Japanese_Japan.932` becoming `ja`); not put back by its name, it now throws
+    `std::bad_alloc`.
+  - One allocation failure no longer makes every later `clocale_user` on the thread throw
+    `io_error`: the "cannot be put back" answer an allocation failure gave was kept with the
+    true ones, until others pushed it out.
+
+  An allocation failing inside the Windows NLS functions (not on the UCRT's heap) leaves errno
+  alone and still goes untold.
 
 ### [2.0.0] - 2026-11-29
 
