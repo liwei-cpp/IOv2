@@ -323,12 +323,14 @@ namespace IOv2
      *
      * 要求 T 可判等，`std::hash<T>` 可默认构造；经 `const std::hash<T>&` 以 `const T&` 调用
      * 不抛出、结果就是 `std::size_t`，两个 `const T&` 的 `==` 不抛出、结果就是 `bool`。没有特化
-     * 的 `std::hash<T>` 是被禁用的特化，不满足本概念。
+     * 的 `std::hash<T>` 是被禁用的特化，不满足本概念。`std::hash<T>` 对象自身的拷贝、移动（构造
+     * 与赋值）和交换也不得抛出；不声明这些成员的特化自然满足。
      *
      * 比标准库对无序容器键的要求严：哈希与判等可能抛出、或结果要经转换的键，各家标准库的处理
      * 不一（libstdc++ 在 noexcept 函数里重算哈希而终止进程，MSVC STL 扩容中途抛出即清空整个
-     * 表，结果为浮点时转换越界是未定义行为），本库不为它们各写一套应对，一律不收。标准库的
-     * 哈希与判等（字符类型、`std::string`、`std::filesystem::path` 等）都满足。
+     * 表，结果为浮点时转换越界是未定义行为），本库不为它们各写一套应对，一律不收。哈希对象的
+     * 拷贝、移动或交换抛出时，移动到一半的 `std::unordered_map` 状态不定（可能指向已释放的节点），
+     * 同样不收。标准库的哈希与判等（字符类型、`std::string`、`std::filesystem::path` 等）都满足。
      *
      * 不要求可拷贝：只能移动的类型同样可以作为无序容器的键。需要拷贝键的使用者应另行约束。
      *
@@ -343,16 +345,20 @@ namespace IOv2
      * through a `const std::hash<T>&` on a `const T&` must not throw and must yield
      * `std::size_t` itself, and `==` on two `const T&` must not throw and must yield `bool`
      * itself. A `std::hash<T>` that has not been specialized is a disabled specialization
-     * and does not satisfy this concept.
+     * and does not satisfy this concept. Copying, moving (constructing and assigning) and
+     * swapping the `std::hash<T>` object itself must not throw either, as they do not in a
+     * specialization that declares none of these members.
      *
      * Stricter than the standard library's requirements on an unordered container's key: a
      * key whose hash or `==` may throw, or whose result needs a conversion, is handled
      * differently by each standard library (libstdc++ hashes again inside a noexcept
      * function and ends the process, the MSVC STL empties the whole table should a rehash
      * throw midway, and a floating-point result converted out of range is undefined), and
-     * rather than meet each, this library takes none of them. The standard library's hashes
-     * and comparisons (character types, `std::string`, `std::filesystem::path`, ...) all
-     * qualify.
+     * rather than meet each, this library takes none of them. Nor does it take a key whose
+     * hash object throws as it is copied, moved or swapped: that leaves a
+     * `std::unordered_map` half moved, in no particular state (it may point to freed nodes).
+     * The standard library's hashes and comparisons (character types, `std::string`,
+     * `std::filesystem::path`, ...) all qualify.
      *
      * Copyability is not required: a move-only type can be an unordered container's key as
      * well. Users that copy keys must constrain that separately.
@@ -363,6 +369,11 @@ namespace IOv2
     template <typename T>
     concept unordered_key = std::equality_comparable<T>
                          && std::default_initializable<std::hash<T>>
+                         && std::is_nothrow_copy_constructible_v<std::hash<T>>
+                         && std::is_nothrow_move_constructible_v<std::hash<T>>
+                         && std::is_nothrow_copy_assignable_v<std::hash<T>>
+                         && std::is_nothrow_move_assignable_v<std::hash<T>>
+                         && std::is_nothrow_swappable_v<std::hash<T>>
                          && requires (const std::hash<T>& h, const T& a, const T& b) {
                                 { h(a) } noexcept -> std::same_as<std::size_t>;
                                 { a == b } noexcept -> std::same_as<bool>;
