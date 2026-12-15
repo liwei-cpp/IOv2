@@ -515,7 +515,12 @@ namespace
             g_early_forks = false;
             const pid_t pid = ::fork();
             if (pid == 0)
-                ::_exit(0);
+            {
+                // Not a plain _exit: Valgrind would check this process for leaks, and find what
+                // belongs to the threads that did not come along.
+                ::execl("/bin/true", "true", static_cast<char*>(nullptr));
+                ::_exit(127);
+            }
             ::waitpid(pid, nullptr, 0);
         }
         g_early_lock->lock();
