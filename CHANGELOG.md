@@ -58,9 +58,11 @@
   以 `-static` 链接时 glibc 的链接器会对其中的 `dlopen` 告警（加 `-Wl,--fatal-warnings` 即链接失败），
   可以忽略：静态程序里运行时从不调用它。
 - **源代码不兼容**：概念 `unordered_key<T>` 收紧，`std::hash<T>` 的调用与 `T` 的 `==` 须为 `noexcept`，结果分别
-  就是 `std::size_t` 与 `bool`，不再接受只能转换过去的类型。`lru_cache` 的键与 `prefix_tree` 的字符类型随之。
+  就是 `std::size_t` 与 `bool`，不再接受只能转换过去的类型；`std::hash<T>` 对象自身的拷贝、移动与交换也须为
+  `noexcept`。`lru_cache` 的键与 `prefix_tree` 的字符类型随之。
   标准库的哈希与内建类型、`std::string` 等都满足；此前接受、现在编译不过的有：哈希或 `==` 可能抛出的键、
-  哈希返回浮点数的键（转换成 `size_t` 越界即未定义行为）、哈希返回整数类型而非 `size_t` 的键。理由：扩容时
+  哈希返回浮点数的键（转换成 `size_t` 越界即未定义行为）、哈希返回整数类型而非 `size_t` 的键、哈希对象拷贝或
+  移动可能抛出的键（移动 `lru_cache`、`prefix_tree` 时在其中抛出，此后再用它们即释放后使用）。理由：扩容时
   标准库对每个键重新求哈希、比较，其中抛出时 libstdc++ 在若干路径上终止进程，MSVC STL 清空整张表；
   `lru_cache` 为此做的预留与回滚都靠猜标准库的实现，几次猜漏。现在 MSVC STL 上 Capacity 大于 65536 的
   缓存扩容中途也不会清空。哈希或 `==` 里调用同一个缓存时，拒绝的异常逃出 `noexcept`，进程终止。
@@ -838,11 +840,14 @@ have no release line of their own.
   to link with `-Wl,--fatal-warnings`); it can be ignored, as a static program never calls it.
 - **Source incompatible**: the concept `unordered_key<T>` is tighter: calling `std::hash<T>` and
   `T`'s `==` have to be `noexcept`, and yield `std::size_t` and `bool` themselves, no longer a
-  type that only converts to them. `lru_cache`'s key and `prefix_tree`'s character type follow.
+  type that only converts to them; copying, moving and swapping the `std::hash<T>` object itself
+  have to be `noexcept` too. `lru_cache`'s key and `prefix_tree`'s character type follow.
   The standard library's hashes and the built-in types, `std::string` and the like qualify;
   what was accepted and no longer compiles: a key whose hash or `==` may throw, one whose hash
   returns a floating-point number (its conversion to `size_t` out of range is undefined), one
-  whose hash returns an integer type other than `size_t`. Why: as a map grows, the standard
+  whose hash returns an integer type other than `size_t`, one whose hash object may throw as it
+  is copied or moved (thrown while an `lru_cache` or a `prefix_tree` was moved, that made using
+  them afterwards a use after free). Why: as a map grows, the standard
   library hashes and compares every key again, and a throw there ends the process on several
   libstdc++ paths and empties the whole map on the MSVC STL; what `lru_cache` reserved and
   rolled back for it rested on predicting the standard libraries, and the predictions missed

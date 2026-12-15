@@ -128,6 +128,39 @@ struct std::hash<hash_double>
     double operator()(const hash_double& k) const noexcept { return k.v * 1e30; }
 };
 
+// Nor may the hash object itself throw as it is copied, moved or swapped, which would leave a map
+// half moved. One key for each of the five, throwing there alone.
+namespace
+{
+    enum class hasher_op { none, copy, move, copy_assign, move_assign, swap };
+
+    template <hasher_op Throws>
+    struct hasher_op_throws
+    {
+        int v;
+        bool operator==(const hasher_op_throws&) const noexcept = default;
+    };
+}
+
+template <hasher_op Throws>
+struct std::hash<hasher_op_throws<Throws>>
+{
+    hash() = default;
+    hash(const hash&) noexcept(Throws != hasher_op::copy) {}
+    hash(hash&&) noexcept(Throws != hasher_op::move) {}
+    hash& operator=(const hash&) noexcept(Throws != hasher_op::copy_assign) { return *this; }
+    hash& operator=(hash&&) noexcept(Throws != hasher_op::move_assign) { return *this; }
+    friend void swap(hash&, hash&) noexcept(Throws != hasher_op::swap) {}
+    std::size_t operator()(const hasher_op_throws<Throws>& k) const noexcept { return static_cast<std::size_t>(k.v); }
+};
+
+static_assert(IOv2::unordered_key<hasher_op_throws<hasher_op::none>>);
+static_assert(!IOv2::unordered_key<hasher_op_throws<hasher_op::copy>>);
+static_assert(!IOv2::unordered_key<hasher_op_throws<hasher_op::move>>);
+static_assert(!IOv2::unordered_key<hasher_op_throws<hasher_op::copy_assign>>);
+static_assert(!IOv2::unordered_key<hasher_op_throws<hasher_op::move_assign>>);
+static_assert(!IOv2::unordered_key<hasher_op_throws<hasher_op::swap>>);
+
 static_assert(!IOv2::unordered_key<hash_may_throw>);
 static_assert(!IOv2::unordered_key<eq_may_throw>);
 static_assert(!IOv2::unordered_key<eq_not_bool>);
