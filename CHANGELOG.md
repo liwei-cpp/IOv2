@@ -68,6 +68,8 @@
   标准库对每个键重新求哈希、比较，其中抛出时 libstdc++ 在若干路径上终止进程，MSVC STL 清空整张表；
   `lru_cache` 为此做的预留与回滚都靠猜标准库的实现，几次猜漏。现在 MSVC STL 上 Capacity 大于 65536 的
   缓存扩容中途也不会清空。哈希或 `==` 里调用同一个缓存时，拒绝的异常逃出 `noexcept`，进程终止。
+- `lru_cache::put()` 约束值可移动赋值。不可赋值的值（如带 `const` 成员的）此前调用它就编译不过，只是错误报在
+  头文件内部；`try_put()` 不要求。
 - `lru_cache` 注明供库内部使用。
 
 #### 废弃
@@ -81,6 +83,8 @@
   `std::runtime_error`。
 - 信号处理函数在另一次 `fork()` 进行途中又 fork、其子进程从处理函数返回继续运行时，这个子进程此后 fork 出的进程
   不再可能永久阻塞在别的线程持有的 `copyable_mutex`（标准流的锁等）上。
+- 比 IOv2 早登记的 `pthread_atfork` 子进程回调先 fork 再加锁时，不再永久阻塞在 fork 时别的线程持有的
+  `copyable_mutex` 上。
 - `lru_cache` 与 `prefix_tree` 的值类型重载了一元 `&` 时，命中不再可能被报成未命中或编译不过。
 - `lru_cache` 不再缓存不等于自身的键（如 `double` 的 NaN）：`put()` 什么也不做，`try_put()` 返回 false。此前这样的键
   存进去后查不到，等它被驱逐时缓存对哈希表的 `end()` 执行 `erase`，是未定义行为（UBSan 报错，MSVC 调试版访问违例）。
@@ -864,6 +868,9 @@ have no release line of their own.
   several times. On the MSVC STL a cache of a Capacity above 65536 no longer empties should its
   map grow. A call into the same cache from the hash or `==` is refused by an exception that
   leaves a `noexcept` function, and the process ends.
+- `lru_cache::put()` is constrained to values that are move assignable. Calling it with one that
+  is not (with a `const` member, say) did not compile before either, but the error came from
+  inside the header; `try_put()` does not ask for it.
 - `lru_cache` is documented as for the library's internal use.
 
 #### Deprecated
@@ -879,6 +886,8 @@ have no release line of their own.
 - When a signal handler forks during another `fork()` and its child returns from the signal
   handler and runs on, the processes that child forks later can no longer block forever on a
   `copyable_mutex` (a standard stream's lock, say) that another thread held.
+- A `pthread_atfork` child handler registered before IOv2's that forks and then locks no longer
+  blocks forever on a `copyable_mutex` another thread held at the fork.
 - `lru_cache` and `prefix_tree` no longer report a hit as a miss, or fail to compile, when the
   value type overloads unary `&`.
 - `lru_cache` no longer caches a key unequal to itself (a `double` NaN, say): `put()` does

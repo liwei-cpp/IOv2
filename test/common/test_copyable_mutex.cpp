@@ -501,6 +501,8 @@ namespace
     // Written by the handler in a child, read there; the parent's copies stay false.
     bool g_early_saw_a_fork_pending = false;
     bool g_early_locked = false;
+    // Whether the handler forks, once, before it locks.
+    bool g_early_forks = false;
 
     void early_child_handler()
     {
@@ -508,6 +510,14 @@ namespace
             return;
         // Nonzero only until IOv2's child handler has run, so this handler ran first.
         g_early_saw_a_fork_pending = detail::copyable_mutex_fork_state.forking.load() != 0;
+        if (g_early_forks)
+        {
+            g_early_forks = false;
+            const pid_t pid = ::fork();
+            if (pid == 0)
+                ::_exit(0);
+            ::waitpid(pid, nullptr, 0);
+        }
         g_early_lock->lock();
         g_early_lock->unlock();
         g_early_locked = true;
@@ -539,6 +549,22 @@ TEST(CopyableMutex, AChildHandlerRegisteredBeforeIOv2sTakesALockAnotherThreadHel
         << "the early child handler has to run before IOv2's";
     while_another_thread_holds(m, [](auto& x) { x.lock(); }, [](auto& x) { x.unlock(); }, [&] {
         EXPECT_TRUE(child_gets_through([] { return g_early_locked; }));
+    });
+#else
+    GTEST_SKIP() << "needs fork(), glibc's constructor priorities and header-only mode";
+#endif
+}
+
+// That fork's prepare handler writes the mark and the process id the child knows itself by.
+TEST(CopyableMutex, AnEarlyChildHandlerThatForksFirstTakesALockAnotherThreadHeld)
+{
+#if IOV2_TEST_LINUX_GLIBC && !defined(IOV2_SHARED)
+    copyable_mutex<std::mutex> m;
+    const early_lock_scope scope(m);
+    while_another_thread_holds(m, [](auto& x) { x.lock(); }, [](auto& x) { x.unlock(); }, [&] {
+        g_early_forks = true;
+        EXPECT_TRUE(child_gets_through([] { return g_early_saw_a_fork_pending && g_early_locked; }));
+        g_early_forks = false;
     });
 #else
     GTEST_SKIP() << "needs fork(), glibc's constructor priorities and header-only mode";

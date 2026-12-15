@@ -196,6 +196,23 @@ namespace
     };
 }
 
+// put() assigns the value it replaces, so it is not there for a value that cannot be assigned;
+// try_put(), which replaces none, is.
+namespace
+{
+    struct unassignable_value { const int val; };
+
+    template <typename TCache, typename TV>
+    concept can_put = requires (TCache& c, const TV& v) { c.put(1, v); };
+
+    template <typename TCache, typename TV>
+    concept can_try_put = requires (TCache& c, const TV& v) { c.try_put(1, v); };
+}
+
+static_assert(can_put<IOv2::lru_cache<int, int, 2>, int>);
+static_assert(!can_put<IOv2::lru_cache<int, unassignable_value, 2>, unassignable_value>);
+static_assert(can_try_put<IOv2::lru_cache<int, unassignable_value, 2>, unassignable_value>);
+
 static_assert(!IOv2::unordered_key<hash_may_throw>);
 static_assert(!IOv2::unordered_key<eq_may_throw>);
 static_assert(!IOv2::unordered_key<eq_not_bool>);

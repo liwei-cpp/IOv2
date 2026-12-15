@@ -28,7 +28,8 @@ namespace IOv2
  * 基于 CRTP（奇异递归模板模式）的单例模板基类。
  *
  * 此类设计用于在静态初始化期间（main() 之前）创建单例对象。
- * init 对象按引用计数工作（见 `init`），确保单例在整个程序中只被构造一次；
+ * init 对象按引用计数工作（见 `init`）：只要还有 init 对象存活，单例就只有一个，不会重复
+ * 构造。没有登记退出钩子的单例在最后一个 init 对象析构时析构，此后再来的 init 对象会重新构造它；
  * 进程退出时对单例做什么由派生类在构造时登记的退出钩子决定（见 `exit_hook`）。
  *
  * @tparam T 派生类类型（CRTP 模式）
@@ -72,10 +73,11 @@ namespace IOv2
  * CRTP (Curiously Recurring Template Pattern) based singleton template base class.
  *
  * This class is designed for creating singleton objects during static initialization
- * (before main()). Init objects are reference-counted (see `init`), which ensures the
- * singleton is constructed exactly once across the whole program; what happens to it
- * at process exit is decided by the exit hook the derived class registers at
- * construction (see `exit_hook`).
+ * (before main()). Init objects are reference-counted (see `init`): while any is alive
+ * there is one singleton, never constructed a second time. A singleton with no exit hook
+ * registered is destroyed along with the last init object, and an init object that comes
+ * afterwards constructs it anew. What happens to the singleton at process exit is decided
+ * by the exit hook the derived class registers at construction (see `exit_hook`).
  *
  * @tparam T The derived class type (CRTP pattern)
  *

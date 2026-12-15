@@ -331,6 +331,7 @@ public:
      * @note 插入新项时若抛出异常，结果同 `try_put`。
      * @note 替换已有项的值时就地赋值，`get()` 给出的指针仍有效。值的拷贝、移动或赋值抛出时，该项
      *       仍在缓存里，值是赋值抛出时留下的样子。
+     * @note 要求值可移动赋值；不可赋值的值（如带 `const` 成员的）只能用 `try_put()`。
      * @throw std::logic_error 在本缓存的另一次调用期间被调用（见类说明）。
      * @endif
      *
@@ -346,10 +347,13 @@ public:
      * @note Replacing an item's value assigns it in place: a pointer `get()` gave stays valid.
      *       Should copying, moving or assigning the value throw, the item stays in the cache, its
      *       value as the assignment left it.
+     * @note The value has to be move assignable; one that cannot be assigned (with a `const`
+     *       member, say) can only be put in by `try_put()`.
      * @throw std::logic_error If called while another call on this cache runs (see the class).
      * @endif
      */
     void put(key_param_type key, val_param_type value)
+        requires std::is_move_assignable_v<TV>
     {
         // Declared before busy, so destroyed after it, once the cache is whole and no longer
         // busy: the evicted item (as in try_put), and for a replacement the old value and the
