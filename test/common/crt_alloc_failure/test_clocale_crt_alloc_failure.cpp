@@ -28,6 +28,7 @@
 #include <cwchar>
 #include <memory>
 #include <new>
+#include <ostream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -68,6 +69,13 @@ namespace
         name += info.param.per_thread ? "PerThread" : "Global";
         name += std::string(info.param.target) == "en-US" ? "Bcp47" : "CrtName";
         return name;
+    }
+
+    // How googletest prints a case. Without it, it dumps the object's bytes, padding included,
+    // which valgrind reports as uninitialised.
+    void PrintTo(const sweep_case& c, std::ostream* os)
+    {
+        *os << c.target << ' ' << case_name(testing::TestParamInfo<sweep_case>(c, 0));
     }
 
     class ClocaleCrtAllocFailure : public testing::TestWithParam<sweep_case>
