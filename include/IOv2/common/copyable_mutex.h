@@ -111,11 +111,16 @@ inline std::atomic<unsigned char>* copyable_mutex_fork_mark() noexcept
     return mark;
 }
 
+inline void copyable_mutex_catch_up_fork() noexcept;   // defined below, used by the prepare handler
+
 /**
  * @lang{ZH}
  * `pthread_atfork` 的 prepare 回调：记下本进程号，标记写 1，`forking` 加一。release 让别的
  * 线程读到 `forking` 不为零时也读到标记页与这个进程号，不会把自己误认作子进程。标记每次都写：
  * 绕过回调的 `clone` 之类留下的子进程里它是 0，它此后再 fork 时就得改回来。
+ *
+ * 先调用 `copyable_mutex_catch_up_fork`：比 IOv2 早登记的子进程回调若在 IOv2 的子进程回调
+ * 执行之前又 fork，这里改写标记与进程号后，子进程就认不出自己，子进程回调的事须在此之前做完。
  * @endif
  *
  * @lang{EN}
@@ -124,10 +129,15 @@ inline std::atomic<unsigned char>* copyable_mutex_fork_mark() noexcept
  * the mark page and this id as well, so that it never takes itself for a child. The mark is
  * written every time: in a child made around the handlers (by a bare `clone`, say) it is 0,
  * and has to be put back when that child forks in turn.
+ *
+ * `copyable_mutex_catch_up_fork` comes first: should a child handler registered before IOv2's
+ * fork again before IOv2's has run, the mark and the id written here would keep the child from
+ * knowing itself, so what the child handler does has to be done by then.
  * @endif
  */
 inline void copyable_mutex_on_fork_prepare() noexcept
 {
+    copyable_mutex_catch_up_fork();
     auto& state = copyable_mutex_fork_state;
     state.forker.store(current_process_id(), std::memory_order_relaxed);
     if (auto* mark = copyable_mutex_fork_mark())
@@ -201,16 +211,16 @@ inline void copyable_mutex_on_fork_child() noexcept
 
 /**
  * @lang{ZH}
- * 在 IOv2 的子进程回调执行之前的子进程里（比 IOv2 早登记的子进程回调正在加锁），先做子进程
- * 回调的事。别处什么都不做：父进程里 `forking` 不为零只说明有 fork 在进行，标记是 1（没有
+ * 在 IOv2 的子进程回调执行之前的子进程里（比 IOv2 早登记的子进程回调正在加锁或 fork），先做
+ * 子进程回调的事。别处什么都不做：父进程里 `forking` 不为零只说明有 fork 在进行，标记是 1（没有
  * 标记页时，进程号与 `forker` 相同）。
  * @endif
  *
  * @lang{EN}
  * In a child before IOv2's child handler has run (a child handler registered before IOv2's
- * is locking), does the child handler's work first. Anywhere else it does nothing: in the
- * parent a nonzero `forking` only means a fork is under way, and the mark is 1 (with no mark
- * page, the process id is `forker`).
+ * is locking or forking), does the child handler's work first. Anywhere else it does nothing:
+ * in the parent a nonzero `forking` only means a fork is under way, and the mark is 1 (with no
+ * mark page, the process id is `forker`).
  * @endif
  */
 inline void copyable_mutex_catch_up_fork() noexcept
