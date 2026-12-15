@@ -44,6 +44,15 @@ namespace
     };
 }
 
+// prefix_tree names std::basic_string_view<CharT>, and libc++ deprecates the char_traits it would
+// take for a type that is not a standard character, an error under -Werror. No string of
+// special_char is made, so only the type has to be right.
+template <>
+struct std::char_traits<special_char> : std::char_traits<char>
+{
+    using char_type = special_char;
+};
+
 template <>
 struct std::hash<special_char>
 {
