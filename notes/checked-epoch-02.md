@@ -1854,18 +1854,188 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 - `metafunctions.h` 不含 noexcept 谓词（条目 107 删除了 `lru_cache` 里的判断，`prefix_tree` 从未有过），第六轮待办里的"谓词对照"实际
   对照的是概念允许的键与三库内部 trait 之间的缝；条目 123 收紧概念后这道缝已不存在。
 
+## 第八轮（2026-12-14，基于 `c13b223d`）：`common/`
+
+四名审查员按文件分工、互不重叠，方法同第五至七轮（简报要点见本清单末「方法提示」），代号 A–D。确认问题 4 条、存疑 1 条。协调人在 Linux 上
+（g++、clang++，ASan/UBSan）复跑了每条确认问题与存疑的探针，A 的三条用 mock UCRT，全部复现。A-1–A-3 是同一类问题，没有逐条打补丁，而是
+改用 errno 判别 CRT 内部的分配失败，并做成仓库用例（条目 130，PR #643）。B-1 与 D-S1 未处理（条目 131、132）。确认无误的见条目 133–136。
+报告（仓库根目录 `issues.md`）已处理的部分并入本节后从报告中删去，报告只留未处理的 B-1、D-S1；`.review/` 里的审查员记录与探针一并留着。
+本轮新产生的待办在本清单末
+「本清单未覆盖的范围」，标「（八）」。
+
+| 代号 | 文件 | 结果 |
+|---|---|---|
+| A | `clocale_wrapper.h` + `platform/{posix,windows}/clocale_backend.h` | 确认 3（A-1–A-3，条目 130） |
+| B | `lru_cache.h`、`metafunctions.h` | 确认 1（B-1，条目 131） |
+| C | `prefix_tree.h`、`stamp_input_iterator.h` | 确认 0、存疑 0（B-1 也波及 `prefix_tree`，由协调人补测） |
+| D | `copyable_mutex.h`、`copyable_atomic.h`、`sing_temp.h`、`defs.h`、`iochannel_defs.h`、`iov2_export.h`，fork/env 后端 | 存疑 1（D-S1，条目 132） |
+
+### 已修复
+
+130. **Windows：CRT 内部分配失败只凭 `_wsetlocale` 的返回值猜，几处猜错；改为看 errno，一律抛 `std::bad_alloc`**（问题 A-1、A-2、A-3，
+     连同条目 72、113、122 同类的根因；PR #643）：
+     - A-1：`clocale_native_name` 解析初始 locale 时分配失败，不抛异常，悄悄返回 `"C"`，整个进程的 facet 初始 locale 从用户缺省变成 `"C"`。
+       有三条路：`""` 自身失败返回空指针被跳过；`""` 设上了但某类别 NLS 名留空，`clocale_settle` 识破残缺后全部候选失败；候选设置时的
+       分配失败被当成拒绝。Wine `/MT` 用户缺省 en-US 时 `ok=545 bad=11`，全是 `got=C`；mock UCRT `part2 bad=7`。
+     - A-2：per-thread 线程第一次问某个 locale 能否恢复时，帮手线程里的分配失败折成 `none`，被 `clocale_can_put_back` 缓存；内存恢复后该线程
+       的 `clocale_user` 仍一直抛 `io_error`，错误信息说"locale 恢复不了"。Wine `w_cache.cpp` `SPAN=3` 时 `bad=2`；mock `part1 bad=6`。
+     - A-3：per-thread 线程上构造、复制、`clocale_native_name` 时连续两次分配失败，`clocale_restore` 以 BCP-47 替身"恢复成功"，调用正常
+       返回，线程名字却从 `Japanese_Japan.932` 变成 `ja`，违反"名字也原样不动"。条目 122 的 `w_inject2` 只做单点注入，没测到。
+       Wine `w_ops.cpp` `SPAN=2` 时 `bad=2`；mock `m_ops.cpp` 3122 个注入点 `bad=54`。
+     - 根因：`_wsetlocale` 只返回一个指针，分不清"拒绝"与"分配失败"；后者还可能返回非空，只建了一部分（某类别没切过去，或读回名正常、
+       NLS 数据为空）。各函数只能各自猜，合约又承诺"任意分配失败序列下都不出错"，状态空间是指数级的，单点修干净还有两点、隔开的多点，
+       所以每轮都能再找出几条。
+     - 判据（实测）：UCRT 的 `_malloc_base` 失败时设 `errno = ENOMEM`，`_wsetlocale` 事后不清。完备：内部只要有一次分配失败，返回后
+       `errno == ENOMEM`，不论返回空、部分建成还是完整建成；无误报：正常的成功或拒绝从不留下 `ENOMEM`。errno 是每线程的：8 个线程
+       同时切换、只对一个注入，其余 7 个线程 381 万次调用读到 `ENOMEM` 0 次，被注入线程 6000 次全部读到（Wine）。
+
+       | 环境 | 注入点（空 / 完整 / 部分） | 其中 errno ≠ ENOMEM | 不注入的调用 | 其中留下 ENOMEM / 其它 errno |
+       |---|---|---|---|---|
+       | Wine 11 + 静态 UCRT | 2064（203 / 5 / 1856） | 0 | 17788（1184 个 locale） | 0 / 0 |
+       | windows-2022 `/MT`、`/MD` | 2064（203 / 5 / 1856） | 0 | 13108（872 个 locale） | 0 / 0 |
+       | windows-2025 `/MT`、`/MD` | 2064（203 / 5 / 1856） | 0 | 13948（928 个 locale） | 0 / 0 |
+
+       真机为探针分支 `probe/r8-errno` 的运行 49403756134（runner 的 culture 是 en-US；MSVC 14.44、14.52），11 种（名字, 类别）组合，
+       每种从单次失败扫到连续 3 次失败。
+     - 改法：
+       - 整个后端只有 `clocale_crt_set` 调用 `_wsetlocale`：调用前清零 errno，见 `ENOMEM` 即抛 `std::bad_alloc`（查询返回空指针也抛），
+         最后还回调用方的 errno。从此"空指针"只表示拒绝，"非空"只表示完整建成；各处的分配失败推断都删去（查询为空即抛、读回复合名
+         即当分配失败、`!clocale_forget → throw` 等）。
+       - 分配失败一律以异常传出：`clocale_put_back`、`clocale_switch_to`、`clocale_forget` 去掉 `noexcept`，`clocale_can_put_back` 只缓存关于
+         locale 本身的答案（A-2）。守卫析构用 `noexcept` 的 `clocale_restore`：尽力恢复，遇分配失败再试一次。
+       - 构造、复制、`clocale_native_name` 在调用线程上做完后（正常路径与 catch 路径），由 `clocale_put_back_or_throw(old, exact=true)` 要求按
+         原名恢复，否则抛 `bad_alloc`（A-3）；`clocale_use` 失败时允许替身，与守卫的合约一致。
+       - `clocale_forget` 改为设 `"en-US"` 冲名字缓存后再设 `"C"`，随后设的名字必定重建每个类别；条目 122 在 `clocale_settle` 与
+         `clocale_put_back` 第三步各自加的 `"C"`、`clocale_native_name` 的复合名推断随之删去。条目 122 留下的"`clocale_forget` 其它调用点
+         是否有同样盲点"由此一处覆盖（审查员 A 也逐处分析并注入过，无坏点，见条目 133）。
+       - 文档：`clocale_wrapper.h` 构造、拷贝、`clocale_user` 的注记，后端文件头，CHANGELOG（修订未发布条目里"分配失败抛 `io_error`"的说法，
+         中英「修复」各加一条）。`clocale_on_own_thread` 的注释写明：起来了的线程若分配不到 CRT 的每线程数据，CRT 结束进程，库拦不住。
+     - 测不到的：分配失败发生在 Windows NLS API 内部（走系统堆、不经 UCRT）时 errno 不变，与修前相同。
+     - 两点注入矩阵（Wine 11 + 静态 UCRT，导入表注入；任意两次失败 n1 < n2 ≤ n1+30 外加单点；目标 `en-US`、`English_United States.1252`，
+       调用线程全局或 per-thread `Japanese_Japan.932`，构造、复制、守卫、`clocale_native_name`，14 组，每点一个新线程）：
+
+       | 判据 | 修前 | 修后 |
+       |---|---|---|
+       | 运行次数 | 132,956 | 141,317 |
+       | 未抛异常，调用线程名字或 identity 变了（A-3 类） | 262 | 0 |
+       | `clocale_native_name` 未抛异常、结果错（A-1 类） | 1146 | 0 |
+       | 构造成功，造出的对象在别的线程复制不了 | 2 | 0 |
+       | 分配失败被报成 `io_error` | 10992 | 0 |
+
+       "复制不了"是报告之外的新形态：`en-US`，构造，全局 (48, 65)、per-thread (42, 59)，之后在别的线程复制报
+       "copying the locale failed during copy construction"，对象永久不可用。
+     - 用例 `test/common/crt_alloc_failure/`（单独一个套件：导入表注入作用于整个进程）：
+       - 注入：改写程序导入表的 `HeapAlloc`/`HeapReAlloc`（`/MD` 时连 `ucrtbase.dll`、`ucrtbased.dll` 的一起改），UCRT 自己的 `_malloc_base`
+         照常设 errno。先自检注入下 `malloc` 返回空且 errno 为 `ENOMEM`，不成立（ASan 的分配器不经 UCRT）即跳过。
+       - `UcrtErrno.*`：判据本身的两个方向，注入失败必得 `ENOMEM`；系统全部 locale 名加 `""`、`.utf8`、`.1252`、`.932` 后缀不注入时从不得。
+       - `ClocaleCrtAllocFailure/*`：上面的矩阵，14 组，间隔取 `IOV2_TEST_CRT_ALLOC_WIDTH`（缺省 30）。只查合约许诺的：守卫或抛出后的恢复
+         不查（再失败一次就可能停在部分切换的 locale 上，注记允许）。
+       - `ClocaleCrtAllocFailureHelper/*`：只让库起的帮手线程分配失败，每点一个进程（`EXPECT_EXIT`；谓词只在父进程里记下退出码，子进程
+         重跑测试函数到自己那次 `EXPECT_EXIT`），4 组。被 CRT 结束的只计数不判错。
+       - MSVC STL 迭代器调试下两组共 18 项跳过：`std::string` 的 `noexcept` 构造函数要分配 container proxy，失败即 `abort()`，同
+         `alloc_failure` 套件（真机首轮在 debug 预设上因此失败，`/MTd` 下的调用栈确认）。Linux、macOS 列出同样 20 项并跳过。
+       - 反证：同一用例换回修前的后端，大量报"分配失败却抛 `io_error`"，两点 (132, 134) 处进程终止（退出码 3）。
+     - 真机（探针运行 49418646413、49422580605，只跑 Windows 的 portability 矩阵；其余 69 个套件各预设都通过）：
+
+       | 预设 | 新套件 | 耗时（宽度 30） |
+       |---|---|---|
+       | windows-msvc（cl.exe `/W4 /WX`，`/MD`） | 20 项通过，帮手线程每组 132 点、被 CRT 结束 0 次 | 约 4 分钟 |
+       | windows-clang-cl | 20 项通过；用户缺省为 quc-Latn-GT 时也通过 | 约 3 分钟 |
+       | windows-msvc-x86 | 20 项通过，帮手线程每组 131 点、被结束 0 次 | 约 4 分钟 |
+       | windows-msvc-debug | 2 项通过，18 项因迭代器调试跳过 | 2 秒 |
+       | windows-msvc-asan | 1 项通过，19 项因分配器不经 UCRT 跳过 | 2 秒 |
+
+       各组注入点数与 Wine `/MT` 一致，只有 `NativeName` 两组略多（427/562 对 423/558）。Wine 上帮手线程第 1 次分配失败即结束进程
+       （退出码 9），真机上没有，是 Wine 特有的；条目 122 待办里"`clocale_on_own_thread` 新线程分配失败即结束进程"的真机表现由此答复。
+     - 验证：Wine 下仓库 clocale 用例修前修后相同（37 项通过，失败 4 项均为 Wine `.utf8` 已知问题）；Linux `gcc-release` `ctest -L common`
+       通过；新套件 Wine 上 `/MT`、`/MD` 都通过（宽度 30 时 `/MT` 约 11 分钟）。
+     - 定了不做的：mock UCRT（审查员 A 的 `.review/tmp/A/mock/`）不补 errno 模型、不做成 Linux 用例，真 UCRT 上的注入用例已取代它。
+
+### 未修复
+
+131. **`std::hash<K>` 的拷贝、移动可抛时，`lru_cache` 与 `prefix_tree` 移动中途抛出，表与链表或树脱节，之后的调用释放后使用**（问题 B-1；
+     本 PR 未修，待维护者定）：
+     - 位置（`c13b223d`）：`metafunctions.h:364–369` 的 `unordered_key` 只约束哈希的调用与 `==`，不约束 `std::hash<T>` 对象自身的特殊成员；
+       `lru_cache.h:133–142`（移动构造，`:140` 先交换 map、`:141` 再交换 list）、`:146–157`（移动赋值，`:154`、`:155`）；`prefix_tree.h:122–133`
+       （`node::operator=`）。
+     - 机理：两个移动操作的 `noexcept` 条件为假，异常可以逃出；标准库的 `unordered_map` 在哈希器移动或交换抛出时状态不作保证（libstdc++
+       先释放节点和桶再移动哈希器；libc++ 先交出桶；MSVC STL 抛出后目标为空），裸 `unordered_map` 自己就已损坏，所以只能把这类键挡在概念外。
+       触发：`lru_cache` 移动赋值三库都会，移动构造只有 libc++；`prefix_tree` 移动赋值 libstdc++ 已实测。库内实例触发不到。
+     - 后果：libstdc++ 上 `get` 报 heap-use-after-free（`lru_cache.h:219`）；libc++ 上 `evict_lru` 走到 `erase(end())`；MSVC `/MTd` 页错误，
+       `/MT` 静默出错；`prefix_tree` 移动赋值后 `add` 报 heap-use-after-free（`prefix_tree.h:287`）。条目 12、17、18、102 都隐含"哈希器的拷贝、
+       移动不抛"这一前提。
+     - 方案：`unordered_key` 另外要求 `std::hash<T>` nothrow 的拷贝构造、移动构造、拷贝赋值、移动赋值与 swap（标准库的哈希都满足），两个
+       容器一并受保护；概念的 `static_assert` 组各加"哈希器拷贝可抛"的反例，注释中英两段同步。
+     - 探针：`.review/tmp/B/p1b_min.cpp`（公开接口；带 `ctor` 为移动构造）、`p1_hasher_move.cpp`（逐次注入）、`p1c_stdmap.cpp`（裸
+       `unordered_map` 对照）、`.review/tmp/X/pt_hasher.cpp`（`prefix_tree`）。
+132. **别的线程正持有块作用域 init 时 fork，子进程 `exit()` 不执行该单例的退出钩子**（存疑 D-S1，`sing_temp.h:256–265`；待维护者定）：
+     - `s_init_count` 随 fork 原样复制，子进程里多出一个永远不析构的 init，计数减不到 0，钩子与 `~T()` 都不执行。对库内流：持有线程钉住
+       `cout_t` 等，子进程 `sync_with_stdio(false)` 后写 cout 再 `exit`，输出丢失（`.review/tmp/D/p4_fork_count.cpp`，`hold=1` 时子进程
+       不打 HOOK；`p3_fork_init.cpp`）。
+     - 不列为确认问题：libstdc++ 的 `std::ios_base::Init` 丢法相同（`p5_std_init.cpp`），init 的注释本就说"与 `std::ios_base::Init` 相同"；
+       子进程分不出计数里哪些属于已不存在的线程，没有干净的修法；只在 header-only 模式、用户自己构造块作用域 init 时出现。
+     - 建议：只补文档，在 init 的 @warning 写明 fork 时其它线程持有的 init 在子进程里一直计数，子进程退出前要自己 `flush()`。
+
+### 确认无误
+
+以下行号以 `c13b223d` 为准。
+
+133. clocale 后端（A，探针在 `.review/tmp/A/`）：
+     - 条目 122 留下的 `clocale_forget` 其它调用点没有 P-1 式盲点：`:327` 认定的是线程自己切换前的 identity；`:371` 的 `loc.id` 构造时已从
+       `"C"` 重建核对；`:583`、`:897`、`:1076` 读出的 identity 随后由修后的 `clocale_settle` 核对。Wine `/MT` 单点注入矩阵（4 个目标 × 3 种
+       调用线程状态 × 构造、复制、守卫，36 组 11011 个注入点）无坏点；mock UCRT 加 ASan/UBSan，除 A-3 外无坏点。条目 130 之后这些调用点的
+       写法已变，结论由新用例接着守。
+     - `bf96885f`（条目 122）本身与其注释一致，修前修后都跑了对照；新加的设 `"C"` 失败的后果归入 A-2。
+134. `lru_cache`、`unordered_key`（B，探针在 `.review/tmp/B/`）：
+     - `eb3b0dc9` 删去 rehash 回滚后的异常安全（`p2_inject.cpp`）：对 operator new、键和值的拷贝、移动、赋值逐个抛点注入，按参照模型与
+       内部不变式核对，容量 1、4、17 与会扩容的 65537、100000；g++、clang、libc++、MSVC `/MT` 都 `bad=0`，扩容点分别命中 27、32、20 处，
+       ASan/UBSan 干净；删掉 catch 里 erase 的突变能被查出。注释 `lru_cache.h:308–311`、`:408–411` 的"各家先分配新桶再改动"有了运行证据。
+     - 概念边缘（`p3_concept.cpp`）：`==` 返回 explicit-bool 类型或 `bool&`、哈希只有非 const 版本 noexcept、哈希按值取参而键拷贝会抛、
+       哈希返回 `unsigned long long`，都被正确拒绝；`key == key` 选到非 const、会抛的 `==` 时，异常在任何改动之前交出。漏掉的只有 B-1。
+     - 条目 102 只靠读码的"MSVC 移动赋值不分配、不破坏'表非空即已预留'"（`p4_move_reserve.cpp`）：四套工具链实测成立，前提是哈希器的
+       拷贝、移动不抛（B-1）。
+135. `prefix_tree`、`stamp_input_iterator`（C，探针在 `.review/tmp/C/`）：
+     - operator new 失败时的不变式（`p1_oom.cpp`）：`add`（含反复 rehash）、向量构造、两种 `max_match`、树的移动；g++、clang、libc++、
+       clang-cl `/MT`、`/MD` 都 `bad=0`，两个突变作阳性对照能查出。`/MTd` 在 MSVC STL 自己分配代理时 terminate，条目 53 已记。
+     - 条目 123 的 R-S1：MSVC `_Forced_rehash` 先 `_Assign_grow`（`xhash:1747`）、后建 `_Clear_guard`（`:1751`），guard 期间只调用哈希与
+       比较，概念收紧后两者都是 noexcept，R-S1 不再可能（源码逐行核对 + 实测）。
+     - 哨兵比较 16 个 CASE（`p2_sent.cpp`）：g++、clang 各 16/16；clang-cl `/MT`、`/MD`、`/MTd`（Wine）各 16/16；libc++ 23.1.6 为 14/16，
+       它没有 `std::basic_const_iterator`，那 2 个 CASE 编不过，与 stamp 无关。`W == optional<W>` clang 系报二义、g++ 编过，与条目 126 一致。
+136. `sing_temp`、标记页、插件钉住与其余文件（D，探针在 `.review/tmp/D/`）：
+     - `07357774` 的新分支 `sing_temp.h:236–244`（`p1_sing_cases.cpp`）：10 种组合在 g++、clang++ 的 ASan+UBSan 与 TSan 下都 `bad=0`；应 abort
+       的 5 种都 abort（含经 join 的线程、`exit` 静态析构期间），合法的 5 种计数都对（钩子里建 init、析构后重建、嵌套、8 线程并发、计数归零
+       与 6 线程交错时钩子只跑一次）。
+     - 条目 95 标记页在本机 x86_64 复跑（`mark_probe.cpp`）：g++、clang++ × 默认、PIE、非 PIE、lld、O2、ASan、TSan，全部
+       `PASS mark=page fails=0`，maps 都是匿名页；`fake_madvise.so` 让 `MADV_WIPEONFORK` 返回成功却不清零作阳性对照，得 `FAIL fails=3`。
+     - 条目 110 插件钉住（`plugin.cpp`、`unload_host.cpp`、`stress2.cpp`）：插件四种配置都是 `kids_ok=50 unloaded=0`，不钉的对照 `unloaded=50`；
+       压力测试钉住的 0/5 崩溃，不钉的 5/5 SIGSEGV。
+     - `eb3b0dc9` 关于 `-static` 的说明（`p2_static.cpp`，glibc-static 2.44）：`-static` 与 `-static-pie`，两个编译器都是 `dlopen` 调用 0 次、
+       `child_ok=1 mark=page`；结论成立，理由的措辞见下节。
+     - `copyable_atomic.h`、`defs.h`、`iochannel_defs.h`、`iov2_export.h`、env 后端、Windows fork 后端：自 `e7f53943` 起未改，只读码复核。
+
+### 与旧条目的出入
+
+- 条目 122 说 `w_inject2` 修后 `silent_change=0`：只对单点注入成立，连续两次分配失败时有（A-3，条目 130）。
+- 条目 123 Q-S2 与 `posix/fork_backend.h:152–155`、`:184–188` 说静态程序"名字为空就返回"：glibc 2.44 的 `-static`、`-static-pie` 里 `dladdr1`
+  直接失败，函数在 `:194` 返回、走不到 `:197`。结论不变，理由应为"`dladdr1` 失败或名字为空"。
+- 条目 12、17、18、102 隐含"哈希器的拷贝、移动不抛"，被 B-1 推翻（条目 131）。
+- 行号漂移：条目 121 的 `sing_temp.h:271`（`get()`）现在在 `:295`；第七轮记的 `reserve_limit` `lru_cache.h:392` 现在是 `:401`；条目 125 的
+  `prefix_tree.h:290`、`:499` 现在是 `:292`、`:501`（`eb3b0dc9` 在注释里加了两行）。
+- 条目 126 称 `basic_const_iterator` 相关 CASE 在"四套工具链"上通过：本机 libc++ 23.1.6 没有这个类型，当时应是跳过了，结论不受影响。
+- 第八轮协调人简报写错：`07357774` 只改了 `sing_temp.h` 与测试；`copyable_mutex.h`、`posix/fork_backend.h` 的改动来自 `eb3b0dc9`，且只是注释。
+
 ## 本清单未覆盖的范围
 
 第五轮（2026-12-09，基于 `fc7edb4a`）结束时写下，第六轮（2026-12-12，基于 `d305b01c`）接手后改写：做完的项已删去，第六轮新产生的
 方向放在各段末尾并标「（六）」。第六轮的报告、审查员记录与探针都已并入第六轮各条目与本节，`issues.md` 与 `.review/` 已于 2026-12-13
-删除；第六轮真机核实见该轮同名小节，其探针还在分支 `probe/r6-realmachine`（删分支前以条目的描述为准）。第二轮、第三轮「未覆盖」
+删除；第六轮真机核实见该轮同名小节，其探针分支 `probe/r6-realmachine` 已于 2026-12-14 删除，以条目的描述为准。第二轮、第三轮「未覆盖」
 小节里的旧项仍有效，第五轮对它们的推进见第五轮「真机核实」末项。
 
 第七轮（2026-12-13，基于 `e7f53943`，代号 M–R）新产生的方向放在各段末尾并标「（七）」；本轮对旧项的推进已并入各旧项，了结的已删去。
 第七轮的报告、审查员记录与探针都已并入第七轮各条目，`issues.md` 与 `.review/` 已于 2026-12-14 删除。
 
-第八轮（2026-12-14，基于 `c13b223d`，审查员 A–D）新产生的方向放在各段末尾并标「（八）」；本轮报告在仓库根目录 `issues.md`，探针在 `.review/`，
-尚未并入条目，并入时对本节已做完的旧项再作删改。
+第八轮（2026-12-14，基于 `c13b223d`，审查员 A–D）新产生的方向放在各段末尾并标「（八）」；本轮了结的旧项已删去。报告已处理的部分并入
+第八轮各条目，`issues.md` 只留未处理的 B-1、D-S1（条目 131、132），探针仍在 `.review/`。
 
 **需真机**
 
@@ -1892,15 +2062,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 - （六）条目 116 的缩写写法：真机上只试了 nb-NO（`.850`、ISCII）。Wine 上第七轮已枚举 1184 个 locale，建成的 101 个 `bad=0`（条目 128）；
   真机统计见下面（七）一项。
 - （六）条目 106–108 的用例在 MSVC STL 上只用 clang-cl + xwin `/MT` 在 Wine 下跑过；cl.exe 与 `/MD` 未跑，可与其它真机项同批。
-- （七）P-1（`clocale_settle` 以 `"en-US"` 冲缓存）的机理只在 Wine 11 的静态 UCRT 与 mock 上成立："候选与当前类别同名时 UCRT 不重建该类别、
-  分配失败的类别 NLS 名留空"要上真机确认。探针做法：clang-cl/cl `/MT`，自己定义 `_malloc_base`、`_calloc_base`、`_realloc_base`
-  （走 HeapAlloc）顶替 libucrt.lib 的同名目标文件，只在主线程第 n 次分配失败，n 从 1 试到不再失败；构造成功的在另一线程拷贝并建
-  `clocale_user`。名字取 `en-US`、某类别为 `en-US` 的复合名、`English_United States.1252`；判定：构造成功而另一线程拷贝或切换失败即为坏点，
-  修后（冲缓存后先设 `"C"`）应为 0。`/MD` 顶替不了分配函数，做不了。
 - （七）条目 116 的第四个候选（缩写）在真机上的覆盖面：统计缩写为通用 `ZZZ`、或缩写解析到中性名的 locale 有多少（Wine 1184 个里有 5 个
   非 ANSI 代码页因此被拒）。数量多时可考虑再加"语言缩写 + 英文国家名"等写法，属设计取舍，先看数据。
-- （七）`clocale_on_own_thread`：Wine 上新线程自己的 CRT 每线程数据分配失败时进程直接结束，与文档"起不了线程时抛 `std::bad_alloc`"字面不一；
-  属 CRT 行为，真机表现未查，是否补文档由维护者定。
 - （七）cl.exe 前端与 `/MD` 未跑的几组单文件探针（都在 Wine 下以 clang-cl 跑过），可与上面各项同批：
   - `stamp_input_iterator` 的哨兵比较 16 个 CASE（`3ca68bca`）：`/MT`、`/MD`、`/MTd` 各一次；`W == optional<W>` 在各编译器上本就分歧，只记录不判。
   - 条目 106–108 与存疑 M-S1 的单文件版（不依赖 googletest）。M-S2 与 `prefix_tree` 的可抛键注入随条目 123 失效：这样的键已不满足
@@ -1909,11 +2072,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   非 PIE 有 `R_AARCH64_COPY` 且 64 KiB 对齐，PIE 走 GOT），4.x 内核加载 PIE 时 `p_align` 不生效的情形。
 - （七）hppa 等以函数描述符表示函数指针的 glibc 架构上，`pin_image_of(&prepare)` 拿到的可能是 ld.so 管理的描述符地址而非模块内地址，
   钉不住插件；只是读码推测，没有机器。
-- （八）A-1–A-3 改用 errno 判别分配失败（`clocale_crt_set`，见 `issues.md` 末节），所依据的 UCRT 行为已在 windows-2022、windows-2025
-  的 `/MT`、`/MD` 上实测（运行 49403756134），runner 的用户区域都是 en-US。用户缺省为其它 locale、自定义 locale，以及 Windows 10/11 客户端
-  未测；`w_noise` 的做法可原样复用。
-- （八）`clocale_on_own_thread`：第八轮 A 在 Wine `/MT` 上复现了帮手线程第 1 次分配失败即结束进程（退出码 9，各扫描的 `n=1 died`），
-  上面（七）一项的真机表现仍未查。
+- （八）条目 130 以 errno 判别分配失败，所依据的 UCRT 行为已在 windows-2022、windows-2025 的 `/MT`、`/MD` 上实测，runner 的用户区域都是
+  en-US（新套件另在用户缺省 quc-Latn-GT 下跑过）。其它用户缺省、自定义 locale，以及 Windows 10/11 客户端未测；`UcrtErrno.*` 可原样复用。
 - （八）第八轮 B 的 `p2_inject.cpp`（lru_cache 逐点注入，不依赖 googletest）与 `p1b_min.cpp`（B-1）可与上面 cl.exe 各项同批：
   cl `/MT`、`/MD`，以及 `p2_inject.cpp` 的 `/MTd`（本机也未跑）。
 
@@ -1937,33 +2097,22 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 - （七）glibc 2.34、2.35 稳定分支对 BZ#27054 一类修复（fork 执行回调时不再持有登记表的锁）的回补：ubuntu 22.04 的 2.35 实测无窗口，
   其它发行版未查。具体上游提交号未读到（sourceware 拒绝自动抓取）。条目 110 的注释原把"不等待进行中的 fork"写成 glibc 的一般行为，
   条目 123 已在 `pin_image_of` 的说明与 CHANGELOG 里改为"2.36 起；实测 2.31、2.35 不崩"；查到回补情况后按发行版细化。
-- （七）条目 122 只改了 `clocale_settle` 与 `clocale_put_back` 第三步。`clocale_forget` 的其它调用点（条目 122 所列）之后若也是"交一个
-  可能与 `"en-US"` 同名的名字、再以某个 identity 认定"，就有同样的盲点；要逐一分析，并对每处做针对性的分配失败注入（Wine `/MT` 顶替
-  `_malloc_base`，mock UCRT 开 ASan）。另一种做法是让 `clocale_forget` 本身在设 `"en-US"` 后再设 `"C"`，一处覆盖全部，但要对全部调用点
-  重做注入。
-- （七）clocale 后端的分配失败路径在仓库里没有自动化用例（`test/common/alloc_failure` 只替换 `operator new`）。可把条目 122 的 mock UCRT
-  注入（Linux 上原样编译真实 Windows 后端，开 ASan/UBSan）做成仓库用例，让 Linux CI 每次跑；是否做待维护者定。
 - （七）未做、只记录：`-ffast-math`（`-ffinite-math-only`）下 `lru_cache` 的 `!(key == key)` 会被折叠为假，NaN 键不再被挡住（调用方违约，
   不在四类内）；`sing_temp` 在 Windows DLL + header-only 多模块下的行为（`iov2_export.h` 的 @warning 已把它排除在契约外）。
 - （七）Wine 自带的 builtin `ucrtbase.dll`（`/MD`）有 LC_ALL 读回名簿记错误与 EBCDIC 乱码，`ALongCompositeNameBuilds`、
   `AnEbcdicCodePageIsNamedInAscii` 等 5 条用例在其下失败或退出，属环境问题；将来若在 Wine `/MD` 下跑 CI，需排除这几条。
-- （八）clocale Windows 后端的非连续多点分配失败：已由 `w_multi` 系统扫过，覆盖任意两点、间隔 30 以内，结果见 `issues.md` 末节。
-  三点及以上没扫。`clocale_can_put_back` 缓存的 `stand_in` 只会把工作挪到新线程，判为无害，未列为问题。
-- （八）第八轮 A 的 mock UCRT（`.review/tmp/A/mock/mockcrt.h`，含"同名不重建"、部分设置、NLS 名留空的模型）比第六轮 J 的完整，
-  可作上面"clocale 后端分配失败路径做成仓库用例"的起点；修 A-1–A-3 时可直接用它的 `m_probe.cpp`、`m_ops.cpp` 做修前修后对照。
-- （八）存疑 D-S1（别的线程持块作用域 init 时 fork，子进程 `exit()` 不跑该单例的退出钩子）：是否在 init 的 @warning 补文档、是否加
+- （八）clocale Windows 后端的多点分配失败：条目 130 的用例覆盖任意两点、间隔 30 以内，三点及以上没扫。`clocale_can_put_back` 缓存的
+  `stand_in` 只会把工作挪到新线程，判为无害，未列为问题。
+- （八）存疑 D-S1（条目 132，别的线程持块作用域 init 时 fork，子进程 `exit()` 不跑该单例的退出钩子）：是否在 init 的 @warning 补文档、是否加
   钉住现状的用例，待维护者定；标准库对照只在 libstdc++ 上跑过，libc++ 的 `std::ios_base::Init` 未对照。
 - （八）`lru_cache` 的"大缓存扩容时分配失败"在仓库里没有用例（`alloc_failure/test_lru_cache_alloc_failure.cpp` 只用容量 4；eb3b0dc9 删去的
   `ALargeCacheStaysConsistentWhenARehashThrows` 等原先覆盖），第八轮只由探针跑过；是否补用例待维护者定。
-- （八）B-1 若按方案收紧 `unordered_key`，`prefix_tree` 与 `lru_cache` 的概念 `static_assert` 组都要加"哈希器拷贝可抛"的反例，
+- （八）B-1（条目 131）若按方案收紧 `unordered_key`，`prefix_tree` 与 `lru_cache` 的概念 `static_assert` 组都要加"哈希器拷贝可抛"的反例，
   并在 MSVC STL 上核对 `std::hash` 各特化的 nothrow 特殊成员（标准库的预期都满足，未逐一实测）。
 - （八）本机没有 gold：条目 95 标记页探针的 `-fuse-ld=gold` 一组第八轮未跑（第七轮在容器里跑过）。
-- （八）clocale Windows 后端改用 errno 后，分配失败的注入已做成仓库用例 `test/common/crt_alloc_failure/`（errno 判据、调用线程两点、
-  帮手线程逐进程）。已在真 Windows 的 msvc、clang-cl、x86、debug、asan 预设上跑过（探针运行 49418646413、49422580605）；
-  debug 预设下因迭代器调试只跑 errno 两项，ASan 下只跑不注入的一项。
-
-  导入表注入（改写 `HeapAlloc`/`HeapReAlloc` 的导入项，`/MD` 时连 `ucrtbase.dll` 的一起改）比顶替 `_malloc_base` 更贴近实际：失败时
-  UCRT 自己的 `_malloc_base` 照常设 errno。今后分配失败注入都用这种做法。
+- （八）`test/common/crt_alloc_failure/`（条目 130）在 debug 预设下因迭代器调试只跑 errno 两项，ASan 下只跑不注入的一项，这两种构建
+  里 clocale 后端的分配失败路径没有覆盖。导入表注入（改写 `HeapAlloc`/`HeapReAlloc` 的导入项，`/MD` 时连 `ucrtbase.dll` 的一起改）比顶替
+  `_malloc_base` 更贴近实际：失败时 UCRT 自己的 `_malloc_base` 照常设 errno。今后 Windows 上的分配失败注入都用这种做法（见「方法提示」）。
 - （八）vcruntime 在线程第一次抛 C++ 异常时才分配该线程的异常处理数据，这次分配失败即结束进程（Wine 上实测：新线程不预热即在 (1, 2)
   处终止，退出码 9）。后端在帮手线程里抛 `bad_alloc` 时会碰上它（构造、拷贝一向如此；改后 `clocale_can_put_back` 也会）。若要消除，
   帮手线程内改用返回状态码而不抛异常。另外，Wine 上帮手线程的第一次分配失败也会结束进程（退出码 9），这一点改什么都避免不了；真 Windows 上没有这个现象。
@@ -2013,14 +2162,18 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
     判定标准），先在本机试跑，由协调人统一上真机。不确定的单列「存疑」。
   - 结果文件结构：范围与计划、确认问题（文件与行号、类型、描述、触发条件、为什么危险、修改方案（只给方案）、证据）、存疑、验证后确认
     无问题、待办线索处理情况、新产生的未完成方向、与笔记不符之处。
-  - 协调人逐条复核确认问题（本机复跑探针），汇总成仓库根目录的 `issues.md`；处理时逐项移入本笔记，处理完删除。
-- （七）改动 `platform/windows/clocale_backend.h` 时，分配失败注入是必跑项，不能只跑正常路径（条目 122 就是条目 113 漏了这一步）：
-  - Wine `/MT` 真 UCRT：探针自己定义 `_malloc_base`、`_calloc_base`、`_realloc_base`（经 `HeapAlloc`/`HeapReAlloc`），顶替 libucrt.lib
-    的同名目标文件；线程局部计数，只让主线程（或只让其它线程）第 n 次分配失败，n 从 1 试到不再失败。构造成功的在另一线程拷贝并建
-    `clocale_user`，调用线程处于 per-thread 模式时另查调用前后读回名与 identity 是否不变（未抛 `bad_alloc` 时必须不变）。
-  - mock UCRT（见上）：同样逐点注入，可开 ASan/UBSan；`_wsetlocale` 中途失败时按条目 61 只设上部分类别。
+  - 协调人逐条复核确认问题（本机复跑探针），汇总成仓库根目录的 `issues.md`；处理时逐项移入本笔记、从报告中删去，报告只留未处理的项，
+    全部处理完再删。
+- （七）改动 `platform/windows/clocale_backend.h` 时，分配失败注入是必跑项，不能只跑正常路径（条目 122 就是条目 113 漏了这一步）。（八）
+  起这一项由仓库用例 `test/common/crt_alloc_failure/` 承担（条目 130），Windows CI 每次都跑；本机用 clang-cl + xwin 编译、Wine 下跑
+  （`/MT` 宽度 30 约 11 分钟，调试时用 `IOV2_TEST_CRT_ALLOC_WIDTH=3`，约 1.5 分钟）。另写探针时照它的做法：
+  - 改写导入表里的 `HeapAlloc`/`HeapReAlloc`（`/MD` 时连 `ucrtbase.dll` 的），不要顶替 `_malloc_base`：后者绕开了 UCRT 设 errno 的代码。
+    先自检注入下 `malloc` 返回空且 errno 为 `ENOMEM`。
+  - 每个注入点用一个新线程，先在里面 `throw`/`catch` 一次预热（vcruntime 第一次抛异常时分配每线程数据，失败即结束进程）。只让库自己的
+    帮手线程失败的情形，每点一个进程。
   - 名字至少取 `en-US`、某类别为 `en-US` 的复合名、`English_United States.1252`、`""`；调用线程的自身 locale 至少取能按原名恢复的
     （`Japanese_Japan.932`）与恢复不了的（Wine 上的 `ZZZ_MMR`）。
+  - mock UCRT（见上）只模拟名字的行为，不模拟 errno，不再用于分配失败注入。
 - （七）只用 gcc 编过不够：clang 23 的 `-Wunused-but-set-global` 等警告在 `-Werror` 下是错误（条目 121 的第一版用例即如此），提交前至少再
   用 clang 或 clang-cl 编一次改到的测试。
 - 审查的中间产物放在不受版本控制的 `.review/`，一轮处理完即并入本笔记并删除；下一轮的探针按各条目与本节的描述重写。
