@@ -406,7 +406,7 @@ inline bool clocale_restore(const clocale_saved& old) noexcept
             clocale_put_back_or_throw(old, false);
             return true;
         }
-        catch (...)   // std::bad_alloc
+        catch (...)   // NOLINT(bugprone-empty-catch): std::bad_alloc, tried again
         {
         }
     return false;
