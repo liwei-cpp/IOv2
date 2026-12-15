@@ -1858,8 +1858,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 
 四名审查员按文件分工、互不重叠，方法同第五至七轮（简报要点见本清单末「方法提示」），代号 A–D。确认问题 4 条、存疑 1 条。协调人在 Linux 上
 （g++、clang++，ASan/UBSan）复跑了每条确认问题与存疑的探针，A 的三条用 mock UCRT，全部复现。A-1–A-3 是同一类问题，没有逐条打补丁，而是
-改用 errno 判别 CRT 内部的分配失败，并做成仓库用例（条目 130，PR #643）。B-1 与 D-S1 未处理（条目 131、132）。确认无误的见条目 133–136。
-报告（仓库根目录 `issues.md`）已处理的部分并入本节后从报告中删去，报告只留未处理的 B-1、D-S1；`.review/` 里的审查员记录与探针一并留着。
+改用 errno 判别 CRT 内部的分配失败，并做成仓库用例（条目 130，PR #643）。B-1 随后单独修复（条目 131）。D-S1 只补文档（条目 132）。确认无误的见条目 133–136。
+报告（仓库根目录 `issues.md`）已全部处理并入本节；`.review/` 里的审查员记录与探针一并留着。
 本轮新产生的待办在本清单末
 「本清单未覆盖的范围」，标「（八）」。
 
@@ -1951,10 +1951,7 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
        通过；新套件 Wine 上 `/MT`、`/MD` 都通过（宽度 30 时 `/MT` 约 11 分钟）。
      - 定了不做的：mock UCRT（审查员 A 的 `.review/tmp/A/mock/`）不补 errno 模型、不做成 Linux 用例，真 UCRT 上的注入用例已取代它。
 
-### 未修复
-
-131. **`std::hash<K>` 的拷贝、移动可抛时，`lru_cache` 与 `prefix_tree` 移动中途抛出，表与链表或树脱节，之后的调用释放后使用**（问题 B-1；
-     本 PR 未修，待维护者定）：
+131. **`std::hash<K>` 的拷贝、移动可抛时，`lru_cache` 与 `prefix_tree` 移动中途抛出，表与链表或树脱节，之后的调用释放后使用**（问题 B-1）：
      - 位置（`c13b223d`）：`metafunctions.h:364–369` 的 `unordered_key` 只约束哈希的调用与 `==`，不约束 `std::hash<T>` 对象自身的特殊成员；
        `lru_cache.h:133–142`（移动构造，`:140` 先交换 map、`:141` 再交换 list）、`:146–157`（移动赋值，`:154`、`:155`）；`prefix_tree.h:122–133`
        （`node::operator=`）。
@@ -1964,17 +1961,35 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
      - 后果：libstdc++ 上 `get` 报 heap-use-after-free（`lru_cache.h:219`）；libc++ 上 `evict_lru` 走到 `erase(end())`；MSVC `/MTd` 页错误，
        `/MT` 静默出错；`prefix_tree` 移动赋值后 `add` 报 heap-use-after-free（`prefix_tree.h:287`）。条目 12、17、18、102 都隐含"哈希器的拷贝、
        移动不抛"这一前提。
-     - 方案：`unordered_key` 另外要求 `std::hash<T>` nothrow 的拷贝构造、移动构造、拷贝赋值、移动赋值与 swap（标准库的哈希都满足），两个
-       容器一并受保护；概念的 `static_assert` 组各加"哈希器拷贝可抛"的反例，注释中英两段同步。
+     - 改法：`unordered_key` 另外要求 `std::hash<T>` 的拷贝构造、移动构造、拷贝赋值、移动赋值与交换都不抛出，两个容器一并受保护，容器代码不动。
+       概念的中英注释与 CHANGELOG 同步。
+     - 用例：`test_lru_cache.cpp` 的概念 `static_assert` 组加五种键，各自只在上述一种操作上可抛，都被拒；五种都不抛的对照被接受。`prefix_tree`
+       用的是同一个概念，不另加。
+     - 验证：下面两个最小探针修前在 g++、clang++（ASan/UBSan）上都报 heap-use-after-free，修后都因不满足概念而编译不过。标准库 34 种哈希
+       （字符与算术类型、枚举、指针、字符串、`path`、智能指针、`optional`、`variant`、`bitset`、`vector<bool>`、`error_code`、`thread::id` 等）在 g++、
+       clang++、clang++ + libc++ 与 clang-cl + MSVC STL（Wine）上都满足新加的五项；其中 `unique_ptr`、`vector<bool>`（libstdc++、libc++ 上还有
+       `optional`、`variant`）的键仍不满足概念，是条目 123 要求哈希调用 noexcept 所致，与本条无关。
      - 探针：`.review/tmp/B/p1b_min.cpp`（公开接口；带 `ctor` 为移动构造）、`p1_hasher_move.cpp`（逐次注入）、`p1c_stdmap.cpp`（裸
        `unordered_map` 对照）、`.review/tmp/X/pt_hasher.cpp`（`prefix_tree`）。
-132. **别的线程正持有块作用域 init 时 fork，子进程 `exit()` 不执行该单例的退出钩子**（存疑 D-S1，`sing_temp.h:256–265`；待维护者定）：
+
+### 只补文档
+
+132. **退出时仍有 init 对象存活，单例的退出钩子就不执行；别的线程正持有块作用域 init 时 fork，子进程 `exit()` 是其中一种**（存疑 D-S1，
+     `sing_temp.h:256–265`；维护者定：行为不改，只补 `@warning`）：
      - `s_init_count` 随 fork 原样复制，子进程里多出一个永远不析构的 init，计数减不到 0，钩子与 `~T()` 都不执行。对库内流：持有线程钉住
        `cout_t` 等，子进程 `sync_with_stdio(false)` 后写 cout 再 `exit`，输出丢失（`.review/tmp/D/p4_fork_count.cpp`，`hold=1` 时子进程
        不打 HOOK；`p3_fork_init.cpp`）。
      - 不列为确认问题：libstdc++ 的 `std::ios_base::Init` 丢法相同（`p5_std_init.cpp`），init 的注释本就说"与 `std::ios_base::Init` 相同"；
        子进程分不出计数里哪些属于已不存在的线程，没有干净的修法；只在 header-only 模式、用户自己构造块作用域 init 时出现。
-     - 建议：只补文档，在 init 的 @warning 写明 fork 时其它线程持有的 init 在子进程里一直计数，子进程退出前要自己 `flush()`。
+     - 不 fork 也会发生：`exit()` 的调用者自己栈上有 init，或别的仍在运行的线程持有 init 时，结果相同（`.review/tmp/D/ds1_exit_hold.cpp`、
+       `ds1_exit_hold3.cpp`）。`cout`、`cerr`、`clog` 的 init 都被持有时输出才丢，只持有 `cout` 的不丢。退出前自己 `flush()` 则都写得出。
+     - 标准库对照：libstdc++ 在这三种情形下都丢，libc++ 都不丢。libc++ 的 `ios_base::Init` 不计数：构造函数里是一个函数内静态对象，由它的析构
+       刷新，`~Init()` 为空（23.1.6 的 `src/iostream.cpp`）。MSVC STL 未对照。
+     - 没有照搬 libc++（把钩子挪进函数内静态对象的析构）：只对登记了钩子的单例可行，没有钩子的会析构别人正在用的对象；函数内静态量在
+       `-fvisibility-inlines-hidden` 下每个模块一份（条目 39），首个 init 在插件里时还可能随插件卸载提前执行；"最后一个 init 析构时执行钩子"
+       的语义与用例也要改。这几点是推断，没有写原型。计数本身不能去掉：`e014bdd5` 删过，`a2764053` 因用户多构造一个 init
+       会重建在用的单例而恢复（epoch-01 第 729 条）。
+     - 改法：`init` 的中英注释各加一条 `@warning`，写明上述情形与退出前自行 `flush()`。没有加用例。
 
 ### 确认无误
 
@@ -1991,7 +2006,7 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
        内部不变式核对，容量 1、4、17 与会扩容的 65537、100000；g++、clang、libc++、MSVC `/MT` 都 `bad=0`，扩容点分别命中 27、32、20 处，
        ASan/UBSan 干净；删掉 catch 里 erase 的突变能被查出。注释 `lru_cache.h:308–311`、`:408–411` 的"各家先分配新桶再改动"有了运行证据。
      - 概念边缘（`p3_concept.cpp`）：`==` 返回 explicit-bool 类型或 `bool&`、哈希只有非 const 版本 noexcept、哈希按值取参而键拷贝会抛、
-       哈希返回 `unsigned long long`，都被正确拒绝；`key == key` 选到非 const、会抛的 `==` 时，异常在任何改动之前交出。漏掉的只有 B-1。
+       哈希返回 `unsigned long long`，都被正确拒绝；`key == key` 选到非 const、会抛的 `==` 时，异常在任何改动之前交出。漏掉的只有 B-1（条目 131 已补上）。
      - 条目 102 只靠读码的"MSVC 移动赋值不分配、不破坏'表非空即已预留'"（`p4_move_reserve.cpp`）：四套工具链实测成立，前提是哈希器的
        拷贝、移动不抛（B-1）。
 135. `prefix_tree`、`stamp_input_iterator`（C，探针在 `.review/tmp/C/`）：
@@ -2035,7 +2050,7 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 第七轮的报告、审查员记录与探针都已并入第七轮各条目，`issues.md` 与 `.review/` 已于 2026-12-14 删除。
 
 第八轮（2026-12-14，基于 `c13b223d`，审查员 A–D）新产生的方向放在各段末尾并标「（八）」；本轮了结的旧项已删去。报告已处理的部分并入
-第八轮各条目，`issues.md` 只留未处理的 B-1、D-S1（条目 131、132），探针仍在 `.review/`。
+第八轮各条目，`issues.md` 已无未处理项，探针仍在 `.review/`。
 
 **需真机**
 
@@ -2074,7 +2089,7 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   钉不住插件；只是读码推测，没有机器。
 - （八）条目 130 以 errno 判别分配失败，所依据的 UCRT 行为已在 windows-2022、windows-2025 的 `/MT`、`/MD` 上实测，runner 的用户区域都是
   en-US（新套件另在用户缺省 quc-Latn-GT 下跑过）。其它用户缺省、自定义 locale，以及 Windows 10/11 客户端未测；`UcrtErrno.*` 可原样复用。
-- （八）第八轮 B 的 `p2_inject.cpp`（lru_cache 逐点注入，不依赖 googletest）与 `p1b_min.cpp`（B-1）可与上面 cl.exe 各项同批：
+- （八）第八轮 B 的 `p2_inject.cpp`（lru_cache 逐点注入，不依赖 googletest）可与上面 cl.exe 各项同批（`p1b_min.cpp` 在条目 131 之后已编译不过）：
   cl `/MT`、`/MD`，以及 `p2_inject.cpp` 的 `/MTd`（本机也未跑）。
 
 **本机可做、未做**
@@ -2103,12 +2118,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   `AnEbcdicCodePageIsNamedInAscii` 等 5 条用例在其下失败或退出，属环境问题；将来若在 Wine `/MD` 下跑 CI，需排除这几条。
 - （八）clocale Windows 后端的多点分配失败：条目 130 的用例覆盖任意两点、间隔 30 以内，三点及以上没扫。`clocale_can_put_back` 缓存的
   `stand_in` 只会把工作挪到新线程，判为无害，未列为问题。
-- （八）存疑 D-S1（条目 132，别的线程持块作用域 init 时 fork，子进程 `exit()` 不跑该单例的退出钩子）：是否在 init 的 @warning 补文档、是否加
-  钉住现状的用例，待维护者定；标准库对照只在 libstdc++ 上跑过，libc++ 的 `std::ios_base::Init` 未对照。
 - （八）`lru_cache` 的"大缓存扩容时分配失败"在仓库里没有用例（`alloc_failure/test_lru_cache_alloc_failure.cpp` 只用容量 4；eb3b0dc9 删去的
   `ALargeCacheStaysConsistentWhenARehashThrows` 等原先覆盖），第八轮只由探针跑过；是否补用例待维护者定。
-- （八）B-1（条目 131）若按方案收紧 `unordered_key`，`prefix_tree` 与 `lru_cache` 的概念 `static_assert` 组都要加"哈希器拷贝可抛"的反例，
-  并在 MSVC STL 上核对 `std::hash` 各特化的 nothrow 特殊成员（标准库的预期都满足，未逐一实测）。
 - （八）本机没有 gold：条目 95 标记页探针的 `-fuse-ld=gold` 一组第八轮未跑（第七轮在容器里跑过）。
 - （八）`test/common/crt_alloc_failure/`（条目 130）在 debug 预设下因迭代器调试只跑 errno 两项，ASan 下只跑不注入的一项，这两种构建
   里 clocale 后端的分配失败路径没有覆盖。导入表注入（改写 `HeapAlloc`/`HeapReAlloc` 的导入项，`/MD` 时连 `ucrtbase.dll` 的一起改）比顶替
