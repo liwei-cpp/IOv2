@@ -1969,6 +1969,7 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
        （字符与算术类型、枚举、指针、字符串、`path`、智能指针、`optional`、`variant`、`bitset`、`vector<bool>`、`error_code`、`thread::id` 等）在 g++、
        clang++、clang++ + libc++ 与 clang-cl + MSVC STL（Wine）上都满足新加的五项；其中 `unique_ptr`、`vector<bool>`（libstdc++、libc++ 上还有
        `optional`、`variant`）的键仍不满足概念，是条目 123 要求哈希调用 noexcept 所致，与本条无关。
+     - 当时漏了判等器一侧，条目 137 补上。
      - 探针：`.review/tmp/B/p1b_min.cpp`（公开接口；带 `ctor` 为移动构造）、`p1_hasher_move.cpp`（逐次注入）、`p1c_stdmap.cpp`（裸
        `unordered_map` 对照）、`.review/tmp/X/pt_hasher.cpp`（`prefix_tree`）。
 
@@ -2039,6 +2040,66 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 - 条目 126 称 `basic_const_iterator` 相关 CASE 在"四套工具链"上通过：本机 libc++ 23.1.6 没有这个类型，当时应是跳过了，结论不受影响。
 - 第八轮协调人简报写错：`07357774` 只改了 `sing_temp.h` 与测试；`copyable_mutex.h`、`posix/fork_backend.h` 的改动来自 `eb3b0dc9`，且只是注释。
 
+## 第九轮（2026-12-15，基于 `31c47b36`）：`common/`
+
+前八轮按文件分工，本轮改按视角分工，另查头文件引用、空白与拼写。确认 6 项，都已修复；存疑 3 项未处理，留在 `issues.md`。确认项的主要探针由
+协调人在 g++、clang++ 上复跑。
+
+| 代号 | 视角 | 结果 |
+|---|---|---|
+| R1 | 并发与状态 | 确认 1（条目 140）、存疑 1 |
+| R2 | 差分模糊测试（三个容器、迭代器头文件与真实调用方） | 确认 1（条目 139） |
+| R3 | 隐含假设与类型 | 确认 3（条目 137、138、142）、存疑 1 |
+| R4 | 注释契约 | 确认 4（条目 142）、存疑 1 |
+| 协调人 | 头文件、空白、拼写 | 确认 1（条目 141） |
+
+### 已修复
+
+137. **`lru_cache`、`prefix_tree` 以 `std::equal_to<K>` 判等，它的特化不受 `unordered_key` 约束：条目 131 只补了哈希一侧**（问题 1）：
+     - 概念查的是 `a == b`，`std::unordered_map` 缺省用的是 `std::equal_to<K>`，程序可以为自己的类型特化它。特化对象拷贝或移动时抛出，
+       移动赋值后 `lru_cache::get`、`prefix_tree::add` 报 heap-use-after-free（libstdc++，g++、clang++），机理同条目 131；libc++ 上 `lru_cache` 的
+       移动构造也会（R3 测）。特化的调用抛出时，MSVC STL 在容量 65537 的缓存扩容中途清空整张表（R3 在 Wine 上测）。库内实例触发不到。
+     - 改法：两处 map 写明 `std::hash<K>, std::equal_to<>`。`std::equal_to<>` 调用的就是 `==`，与概念检查的是同一个表达式。没有选择在概念里
+       再约束 `std::equal_to<T>`：C++ 查不出一个模板有没有被特化，只能约束其性质，那样会有两套判等标准（`lru_cache` 自己用 `key == key`）。
+       代价是有意以特化改变判等规则的程序，其特化不再起作用；已写进概念注释与 CHANGELOG。
+     - 用例：`LruCache.ASpecializedEqualToIsNotUsed`、`PrefixTree.ASpecializedEqualToIsNotUsed`。探针：`.review/r9/R3/p1_equal_to.cpp`、
+       `p5_equal_to_call.cpp`。
+
+138. **值类型重载一元 `&` 时，命中被报成未命中，或编译不过**（问题 2）：`lru_cache::get` 与 `prefix_tree::max_match` 两个重载共五处取值的地址用
+     `&`，改为 `std::addressof`。用例 `LruCache.AHitOnAValueWithItsOwnAddressOfIsFound`、`PrefixTree.AMatchOfAValueWithItsOwnAddressOfIsFound`；
+     探针 `.review/r9/R3/p3_constraints.cpp`。
+
+139. **`timeio` 没有查重替代数字，抛出的是 `prefix_tree` 的 `std::runtime_error` 而不是 `io_error`**（问题 3，调用方）：构造函数对星期、月份、
+     AM/PM 都先查重。自编译的 locale 或自定义 conf 才会触发，本机 892 个 locale 名字都不触发。加 `check_unique_alt_digits()`，空串仍合法。
+     用例 `TimeioChar.DuplicateAlternativeDigitsAreRejected`；探针 `.review/r9/R2/p1_altdup.cpp`。
+
+140. **fork 嵌套在另一次 fork 的 prepare 与 parent 回调之间，`forking` 从 0 减成 4294967295**（问题 4）：
+     - 信号处理函数里 fork、其子进程从处理函数返回时，外层 `fork()` 的 parent 回调在这个子进程里执行，而子进程回调已把 `forking` 清零。此后它
+       每次 fork，加一恰好回到 0，子进程不加代数，别的线程持有的锁永久阻塞。条目 129 的"`forking` 不下溢"只查了登记与 fork 交错。
+     - 少见：2024 版 POSIX 已把 `fork` 移出异步信号安全的函数；且子进程通常直接 `_exit` 或 `exec`。
+     - 改法：parent 回调改为不为零才减（CAS）。残留：该子进程里另有线程正在 fork 时，这一减会算到那一次头上。
+     - 用例 `CopyableMutex.AParentHandlerRunAfterTheChildHandlerLeavesNoForkPending`；探针 `.review/r9/R1/p1_nested_fork.cpp`。
+
+141. **头文件漏引**（问题 5）：`prefix_tree.h` 补 `<tuple>`（`std::tie`）、`<utility>`，`sing_temp.h` 补 `<new>`（placement new）；条目 137、138 另带来
+     `<functional>`、`<memory>`。`sing_temp.h` 包含 `iov2_export.h` 而没用到其中的名字，但共享模式下它负责钉住模块，保留。
+
+142. **注释与事实不符，只改文档**（问题 6）：
+     - `iov2_export.h` 的漏宏自检：正确的插件与 `-rdynamic` 程序也输出 2 行（`copyable_mutex_fork_watch`、`runtime_cvt_null_err`，本该每个模块
+       一份）。改为再与 `libiov2.so` 导出的名字求交。照注释原文跑 g++、clang++ × 可执行文件、`-rdynamic`、插件：正确的都是 0 行，漏宏的都是 14 行。
+       CI 里的配方只查普通可执行文件，没有改。
+     - `clocale_wrapper.h`：`""` 在 Windows 上取用户缺省 locale、不查环境（Wine 上测，真机未测）；glibc 上 `LC_CTYPE` 指向没有装齐各类别的 locale
+       时，`ctype_name()` 的返回值交回本类会抛 `io_error`。
+     - `metafunctions.h`：标准库的哈希并非都满足 `unordered_key`（见条目 131 的验证）；哈希"不声明这些成员"还要没有数据成员才自然满足。
+
+### 确认无误
+
+143. 头文件、空白、拼写（协调人）：11 个头文件的 include 分组与字母顺序、行尾空白、连续空行、以换行结尾都无误；英文以 hunspell 查，中文通读，
+     没有错字；每个头文件单独包含在 g++、clang++ 下 `-Wall -Wextra -Werror` 编译通过。
+144. 差分模糊测试（R2，探针 `.review/r9/R2/f1`–`f5`）：`lru_cache`、`prefix_tree`、`stamp_input_iterator` 与参考模型比对，含分配失败与异常注入，
+     ASan/UBSan 下 0 差异；头文件副本上 4 处变异都在种子 1 查出。没有在 libc++、MSVC STL 上跑。
+145. 注释承诺逐句断言（R4）：Linux 2769 项、Wine 42 项，除条目 142 外相符；文档示例都能编译运行。
+146. 并发与状态（R1，`.review/r9/R1/p3_matrix.cpp`）：moved-from、自赋值、交换、TLS 析构、钩子之后的多线程 init，ASan/UBSan 与 TSan 下 `bad=0`。
+
 ## 本清单未覆盖的范围
 
 第五轮（2026-12-09，基于 `fc7edb4a`）结束时写下，第六轮（2026-12-12，基于 `d305b01c`）接手后改写：做完的项已删去，第六轮新产生的
@@ -2051,6 +2112,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 
 第八轮（2026-12-14，基于 `c13b223d`，审查员 A–D）新产生的方向放在各段末尾并标「（八）」；本轮了结的旧项已删去。报告已处理的部分并入
 第八轮各条目，`issues.md` 已无未处理项，探针仍在 `.review/`。
+
+第九轮（2026-12-15，基于 `31c47b36`，按视角分工，R1–R4）新产生的方向标「（九）」。`issues.md` 只留未处理的三项存疑，探针在 `.review/r9/`。
 
 **需真机**
 
@@ -2120,6 +2183,7 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   `stand_in` 只会把工作挪到新线程，判为无害，未列为问题。
 - （八）`lru_cache` 的"大缓存扩容时分配失败"在仓库里没有用例（`alloc_failure/test_lru_cache_alloc_failure.cpp` 只用容量 4；eb3b0dc9 删去的
   `ALargeCacheStaysConsistentWhenARehashThrows` 等原先覆盖），第八轮只由探针跑过；是否补用例待维护者定。
+- （九）R2 的模糊测试（`.review/r9/R2/f1`–`f5`）只用了 libstdc++；libc++ 与 MSVC STL（clang-cl，Wine）上可原样再跑。
 - （八）本机没有 gold：条目 95 标记页探针的 `-fuse-ld=gold` 一组第八轮未跑（第七轮在容器里跑过）。
 - （八）`test/common/crt_alloc_failure/`（条目 130）在 debug 预设下因迭代器调试只跑 errno 两项，ASan 下只跑不注入的一项，这两种构建
   里 clocale 后端的分配失败路径没有覆盖。导入表注入（改写 `HeapAlloc`/`HeapReAlloc` 的导入项，`/MD` 时连 `ucrtbase.dll` 的一起改）比顶替
