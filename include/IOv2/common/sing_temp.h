@@ -179,6 +179,11 @@ public:
      *          `T` 的析构函数，其调用链里（直接或经别的函数）不得构造 `T::init`，否则进程
      *          以 `std::abort()` 终止。前者此时尚无单例可给；后者的单例正在被析构，内层
      *          init 析构时会再析构一次。登记了钩子时，钩子里构造 init 不受此限。
+     * @warning 进程退出时仍有 init 对象存活，计数就到不了 0，退出逻辑（钩子，或未登记钩子时的
+     *          析构）不会执行。`exit()` 不析构块作用域的对象，它的调用者或仍在运行的线程持有的
+     *          init 对象都属此列；`fork()` 的子进程里，父进程别的线程当时持有的 init 对象也一直
+     *          计数。靠钩子刷新的输出流可能因此丢失尚未写出的内容，有这类情形时，退出前自行
+     *          `flush()`。
      * @warning 如果派生类定义了在构造期间使用的静态成员，它们必须在 init 对象
      *          之前初始化。使用 `inline static` 可以确保这一点。
      * @endif
@@ -212,6 +217,13 @@ public:
      *          singleton to give yet; in the second the singleton is being destroyed, and
      *          the nested init would destroy it again as it goes. An init made in an exit
      *          hook is not affected.
+     * @warning While an init object is still alive at process exit, the count does not reach
+     *          zero and the exit logic (the hook, or the destruction without one) does not
+     *          run. `exit()` destroys no block-scope object, so this includes an init object
+     *          held by its caller or by a thread still running; in the child of a `fork()`,
+     *          the init objects the parent's other threads held at that moment stay counted
+     *          too. An output stream flushed by its hook may then lose what it has not
+     *          written yet: where this can happen, `flush()` it before exiting.
      * @warning If the derived class defines static members used during construction,
      *          they must be initialized BEFORE the init object. Use `inline static`
      *          to ensure this.
