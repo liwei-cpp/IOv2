@@ -13,7 +13,10 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -24,6 +27,83 @@
 using namespace IOv2;
 
 using ::testing::HasSubstr;
+
+namespace
+{
+    // A character whose std::equal_to is specialized, throwing as it is copied or moved and
+    // finding no two characters equal. The tree compares by == and never uses it.
+    struct special_char { int v; bool operator==(const special_char&) const noexcept = default; };
+
+    // A value too large to be returned by value, whose unary & is overloaded.
+    struct no_address_value
+    {
+        int val;
+        char padding[128];
+        bool operator==(const no_address_value& o) const { return val == o.val; }
+        const no_address_value* operator&() const { return nullptr; }
+    };
+}
+
+template <>
+struct std::hash<special_char>
+{
+    std::size_t operator()(const special_char& c) const noexcept { return static_cast<std::size_t>(c.v); }
+};
+
+template <>
+struct std::equal_to<special_char>
+{
+    equal_to() = default;
+    equal_to(const equal_to&) { throw std::runtime_error("std::equal_to copied"); }
+    equal_to& operator=(const equal_to&) { throw std::runtime_error("std::equal_to assigned"); }
+    bool operator()(const special_char&, const special_char&) const noexcept { return false; }
+};
+
+// With std::equal_to<CharT> as the maps' predicate, a throw as it was moved left a map half
+// moved, and the next add() read a freed node.
+TEST(PrefixTree, ASpecializedEqualToIsNotUsed)
+{
+    const std::vector<special_char> ab{{1}, {2}};
+    const std::vector<special_char> cd{{3}, {4}};
+    prefix_tree<special_char, int> x;
+    prefix_tree<special_char, int> y;
+    x.add(ab.begin(), ab.end(), 1);
+    y.add(cd.begin(), cd.end(), 2);
+    ASSERT_NO_THROW(x = std::move(y));
+    x.add(ab.begin(), ab.end(), 3);
+
+    decltype(x)::match_out_type out{};
+    EXPECT_EQ(x.max_match(cd.begin(), cd.end(), out), cd.end());
+    EXPECT_EQ(out, 2);
+    EXPECT_EQ(x.max_match(ab.begin(), ab.end(), out), ab.end());
+    EXPECT_EQ(out, 3);
+}
+
+// Both overloads, matching at the root and below it.
+TEST(PrefixTree, AMatchOfAValueWithItsOwnAddressOfIsFound)
+{
+    prefix_tree<char, no_address_value> tree;
+    tree.add("", no_address_value{1, {}});
+    tree.add("ab", no_address_value{2, {}});
+    decltype(tree)::match_out_type out{};
+
+    const std::string hit = "ab";
+    const std::string root = "x";
+    (void)tree.max_match(hit.begin(), hit.end(), out);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(out->val, 2);
+    (void)tree.max_match(root.begin(), root.end(), out);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(out->val, 1);
+
+    for (const std::string& input : {hit, root})
+    {
+        ichannel<mem_device<char>, char> channel{mem_device<char>(input)};
+        (void)tree.max_match(ichannel_iterator(channel), std::default_sentinel, out);
+        ASSERT_NE(out, nullptr);
+        EXPECT_EQ(out->val, input == hit ? 2 : 1);
+    }
+}
 
 TEST(PrefixTree, Basic)
 {

@@ -17,8 +17,10 @@
 #include <concepts>
 #include <cstddef>
 #include <exception>
+#include <functional>
 #include <iterator>
 #include <list>
+#include <memory>
 #include <new>
 #include <optional>
 #include <stdexcept>
@@ -117,7 +119,8 @@ class lru_cache
     static_assert(Capacity > 0, "Capacity must be greater than 0");
 
     using list_type = std::list<std::pair<TK, TV>>;
-    using map_type  = std::unordered_map<TK, typename list_type::iterator>;
+    // std::equal_to<> is the == unordered_key checks; std::equal_to<TK> may be specialized.
+    using map_type  = std::unordered_map<TK, typename list_type::iterator, std::hash<TK>, std::equal_to<>>;
 
 public:
     using key_param_type = std::conditional_t<is_small_type_v<TK>, TK, const TK&>;
@@ -238,7 +241,7 @@ public:
         }
         else
         {
-            return &m_it->second->second;
+            return std::addressof(m_it->second->second);
         }
     }
 

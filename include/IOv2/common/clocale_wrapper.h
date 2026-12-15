@@ -48,7 +48,7 @@ struct clocale_wrapper
      * 静默截断——否则首字节为 NUL 的名字会变成 `""`、按环境解析，调用方显式给的名字被丢掉
      * 却没有任何报告。这是唯一一处本类自己做的判定；名字是否合法仍由 C 库说了算。
      *
-     * @param name locale 名；`""` 按 POSIX 规则查环境。
+     * @param name locale 名；`""` 按 POSIX 规则查环境，Windows 上取用户缺省 locale，不查环境。
      * @throws io_error `name` 含内嵌 NUL，或 `newlocale` 拒绝该名字。
      * @note macOS 有只含 `LC_CTYPE` 类别的 locale，如 `"UTF-8"`，`newlocale(LC_ALL_MASK, …)` 拒绝
      *       它。这样的名字本类也接受：只设 `LC_CTYPE`，其余类别为 `"C"`，与 `LC_CTYPE=UTF-8` 时以 `""`
@@ -101,7 +101,8 @@ struct clocale_wrapper
      * caller explicitly gave would be dropped without a word. This is the only check the
      * class makes itself; whether a name is valid is still the C library's call.
      *
-     * @param name The locale name; `""` looks at the environment per POSIX.
+     * @param name The locale name; `""` looks at the environment per POSIX, but on Windows takes
+     *        the user default locale and does not look at the environment.
      * @throws io_error `name` contains an embedded NUL, or `newlocale` rejects it.
      * @note macOS has locales with an `LC_CTYPE` category alone, such as `"UTF-8"`, which
      *       `newlocale(LC_ALL_MASK, …)` rejects. This class takes such a name as well: it sets
@@ -264,10 +265,11 @@ struct clocale_wrapper
      * @lang{ZH}
      * 返回本 locale 的 `LC_CTYPE` 类别**解析后**的名字。
      *
-     * 不是构造时的实参，而是 C 库解析后的名字：以 `""` 构造时，返回的是当时查环境得到的
-     * 具体名字（如 `"C.UTF-8"`）；别名按平台规范化（glibc 把 `"POSIX"` 报成 `"C"`）。返回值
-     * 可原样再交给本类构造或 `newlocale`，得到同一个编码。宽字符标准流的 `code()` 经
-     * `code_cvt::code()` 报告的就是它。
+     * 不是构造时的实参，而是 C 库解析后的名字：以 `""` 构造时，返回的是当时查环境（Windows 上
+     * 为用户缺省 locale）得到的具体名字（如 `"C.UTF-8"`）；别名按平台规范化（glibc 把 `"POSIX"`
+     * 报成 `"C"`）。返回值可原样再交给本类构造或 `newlocale`，得到同一个编码；glibc 上有一种
+     * 例外：以 `""` 构造、而 `LC_CTYPE` 指向的 locale 没有装齐各类别时，交回它会抛 `io_error`。
+     * 宽字符标准流的 `code()` 经 `code_cvt::code()` 报告的就是它。
      *
      * 名字取自 `LC_CTYPE` 类别——编码由它决定；本类以 `LC_ALL_MASK` 构造，各类别通常一致
      * （例外见下面 macOS 的注记）。名字在构造时确定、随对象保存，拷贝带走同一个名字；此后进程里
@@ -301,11 +303,14 @@ struct clocale_wrapper
      * Return the **resolved** name of this locale's `LC_CTYPE` category.
      *
      * Not the argument it was built from, but the name the C library resolved it to: for a
-     * locale constructed from `""` it is the concrete name the environment resolved to at
-     * that time (e.g. `"C.UTF-8"`), and aliases are normalized the way the platform
-     * normalizes them (glibc reports `"POSIX"` as `"C"`). The result can be handed back
-     * as-is to this class or to `newlocale` to obtain the same encoding. It is what the wide
-     * standard streams' `code()` reports, through `code_cvt::code()`.
+     * locale constructed from `""` it is the concrete name the environment (on Windows, the
+     * user default locale) resolved to at that time (e.g. `"C.UTF-8"`), and aliases are
+     * normalized the way the platform normalizes them (glibc reports `"POSIX"` as `"C"`). The
+     * result can be handed back as-is to this class or to `newlocale` to obtain the same
+     * encoding, with one exception on glibc: when the locale was built from `""` and
+     * `LC_CTYPE` names a locale installed without all its categories, handing the name back
+     * throws `io_error`. It is what the wide standard streams' `code()` reports, through
+     * `code_cvt::code()`.
      *
      * The name is taken from the `LC_CTYPE` category, the one that decides the encoding;
      * this class constructs with `LC_ALL_MASK`, so the categories normally agree (for the

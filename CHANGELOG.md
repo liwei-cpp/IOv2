@@ -59,8 +59,10 @@
   可以忽略：静态程序里运行时从不调用它。
 - **源代码不兼容**：概念 `unordered_key<T>` 收紧，`std::hash<T>` 的调用与 `T` 的 `==` 须为 `noexcept`，结果分别
   就是 `std::size_t` 与 `bool`，不再接受只能转换过去的类型；`std::hash<T>` 对象自身的拷贝、移动与交换也须为
-  `noexcept`。`lru_cache` 的键与 `prefix_tree` 的字符类型随之。
-  标准库的哈希与内建类型、`std::string` 等都满足；此前接受、现在编译不过的有：哈希或 `==` 可能抛出的键、
+  `noexcept`。`lru_cache` 的键与 `prefix_tree` 的字符类型随之。两者比较键一律用 `==`，
+  不再使用程序对 `std::equal_to<T>` 的特化（特化对象拷贝或移动时抛出，同样使容器此后释放后使用）。
+  内建类型、`std::string` 等都满足；此前接受、现在编译不过的有：哈希或 `==` 可能抛出的键（含标准库里哈希
+  没有声明 `noexcept` 的，如 `std::unique_ptr`、`std::vector<bool>`）、
   哈希返回浮点数的键（转换成 `size_t` 越界即未定义行为）、哈希返回整数类型而非 `size_t` 的键、哈希对象拷贝或
   移动可能抛出的键（移动 `lru_cache`、`prefix_tree` 时在其中抛出，此后再用它们即释放后使用）。理由：扩容时
   标准库对每个键重新求哈希、比较，其中抛出时 libstdc++ 在若干路径上终止进程，MSVC STL 清空整张表；
@@ -75,6 +77,11 @@
 
 #### 修复
 
+- `timeio` 的 locale 数据里替代数字有重复时，构造函数抛 `io_error`，与星期、月份名重复时相同；此前抛出的是
+  `std::runtime_error`。
+- 信号处理函数在另一次 `fork()` 进行途中又 fork、其子进程从处理函数返回继续运行时，这个子进程此后 fork 出的进程
+  不再可能永久阻塞在别的线程持有的 `copyable_mutex`（标准流的锁等）上。
+- `lru_cache` 与 `prefix_tree` 的值类型重载了一元 `&` 时，命中不再可能被报成未命中或编译不过。
 - `lru_cache` 不再缓存不等于自身的键（如 `double` 的 NaN）：`put()` 什么也不做，`try_put()` 返回 false。此前这样的键
   存进去后查不到，等它被驱逐时缓存对哈希表的 `end()` 执行 `erase`，是未定义行为（UBSan 报错，MSVC 调试版访问违例）。
 - `lru_cache` 被驱逐的值，以及 `put()` 替换下来的旧值，析构时可以调用同一个缓存（例如值里持有的对象析构时回写缓存）。
@@ -841,9 +848,12 @@ have no release line of their own.
 - **Source incompatible**: the concept `unordered_key<T>` is tighter: calling `std::hash<T>` and
   `T`'s `==` have to be `noexcept`, and yield `std::size_t` and `bool` themselves, no longer a
   type that only converts to them; copying, moving and swapping the `std::hash<T>` object itself
-  have to be `noexcept` too. `lru_cache`'s key and `prefix_tree`'s character type follow.
-  The standard library's hashes and the built-in types, `std::string` and the like qualify;
-  what was accepted and no longer compiles: a key whose hash or `==` may throw, one whose hash
+  have to be `noexcept` too. `lru_cache`'s key and `prefix_tree`'s character type follow. Both
+  compare keys by `==` only, and no longer use a program's specialization of `std::equal_to<T>`
+  (one that threw as it was copied or moved made using the container afterwards a use after
+  free as well). The built-in types, `std::string` and the like qualify; what was accepted and
+  no longer compiles: a key whose hash or `==` may throw (a standard type whose hash is not
+  declared `noexcept` included, such as `std::unique_ptr` and `std::vector<bool>`), one whose hash
   returns a floating-point number (its conversion to `size_t` out of range is undefined), one
   whose hash returns an integer type other than `size_t`, one whose hash object may throw as it
   is copied or moved (thrown while an `lru_cache` or a `prefix_tree` was moved, that made using
@@ -864,6 +874,13 @@ have no release line of their own.
 
 #### Fixed
 
+- `timeio`'s constructor throws `io_error` when the locale data repeats an alternative digit, as
+  it does for a repeated weekday or month name; it used to throw `std::runtime_error`.
+- When a signal handler forks during another `fork()` and its child returns from the signal
+  handler and runs on, the processes that child forks later can no longer block forever on a
+  `copyable_mutex` (a standard stream's lock, say) that another thread held.
+- `lru_cache` and `prefix_tree` no longer report a hit as a miss, or fail to compile, when the
+  value type overloads unary `&`.
 - `lru_cache` no longer caches a key unequal to itself (a `double` NaN, say): `put()` does
   nothing and `try_put()` returns false. Such a key could not be found once in, and when it was
   evicted the cache erased the map's `end()`, undefined behaviour (UBSan reported it; the MSVC

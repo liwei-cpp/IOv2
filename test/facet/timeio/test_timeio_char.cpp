@@ -1039,6 +1039,7 @@ namespace
             , m_era_t(base::era_time_format())
             , m_r(base::am_pm_format())
             , m_eras(base::era_items())
+            , m_alt(base::alt_digit_names())
         {}
 
         const std::string& am_name()              const override { return m_am; }
@@ -1051,9 +1052,11 @@ namespace
         const std::string& era_time_format()      const override { return m_era_t; }
         const std::string& am_pm_format()         const override { return m_r; }
         const std::vector<era_entry>& era_items() const override { return m_eras; }
+        const std::array<std::string, 100>& alt_digit_names() const override { return m_alt; }
 
         std::string m_am, m_pm, m_dt, m_era_dt, m_d, m_era_d, m_t, m_era_t, m_r;
         std::vector<era_entry> m_eras;
+        std::array<std::string, 100> m_alt;
     };
 
     // One era spanning every year, so %EY always resolves to it.
@@ -1183,6 +1186,14 @@ namespace
 TEST(TimeioChar, IdenticalAmAndPmDesignatorsAreRejected)
 {
     EXPECT_TRUE(rejects([](rigged_conf& conf) { conf.m_pm = conf.m_am; }));
+}
+
+// They used to leave the constructor as prefix_tree's std::runtime_error. Empty ones are legal:
+// those numbers have no alternative spelling.
+TEST(TimeioChar, DuplicateAlternativeDigitsAreRejected)
+{
+    EXPECT_FALSE(rejects([](rigged_conf& conf) { conf.m_alt[2] = "ii"; conf.m_alt[3] = "iii"; }));
+    EXPECT_TRUE(rejects([](rigged_conf& conf) { conf.m_alt[2] = "ii"; conf.m_alt[99] = "ii"; }));
 }
 
 // %Z is the one specifier a std::tm answers from a field rather than from the
