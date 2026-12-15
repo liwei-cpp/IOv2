@@ -18,6 +18,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdlib>
+#include <new>
 #include <type_traits>
 
 namespace IOv2

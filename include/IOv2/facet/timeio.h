@@ -2064,6 +2064,7 @@ public:
         check_unique_nonempty<12>(m_month, m_abbr_month, "month");
         if (!m_am.empty() && m_am == m_pm)
             throw io_error("timeio: AM and PM designators are identical in locale data");
+        check_unique_alt_digits();
         validate_format_recursion();
 
         for (int i = 0; i < 7; ++i)
@@ -4088,6 +4089,30 @@ private:
             for (std::size_t b = a + 1; b < names.size(); ++b)
                 if ((a / 2) != (b / 2) && *names[a] == *names[b])
                     throw io_error(std::string("timeio: duplicate ") + what + " name in locale data");
+    }
+
+    /**
+     * @lang{ZH}
+     * @brief 验证 `m_alt_digits` 中非空的替代数字互不重复。空串合法，表示该数没有替代写法。
+     * @throw io_error 若两个数的替代数字相同。
+     * @endif
+     *
+     * @lang{EN}
+     * @brief Verifies that no two non-empty entries of `m_alt_digits` are equal. An empty one
+     *        is legal: the number has no alternative spelling.
+     * @throw io_error If two numbers share an alternative spelling.
+     * @endif
+     */
+    void check_unique_alt_digits() const
+    {
+        for (std::size_t a = 0; a < m_alt_digits.size(); ++a)
+        {
+            if (m_alt_digits[a].empty())
+                continue;
+            for (std::size_t b = a + 1; b < m_alt_digits.size(); ++b)
+                if (m_alt_digits[a] == m_alt_digits[b])
+                    throw io_error("timeio: duplicate alternative digits in locale data");
+        }
     }
 
     /**

@@ -161,6 +161,41 @@ static_assert(!IOv2::unordered_key<hasher_op_throws<hasher_op::copy_assign>>);
 static_assert(!IOv2::unordered_key<hasher_op_throws<hasher_op::move_assign>>);
 static_assert(!IOv2::unordered_key<hasher_op_throws<hasher_op::swap>>);
 
+// A key whose std::equal_to is specialized, throwing as it is copied or moved and finding no two
+// keys equal. The cache compares by ==, the one unordered_key checks, and never uses it.
+namespace
+{
+    struct special_equal_to { int v; bool operator==(const special_equal_to&) const noexcept = default; };
+}
+
+template <>
+struct std::hash<special_equal_to>
+{
+    std::size_t operator()(const special_equal_to& k) const noexcept { return static_cast<std::size_t>(k.v); }
+};
+
+template <>
+struct std::equal_to<special_equal_to>
+{
+    equal_to() = default;
+    equal_to(const equal_to&) { throw std::runtime_error("std::equal_to copied"); }
+    equal_to& operator=(const equal_to&) { throw std::runtime_error("std::equal_to assigned"); }
+    bool operator()(const special_equal_to&, const special_equal_to&) const noexcept { return false; }
+};
+
+static_assert(IOv2::unordered_key<special_equal_to>);
+
+// A value too large to be returned by value, whose unary & is overloaded.
+namespace
+{
+    struct no_address_value
+    {
+        int val;
+        char padding[128];
+        const no_address_value* operator&() const { return nullptr; }
+    };
+}
+
 static_assert(!IOv2::unordered_key<hash_may_throw>);
 static_assert(!IOv2::unordered_key<eq_may_throw>);
 static_assert(!IOv2::unordered_key<eq_not_bool>);
@@ -191,6 +226,34 @@ TEST(LruCache, Basic)
     const std::string* r3 = cache.get(3);
     ASSERT_NE(r3, nullptr);
     EXPECT_EQ(*r3, "three");
+}
+
+// With std::equal_to<TK> as the map's predicate, a throw as it was moved left the map half moved,
+// and the next get() read a freed node.
+TEST(LruCache, ASpecializedEqualToIsNotUsed)
+{
+    using cache_t = lru_cache<special_equal_to, int, 4>;
+    cache_t a;
+    cache_t b;
+    a.put({1}, 10);
+    b.put({3}, 30);
+    b.put({3}, 31);
+    ASSERT_NO_THROW(a = std::move(b));
+    EXPECT_EQ(a.get({3}), 31);
+    EXPECT_EQ(a.get({1}), std::nullopt);
+
+    std::optional<cache_t> c;
+    ASSERT_NO_THROW(c.emplace(std::move(a)));
+    EXPECT_EQ(c->get({3}), 31);
+}
+
+TEST(LruCache, AHitOnAValueWithItsOwnAddressOfIsFound)
+{
+    lru_cache<int, no_address_value, 2> cache;
+    cache.put(1, no_address_value{7, {}});
+    const no_address_value* hit = cache.get(1);
+    ASSERT_NE(hit, nullptr);
+    EXPECT_EQ(hit->val, 7);
 }
 
 TEST(LruCache, PutOverwritesExistingKey)

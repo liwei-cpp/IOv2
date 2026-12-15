@@ -139,17 +139,29 @@ inline void copyable_mutex_on_fork_prepare() noexcept
  * @lang{ZH}
  * `pthread_atfork` 的 parent 回调：`forking` 减一。用计数而不是标志：别的线程可能同时在
  * fork，glibc 调用回调时不持锁。
+ *
+ * 已为零时不减。信号处理函数在一次 `fork()` 的 prepare 与 parent 回调之间又 fork、其子进程从
+ * 处理函数返回时，外层那次 `fork()` 的 parent 回调在这个子进程里执行，而 `forking` 已由子进程
+ * 回调清零；再减就回绕，此后每次 fork 加一都回到零，它的子进程便认不出自己。
  * @endif
  *
  * @lang{EN}
  * The parent handler for `pthread_atfork`: brings `forking` down by one. A count rather than
  * a flag, since another thread may be forking at the same time; glibc holds no lock while it
  * calls the handlers.
+ *
+ * A zero is left alone. When a signal handler forks between the prepare and parent handlers of
+ * another `fork()`, and its child returns from the signal handler, the outer `fork()` runs its
+ * parent handler in that child, where the child handler has cleared `forking` already. Taking
+ * one off would wrap it round, every later fork's increment would bring it back to zero, and
+ * the children of those forks would not know themselves.
  * @endif
  */
 inline void copyable_mutex_on_fork_parent() noexcept
 {
-    copyable_mutex_fork_state.forking.fetch_sub(1, std::memory_order_relaxed);
+    auto& forking = copyable_mutex_fork_state.forking;
+    unsigned n = forking.load(std::memory_order_relaxed);
+    while (n != 0 && !forking.compare_exchange_weak(n, n - 1, std::memory_order_relaxed)) {}
 }
 
 /**

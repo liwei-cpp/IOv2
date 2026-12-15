@@ -19,14 +19,17 @@
 #include <concepts>
 #include <cstddef>
 #include <forward_list>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace IOv2
@@ -102,7 +105,8 @@ class prefix_tree   // NOLINT(bugprone-exception-escape)
     /// @cond INTERNAL
     struct node   // NOLINT(bugprone-exception-escape): as for prefix_tree above
     {
-        std::unordered_map<CharT, std::unique_ptr<node>> children;
+        // std::equal_to<> is the == unordered_key checks; std::equal_to<CharT> may be specialized.
+        std::unordered_map<CharT, std::unique_ptr<node>, std::hash<CharT>, std::equal_to<>> children;
         std::optional<TValue> val;
         std::size_t depth;
         // Links the nodes a destructor has queued (see ~node); empty in every node of a tree.
@@ -361,7 +365,7 @@ public:
             if constexpr (is_small_type_v<TValue>)
                 out = m_root.val;
             else
-                out = &(*m_root.val);
+                out = std::addressof(*m_root.val);
         }
 
         std::size_t found_depth = 0;
@@ -386,7 +390,7 @@ public:
                 if constexpr (is_small_type_v<TValue>)
                     out = node_ptr->val;
                 else
-                    out = &(*node_ptr->val);
+                    out = std::addressof(*node_ptr->val);
                 found_depth = node_ptr->depth;
             }
         }
@@ -462,7 +466,7 @@ public:
             if constexpr (is_small_type_v<TValue>)
                 out = m_root.val;
             else
-                out = &(*m_root.val);
+                out = std::addressof(*m_root.val);
         }
 
         std::size_t found_depth = 0;
@@ -486,7 +490,7 @@ public:
                 if constexpr (is_small_type_v<TValue>)
                     out = node_ptr->val;
                 else
-                    out = &(*node_ptr->val);
+                    out = std::addressof(*node_ptr->val);
                 found_depth = node_ptr->depth;
             }
             checking_chars.push_front(ch_real);

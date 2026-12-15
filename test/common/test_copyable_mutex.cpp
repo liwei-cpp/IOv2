@@ -414,6 +414,25 @@ TEST(CopyableMutex, AForkLeavesTheParentsLockAlone)
 #endif
 }
 
+// A signal handler forks between the prepare and parent handlers of another fork(), and its
+// child returns into that one, whose parent handler then runs in the child after the child
+// handler. The handlers are called in that order here, in a child of their own. `forking` wrapped
+// round, and each later fork brought it back to zero, so its child saw no fork and kept the
+// parent's other threads' locks held.
+TEST(CopyableMutex, AParentHandlerRunAfterTheChildHandlerLeavesNoForkPending)
+{
+#if IOV2_TEST_LINUX_GLIBC || IOV2_TEST_MACOS
+    EXPECT_TRUE(child_gets_through([] {
+        detail::copyable_mutex_on_fork_prepare();
+        detail::copyable_mutex_on_fork_child();
+        detail::copyable_mutex_on_fork_parent();
+        return detail::copyable_mutex_fork_state.forking.load() == 0;
+    }));
+#else
+    GTEST_SKIP() << "needs fork()";
+#endif
+}
+
 // A lock the child destroys without taking it, held by another thread at the fork while a
 // third waits in lock(): the child's copy still records both. Destroyed as it was, a libc++
 // shared_mutex or timed_mutex blocks forever in pthread_cond_destroy (glibc waits there for

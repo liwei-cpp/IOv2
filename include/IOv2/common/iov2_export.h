@@ -63,13 +63,16 @@
  *          直接用仓库内的头文件时请自行核对：
  *          @code
  *            # 链接了 libiov2.so 的二进制里不应有自己定义的 IOv2 单例符号
- *            readelf -d prog | grep -q libiov2.so && comm -23 \
- *              <(nm -D --defined-only prog | awk '$3 ~ /^_ZN4IOv2/ && $2 ~ /^[BDuV]$/ {print $3}' | sort) \
- *              <(readelf -rW prog | awk '$3 ~ /_COPY$/ {print $5}' | sort)
+ *            readelf -d prog | grep -q libiov2.so && comm -12 \
+ *              <(comm -23 \
+ *                <(nm -D --defined-only prog | awk '$3 ~ /^_ZN4IOv2/ && $2 ~ /^[BDuV]$/ {print $3}' | sort) \
+ *                <(readelf -rW prog | awk '$3 ~ /_COPY$/ {print $5}' | sort)) \
+ *              <(nm -D --defined-only libiov2.so | awk '$3 ~ /^_ZN4IOv2/ {print $3}' | sort)
  *          @endcode
  *          有输出即漏了宏：正确的消费者不定义单例符号，或只把它带成 COPY 重定位；漏宏的
- *          消费者自己定义它们，且没有 COPY 重定位。只看 `nm` 的字母不够：gcc 编出的显示
- *          `u`（STB_GNU_UNIQUE），clang 编出的显示 `V`（弱对象），g++ `-flto` 编出的却显示
+ *          消费者自己定义它们，且没有 COPY 重定位。只看 `libiov2.so` 也导出的名字，是因为插件与
+ *          以 `-rdynamic` 链接的程序还会导出几个本该每个模块各有一份的变量。只看 `nm` 的
+ *          字母不够：gcc 编出的显示 `u`（STB_GNU_UNIQUE），clang 编出的显示 `V`（弱对象），g++ `-flto` 编出的却显示
  *          `B`，与 COPY 重定位那一份同字母。配方用到进程替换，需在 bash 下运行。
  *          以 `-fvisibility=hidden` 编译的漏宏程序不导出单例符号，配方没有输出，但进程里
  *          同样是两套单例（只是互不插桩），同属不支持的用法。
@@ -136,14 +139,18 @@
  *          the headers straight from the source tree, check it yourself:
  *          @code
  *            # a binary linking libiov2.so must not define IOv2 singletons of its own
- *            readelf -d prog | grep -q libiov2.so && comm -23 \
- *              <(nm -D --defined-only prog | awk '$3 ~ /^_ZN4IOv2/ && $2 ~ /^[BDuV]$/ {print $3}' | sort) \
- *              <(readelf -rW prog | awk '$3 ~ /_COPY$/ {print $5}' | sort)
+ *            readelf -d prog | grep -q libiov2.so && comm -12 \
+ *              <(comm -23 \
+ *                <(nm -D --defined-only prog | awk '$3 ~ /^_ZN4IOv2/ && $2 ~ /^[BDuV]$/ {print $3}' | sort) \
+ *                <(readelf -rW prog | awk '$3 ~ /_COPY$/ {print $5}' | sort)) \
+ *              <(nm -D --defined-only libiov2.so | awk '$3 ~ /^_ZN4IOv2/ {print $3}' | sort)
  *          @endcode
  *          Any output means the macro was missed: a correct consumer defines no singleton
  *          symbol, or carries it only as a COPY relocation, while one that missed the macro
- *          defines it itself with no COPY relocation. The `nm` letter alone is not enough:
- *          gcc shows `u` (STB_GNU_UNIQUE), clang `V` (a weak object), but g++ with `-flto`
+ *          defines it itself with no COPY relocation. Only names `libiov2.so` exports as well
+ *          count, since a plugin, or a program linked with `-rdynamic`, also exports a few
+ *          variables each module is meant to have of its own. The `nm` letter alone is not
+ *          enough: gcc shows `u` (STB_GNU_UNIQUE), clang `V` (a weak object), but g++ with `-flto`
  *          shows `B`, the same letter as a COPY relocation. The recipe uses process
  *          substitution, so run it under bash. A consumer built with `-fvisibility=hidden`
  *          that missed the macro exports no singleton symbol, so the recipe prints nothing,
