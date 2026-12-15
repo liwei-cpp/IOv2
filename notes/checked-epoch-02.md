@@ -1864,6 +1864,9 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 第七轮（2026-12-13，基于 `e7f53943`，代号 M–R）新产生的方向放在各段末尾并标「（七）」；本轮对旧项的推进已并入各旧项，了结的已删去。
 第七轮的报告、审查员记录与探针都已并入第七轮各条目，`issues.md` 与 `.review/` 已于 2026-12-14 删除。
 
+第八轮（2026-12-14，基于 `c13b223d`，审查员 A–D）新产生的方向放在各段末尾并标「（八）」；本轮报告在仓库根目录 `issues.md`，探针在 `.review/`，
+尚未并入条目，并入时对本节已做完的旧项再作删改。
+
 **需真机**
 
 - 条目 93 的白名单语法：第六轮真机 `grammar6`（六类 × 每类 5 万）已无问题；UCRT 终止的确切机制没有源码定不下来，修法已不依赖它。
@@ -1906,6 +1909,13 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   非 PIE 有 `R_AARCH64_COPY` 且 64 KiB 对齐，PIE 走 GOT），4.x 内核加载 PIE 时 `p_align` 不生效的情形。
 - （七）hppa 等以函数描述符表示函数指针的 glibc 架构上，`pin_image_of(&prepare)` 拿到的可能是 ld.so 管理的描述符地址而非模块内地址，
   钉不住插件；只是读码推测，没有机器。
+- （八）A-1–A-3 改用 errno 判别分配失败（`clocale_crt_set`，见 `issues.md` 末节），所依据的 UCRT 行为已在 windows-2022、windows-2025
+  的 `/MT`、`/MD` 上实测（运行 49403756134），runner 的用户区域都是 en-US。用户缺省为其它 locale、自定义 locale，以及 Windows 10/11 客户端
+  未测；`w_noise` 的做法可原样复用。
+- （八）`clocale_on_own_thread`：第八轮 A 在 Wine `/MT` 上复现了帮手线程第 1 次分配失败即结束进程（退出码 9，各扫描的 `n=1 died`），
+  上面（七）一项的真机表现仍未查。
+- （八）第八轮 B 的 `p2_inject.cpp`（lru_cache 逐点注入，不依赖 googletest）与 `p1b_min.cpp`（B-1）可与上面 cl.exe 各项同批：
+  cl `/MT`、`/MD`，以及 `p2_inject.cpp` 的 `/MTd`（本机也未跑）。
 
 **本机可做、未做**
 
@@ -1937,6 +1947,28 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   不在四类内）；`sing_temp` 在 Windows DLL + header-only 多模块下的行为（`iov2_export.h` 的 @warning 已把它排除在契约外）。
 - （七）Wine 自带的 builtin `ucrtbase.dll`（`/MD`）有 LC_ALL 读回名簿记错误与 EBCDIC 乱码，`ALongCompositeNameBuilds`、
   `AnEbcdicCodePageIsNamedInAscii` 等 5 条用例在其下失败或退出，属环境问题；将来若在 Wine `/MD` 下跑 CI，需排除这几条。
+- （八）clocale Windows 后端的非连续多点分配失败：已由 `w_multi` 系统扫过，覆盖任意两点、间隔 30 以内，结果见 `issues.md` 末节。
+  三点及以上没扫。`clocale_can_put_back` 缓存的 `stand_in` 只会把工作挪到新线程，判为无害，未列为问题。
+- （八）第八轮 A 的 mock UCRT（`.review/tmp/A/mock/mockcrt.h`，含"同名不重建"、部分设置、NLS 名留空的模型）比第六轮 J 的完整，
+  可作上面"clocale 后端分配失败路径做成仓库用例"的起点；修 A-1–A-3 时可直接用它的 `m_probe.cpp`、`m_ops.cpp` 做修前修后对照。
+- （八）存疑 D-S1（别的线程持块作用域 init 时 fork，子进程 `exit()` 不跑该单例的退出钩子）：是否在 init 的 @warning 补文档、是否加
+  钉住现状的用例，待维护者定；标准库对照只在 libstdc++ 上跑过，libc++ 的 `std::ios_base::Init` 未对照。
+- （八）`lru_cache` 的"大缓存扩容时分配失败"在仓库里没有用例（`alloc_failure/test_lru_cache_alloc_failure.cpp` 只用容量 4；eb3b0dc9 删去的
+  `ALargeCacheStaysConsistentWhenARehashThrows` 等原先覆盖），第八轮只由探针跑过；是否补用例待维护者定。
+- （八）B-1 若按方案收紧 `unordered_key`，`prefix_tree` 与 `lru_cache` 的概念 `static_assert` 组都要加"哈希器拷贝可抛"的反例，
+  并在 MSVC STL 上核对 `std::hash` 各特化的 nothrow 特殊成员（标准库的预期都满足，未逐一实测）。
+- （八）本机没有 gold：条目 95 标记页探针的 `-fuse-ld=gold` 一组第八轮未跑（第七轮在容器里跑过）。
+- （八）clocale Windows 后端改用 errno 后，分配失败的注入已做成仓库用例 `test/common/crt_alloc_failure/`（errno 判据、调用线程两点、
+  帮手线程逐进程）。已在真 Windows 的 msvc、clang-cl、x86、debug、asan 预设上跑过（探针运行 49418646413、49422580605）；
+  debug 预设下因迭代器调试只跑 errno 两项，ASan 下只跑不注入的一项。
+
+  导入表注入（改写 `HeapAlloc`/`HeapReAlloc` 的导入项，`/MD` 时连 `ucrtbase.dll` 的一起改）比顶替 `_malloc_base` 更贴近实际：失败时
+  UCRT 自己的 `_malloc_base` 照常设 errno。今后分配失败注入都用这种做法。
+- （八）vcruntime 在线程第一次抛 C++ 异常时才分配该线程的异常处理数据，这次分配失败即结束进程（Wine 上实测：新线程不预热即在 (1, 2)
+  处终止，退出码 9）。后端在帮手线程里抛 `bad_alloc` 时会碰上它（构造、拷贝一向如此；改后 `clocale_can_put_back` 也会）。若要消除，
+  帮手线程内改用返回状态码而不抛异常。另外，Wine 上帮手线程的第一次分配失败也会结束进程（退出码 9），这一点改什么都避免不了；真 Windows 上没有这个现象。
+- （八）逐进程注入扫描（`sweep.sh` 一类）不要用 `$(...)` 读 Wine 的输出：Wine 中途拉起的后台服务会继承管道，脚本就永远等下去。
+  改为把输出写进临时文件。
 
 **方法提示**
 
