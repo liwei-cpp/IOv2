@@ -1048,12 +1048,12 @@ struct istream_operators
 
             for (std::ptrdiff_t gcount = 0; gcount < n; ++gcount)
             {
-                if (self.m_channel.is_eof())
+                // is_eof() may be false with no character left to come.
+                if (self.m_channel.is_eof() || !self.m_channel.bumpc().has_value())
                 {
                     at_eof = true;
                     break;
                 }
-                self.m_channel.bumpc();
             }
 
             if (at_eof)
@@ -1263,6 +1263,8 @@ private:
  *       由哨兵之后的预检拒掉，`sread` 不会被调用，目标与 `width()` 都不动——与标准中哨兵失败、
  *       提取体不执行一致。唯一的例外是 `ws_t`：它像 `std::ws` 一样，把跳到末尾报告为单独的
  *       `eofbit` 而非失败，因此不做预检。
+ * @note 从 `sread` 逃出的 `eof_error` 表示输入在值读完之前就结束了，按 `stream_error` 报告：
+ *       同时置 `strfailbit` 与 `eofbit`。
  * @return 流自身的引用。
  * @throw stream_error 若跳过空白后已到末尾（`ws` 除外）。
  * @endif
@@ -1308,6 +1310,8 @@ private:
  *       target nor `width()` is touched -- as in the standard, where a failed sentry means the
  *       extraction body does not run. The one exception is `ws_t`: like `std::ws` it reports
  *       reaching the end as `eofbit` alone rather than as a failure, so it skips the precheck.
+ * @note An `eof_error` that leaves `sread` means the input ended before the value was read, and
+ *       is reported as a `stream_error`: `strfailbit` is set along with `eofbit`.
  * @return A reference to the stream itself.
  * @throw stream_error If the stream is at its end after skipping whitespace (except for `ws`).
  * @endif
@@ -1350,6 +1354,7 @@ T& operator>>(T& obj, TValue&& value)
         using sentry_type = typename T::in_sentry_type;
 
         bool saw_eof = false;
+        bool reading = false;   // sread is running
         std::lock_guard guard(obj.io_mutex());
         try
         {
@@ -1365,6 +1370,7 @@ T& operator>>(T& obj, TValue&& value)
                     throw stream_error("istream extraction fail: reached EOF with no value extracted");
             }
 
+            reading = true;
             if constexpr (iter_v)
                 io_traits<TChar, TV>::sread(iter, std::default_sentinel, obj, obj.locale(),
                                             static_cast<TTarget&>(value));
@@ -1407,7 +1413,19 @@ T& operator>>(T& obj, TValue&& value)
                 tmp.convert_to(static_cast<TTarget&>(value));
             }
 
+            reading = false;
+
             if (saw_eof) obj.setstate(ios_defs::eofbit);
+        }
+        catch(eof_error&)
+        {
+            // Out of sread: the input ended before it had a value, a failure and not just the
+            // end. The sentry and setstate() throw one too, where the mask holds eofbit.
+            if (reading)
+                obj.handle_exception(std::make_exception_ptr(
+                    stream_error("istream extraction fail: reached EOF with no value extracted")), true);
+            else
+                obj.handle_exception(std::current_exception(), saw_eof);
         }
         catch(...)
         {

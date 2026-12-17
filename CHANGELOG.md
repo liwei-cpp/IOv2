@@ -87,6 +87,13 @@
   `newlocale` 不加锁地使用静态数据，IOv2 现在逐个载入有名字的 locale；程序别处直接调用 `newlocale`、`setlocale` 或
   构造有名字的 `std::locale` 仍须避免与之同时进行。共享库模式下 `libiov2` 为此多导出 `detail::clocale_load_mutex()`。
 - 浮点数的输出与输入不再每次构造一个 `"C"` locale，改用各线程共用的一个；Windows 上省去的开销尤其大。
+- 输入还没到末尾、却已没有字符可读时，`operator>>` 不再丢掉刚读完的值而流仍显示成功。这样的输入有：以移位序列结尾的状态
+  依赖编码文本（如 IOv2 自己写出的 ISO-2022-JP 文件）、打开后变短的文件、要读一次才知道到了末尾的自定义设备。
+  `ignore(n)` 在这样的末尾也不再多算一个字符，而是置 `eofbit`。为此，`ichannel_iterator` 与末尾比较时会预读一个字符，
+  其字节不合法时 `cvt_error` 在比较时就抛出；于是 `boolalpha` 的 `true` 后面紧跟不合法的字节时，这次读取即报失败，
+  与整数相同。
+- 自定义 `io_traits::sread` 里逃出的 `eof_error` 现在使 `operator>>` 同时置 `strfailbit` 与 `eofbit`；此前只置 `eofbit`，
+  即算作成功。
 - `timeio` 的 locale 数据里替代数字有重复时，构造函数抛 `io_error`，与星期、月份名重复时相同；此前抛出的是
   `std::runtime_error`。
 - 信号处理函数在另一次 `fork()` 进行途中又 fork、其子进程从处理函数返回继续运行时，这个子进程此后 fork 出的进程
@@ -903,6 +910,16 @@ have no release line of their own.
   shared mode `libiov2` exports `detail::clocale_load_mutex()` for it.
 - Writing and reading a floating-point number no longer constructs a `"C"` locale each time but
   uses one all threads share, which saves the most on Windows.
+- Where the input is not at its end but has no character left, `operator>>` no longer drops the
+  value it has just read while the stream still reports success. Such input is text in a
+  state-dependent encoding that ends in a shift sequence (an ISO-2022-JP file IOv2 itself wrote,
+  say), a file shortened after it was opened, or a user device that learns of its end only by
+  reading. `ignore(n)` no longer counts a character too many there, and sets `eofbit`. For this,
+  comparing an `ichannel_iterator` with the end peeks one character, and throws the `cvt_error`
+  if its bytes are invalid; so a `boolalpha` `true` directly followed by invalid bytes now fails
+  in that read, as an integer does.
+- An `eof_error` that leaves a user's `io_traits::sread` now makes `operator>>` set `strfailbit`
+  along with `eofbit`; it used to set `eofbit` alone, which counts as success.
 - `timeio`'s constructor throws `io_error` when the locale data repeats an alternative digit, as
   it does for a repeated weekday or month name; it used to throw `std::runtime_error`.
 - When a signal handler forks during another `fork()` and its child returns from the signal

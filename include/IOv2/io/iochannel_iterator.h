@@ -334,25 +334,38 @@ private:
      * @lang{ZH}
      * @brief 判断迭代器是否已到达末尾。
      *
-     * 若有缓存字符则未到末尾；若未绑定通道则已到末尾；否则查询底层流的 is_eof()。
+     * 若有缓存字符则未到末尾；若未绑定通道则已到末尾；否则看底层流还有没有字符。只问 is_eof()
+     * 不够：它说的是还有没有输入，而剩下的输入可能解不出字符（状态依赖编码结尾的移位序列），设备
+     * 也可能要读一次才知道到了末尾（打开后变短的文件）。所以它为假时再经 getc() 预读一个字符，
+     * 返回 false 之后 `operator*` 一定取得到它。
      * @param it 待判断的迭代器。
      * @return 已到达末尾则为 true。
+     * @throw 预读时底层的异常，如下一个字符的字节不合法时的 cvt_error。
      * @endif
      *
      * @lang{EN}
      * @brief Determines whether the iterator has reached the end.
      *
      * If it has a cached character it is not at the end; if it is not bound to a stream
-     * buffer it is at the end; otherwise it queries the underlying stream's is_eof().
+     * buffer it is at the end; otherwise it asks whether the underlying stream has another
+     * character. is_eof() alone does not tell: it says whether input is left, and what is left
+     * may decode to no character (the shift sequence ending a state-dependent encoding), or the
+     * device may learn of its end only by reading (a file shortened after it was opened). So
+     * where it is false a character is peeked through getc(), and after a false from here
+     * `operator*` is sure to get one.
      * @param it The iterator to test.
      * @return true if the end has been reached.
+     * @throw Whatever the peek throws below, such as cvt_error if the next character's bytes
+     *        are invalid.
      * @endif
      */
     static bool at_end(const ichannel_iterator& it)
     {
         if (it.m_c.has_value()) return false;
         if (it.m_channel == nullptr) return true;
-        if (it.m_channel->is_eof())
+        // Where is_eof() is false there may be no character all the same; getc() only peeks, and
+        // operator* takes what it fetched.
+        if (it.m_channel->is_eof() || !it.m_channel->getc().has_value())
         {
             if (it.m_saw_eof) *it.m_saw_eof = true;
             return true;
