@@ -1,0 +1,50 @@
+name: probe
+on: push
+permissions:
+  contents: read
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      F: -std=c++23 -O1 -g -I include
+    steps:
+      - uses: actions/checkout@v4
+      - run: sw_vers; clang++ --version
+      - name: locale threads
+        run: |
+          clang++ $F lconv_probe.cpp -o lp
+          clang++ $F -fsanitize=address lconv_probe.cpp -o lpa
+          ./lp own
+          for b in lp lpa; do for m in raw1 raw iov2 conf; do for k in 1 2 3; do
+            echo "== $b $m $k"; perl -e 'alarm 120; exec @ARGV' ./$b $m 20000 8 > o.txt 2>&1; echo "rc=$?"; head -40 o.txt
+          done; done; done
+      - name: fork child exit (issue 3)
+        if: always()
+        run: |
+          clang++ $F -DIOV2_SHARED -fPIC -fvisibility-ms-compat -dynamiclib src/iov2_objects.cpp -o libiov2.dylib -install_name @rpath/libiov2.dylib
+          clang++ $F -DIOV2_SHARED b1_modes.cpp libiov2.dylib -Wl,-rpath,$PWD -o m_shared
+          clang++ $F b1_modes.cpp -o m_header
+          clang++ $F b1_early.cpp b1_early2.cpp -o m_early
+          for b in m_shared m_header; do for m in none cout; do echo "== $b $m"; ./$b $m || true; done; done
+          echo "== early"; ./m_early || true
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - shell: cmd
+        run: |
+          for %%c in (MT MD) do (
+            cl /nologo /std:c++latest /EHsc /Zc:__cplusplus /utf-8 /O1 /%%c /I include lconv_probe.cpp /Fe:lp_%%c.exe || exit /b 1
+            for %%m in (own raw1 raw iov2 conf) do (
+              echo == %%c %%m
+              lp_%%c.exe %%m 3000 8
+            )
+          )
+          exit /b 0
