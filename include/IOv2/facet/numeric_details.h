@@ -101,6 +101,7 @@ public:
     numeric_conf(const std::string& name)
         : ft_basic<numeric<char>>()
     {
+        detail::c_clocale();   // built now rather than at the first number, see there
         if (FacetHelper::is_c_locale_name(name))
         { // "C" locale
             m_decimal_point = ".";
@@ -284,6 +285,7 @@ public:
     numeric_conf(const std::string& name)
         : ft_basic<numeric<CharT>>()
     {
+        detail::c_clocale();   // built now rather than at the first number, see there
         if (FacetHelper::is_c_locale_name(name))
         { // "C" locale
             if constexpr (std::is_same_v<CharT, wchar_t>)
@@ -507,6 +509,7 @@ public:
     numeric_conf(const std::string& name)
         : ft_basic<numeric<char8_t>>()
     {
+        detail::c_clocale();   // built now rather than at the first number, see there
         if (FacetHelper::is_c_locale_name(name))
         { // "C" locale
             m_decimal_point = u8".";

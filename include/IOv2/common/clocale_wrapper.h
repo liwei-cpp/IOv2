@@ -90,6 +90,9 @@ struct clocale_wrapper
      *       （`"de-DE,x"` 因此按 `"de-DE"` 接受，CRT 自己拒绝它）。复合名字里每个类别的名字同样检查。
      *       CRT 对某些别的形状不是拒绝而是终止进程，如 `"de-DE."` 后跟 16 个字母，且无效参数处理函数
      *       拦不住。
+     * @note macOS 的 `newlocale` 不是线程安全的：两个线程同时载入 locale 可使进程崩溃。本类逐个载入，
+     *       但管不到程序别处的调用，即直接调用 `newlocale`、`setlocale`，或构造有名字的 `std::locale`：
+     *       它们不得与本类的构造同时进行。`"C"` 与 `"POSIX"` 不载入数据，不受影响。
      * @endif
      *
      * @lang{EN}
@@ -166,6 +169,11 @@ struct clocale_wrapper
      *       name is checked the same way.
      *       Some other shapes the CRT does not refuse but ends the process for, `"de-DE."` and 16
      *       letters say, and an invalid parameter handler does not stop it.
+     * @note macOS's `newlocale` is not thread-safe: two threads loading locales at once can crash
+     *       the process. This class loads them one at a time, but cannot keep away calls made
+     *       elsewhere in the program, to `newlocale` or `setlocale` or through a named
+     *       `std::locale`; those must not overlap the construction of a wrapper. `"C"` and
+     *       `"POSIX"` load nothing and are not affected.
      * @endif
      */
     explicit clocale_wrapper(const std::string& name)
@@ -590,4 +598,37 @@ struct clocale_user
 private:
     detail::clocale_saved old;
 };
+
+namespace detail
+{
+/**
+ * @lang{ZH}
+ * 各线程共用的 `"C"` locale，供库内部以 `clocale_user` 切换过去，不必每次构造一个（Windows 上
+ * 构造一个要来回切换线程的 locale）。只读，所以可以共用；首次使用时构造，永不析构：退出期间的
+ * 静态析构函数里仍可能用到。每个模块各有一份也无妨。
+ *
+ * `numeric_conf` 构造时先调用它一次：首次构造若与别的线程的 `fork()` 重叠，子进程里再调用会永久
+ * 等待，而标准流的 locale 在程序启动时就构造 `numeric_conf`，那时通常还没有别的线程。
+ * @throws 与 `clocale_wrapper` 的构造函数相同；抛出后下次调用重新构造。
+ * @endif
+ *
+ * @lang{EN}
+ * The `"C"` locale all threads share, for the library to switch to with a `clocale_user` without
+ * building one each time (which on Windows switches the thread's locale back and forth). It is
+ * only read, which is what allows sharing it. Built at first use and never destroyed, as static
+ * destructors may still need it during exit. One per module does no harm.
+ *
+ * `numeric_conf` calls it as it is constructed: if building it overlaps a `fork()` by another
+ * thread, a call in the child waits forever, and the standard streams' locales construct a
+ * `numeric_conf` at program start, when there usually are no other threads yet.
+ * @throws What the `clocale_wrapper` constructor throws; the next call then builds it anew.
+ * @endif
+ */
+inline const clocale_wrapper& c_clocale()
+{
+    // Never deleted on purpose: see above.
+    static const auto* const loc = new clocale_wrapper("C"); // NOLINT(cppcoreguidelines-owning-memory)
+    return *loc;
+}
+}
 }
