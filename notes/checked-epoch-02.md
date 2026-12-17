@@ -2121,6 +2121,31 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 149. **`sing_temp` 类说明称单例"只被构造一次"**（R4-S1）：没有钩子的单例在计数归零后会重建（条目 120，
      `SingTemp.AnInitAfterTheSingletonWasDestroyedConstructsItAgain`）。只改类说明的中英文。
 
+## 第十轮（2026-12-16，基于 `36ca0fa7`）：`common/`
+
+范围：`include/IOv2/common/` 全部头文件、它们的 `platform/` 后端，以及库内使用者是否满足它们的前提；按文件分工，审查员 A–E。确认 6 项，
+这里只记已修的两项（报告里的问题 1、6），其余 4 项与 9 项存疑还在 `issues.md`，处理后再并入。
+
+### 已修复
+
+150. **glibc 上并发首次使用不同的 locale，`numeric`、`monetary` 取到别人的标点，或段错误**（问题 1）：`localeconv()` 把结果写进全进程共用的
+     一个 `lconv`，线程 locale 隔离不了；`ori_facet_buf` 在锁外构造 conf，取错的数据还会留在缓存里。glibc 上改为经 `nl_langinfo` 读，它直接
+     返回线程 locale 数据里的指针；`'\377'` 转 `CHAR_MAX`、以 `\177` 或 `\377` 开头的 grouping 视为空，与 `localeconv()` 一致。用例
+     `NumericChar.ReadingThePunctuationLeavesTheSharedLconvAlone`、`MonetaryChar.ReadingTheDataLeavesTheSharedLconvAlone`，旧头文件上失败。
+     - 本机 892 个 locale 逐字段与 `localeconv()` 比对，`bad=0`；并发探针 g++、clang++ 各 3 次，每次 80000 例，`bad=0`；ASan/UBSan 下无报告。
+     - macOS 与 Windows 不受影响，真机核实：两个线程拿到的是不同的缓冲区，Windows `/MT`、`/MD` 各模式 24000 次 0 错（运行 49942971998）。
+151. **macOS 的 `newlocale()` 不是线程安全的，并发构造 locale 时进程崩溃**（问题 6，修条目 150 时查到）：Apple 的 `__monetary_load_locale`、
+     `__numeric_load_locale` 各有一个不加锁的静态 `cache`，释放后仍会被另一线程读。`clocale_create` 载入有名字的 locale 时改为持进程级的
+     `copyable_mutex`（`detail::clocale_load_mutex()`，永不析构，共享库模式下由 `libiov2` 导出）；`"C"`、`"POSIX"` 不载入数据，不加锁。
+     `duplocale`、`freelocale` 不碰 `cache`，不用加。用例 `ClocaleWrapper.ThreadsBuildLocalesAtTheSameTime`。
+     - `numeric` 原来每读写一个浮点值就构造一次 `"C"`，改为各线程共用一个永不析构的 `detail::c_clocale()`，浮点读写不再调用 `newlocale`。
+       切换加一次 `strtod`，Linux 由 287 ns 降到 210 ns，Wine `/MT` 由约 162 µs 降到 2.2 µs。`numeric_conf` 构造时先建好它，避免首次构造与
+       别的线程的 `fork()` 重叠而使子进程卡在静态量的守卫上。用例 `ClocaleWrapper.TheSharedCLocaleIsOneObject`。
+     - 真机（探针分支 `probe/r10-realmachine`，macOS arm64 与 Intel，8 线程）：修前 5/5 崩溃（运行 49943829078）；修后每台 30 次、每次 80000 例，
+       单模块与共享库各半，0 崩溃、0 错值，ASan/UBSan 无报告，同机不加锁直接调 `newlocale` 的对照仍崩溃（运行 49945874279）。
+     - 残留：程序别处直接调 `newlocale`、`setlocale` 或构造有名字的 `std::locale`，仍会与 IOv2 竞争，IOv2 管不到，已写进 `clocale_wrapper`
+       的文档。尚未报 Apple。
+
 ## 本清单未覆盖的范围
 
 第五轮（2026-12-09，基于 `fc7edb4a`）结束时写下，第六轮（2026-12-12，基于 `d305b01c`）接手后改写：做完的项已删去，第六轮新产生的
@@ -2136,6 +2161,9 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 
 第九轮（2026-12-15，基于 `31c47b36`，按视角分工，R1–R4）新产生的方向标「（九）」。报告与探针都已并入
 第九轮各条目，`issues.md` 与 `.review/` 已于 2026-12-16 删除，条目里的 `.review/` 路径只是当时的出处。
+
+第十轮（2026-12-16，基于 `36ca0fa7`，按文件分工，审查员 A–E）新产生的方向放在各段末尾并标「（十）」。确认 6 项，问题 1、6 已修（条目 150、151），
+问题 2–5 与存疑 9 项还没有处理，报告在仓库根目录的 `issues.md`，探针在 `.review/`；并入本清单之前不要删除二者。本轮对旧项的推进也写在「（十）」各条里，旧项原文未动，合并报告时再删改。
 
 **需真机**
 
@@ -2176,6 +2204,14 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   en-US（新套件另在用户缺省 quc-Latn-GT 下跑过）。其它用户缺省、自定义 locale，以及 Windows 10/11 客户端未测；`UcrtErrno.*` 可原样复用。
 - （八）第八轮 B 的 `p2_inject.cpp`（lru_cache 逐点注入，不依赖 googletest）可与上面 cl.exe 各项同批（`p1b_min.cpp` 在条目 131 之后已编译不过）：
   cl `/MT`、`/MD`，以及 `p2_inject.cpp` 的 `/MTd`（本机也未跑）。
+- （十）第十轮问题 3（macOS 共享库模式，fork 的子进程 `exit()` 即 SIGABRT）修前的现象已在真机核实（arm64 与 Intel 都是 `child signal 6`，运行 49942971998）；
+  修好后再以 `.review/tmp/B/b1_modes.cpp` 跑一次，应为 `child exit 0`，header-only 的变体用 `b1_early.cpp` + `b1_early2.cpp`。
+- （十）第十轮问题 4（`sing_temp` 的钩子跨模块丢失）在 cl.exe、真 Windows、macOS 上未跑（`.review/tmp/D/split/`）；问题 5（`clocale_can_put_back` 的
+  `thread_local` 缓存）在 cl.exe `/MTd`、`/MDd` 与真机上未跑（`.review/tmp/C/w_tls4.cpp`）。
+- （十）clang-cl + lld-link 把同一翻译单元的静态对象排在 inline 变量之前初始化，命名空间作用域的静态流在 `main` 之前崩溃（不含 IOv2 的
+  `.review/tmp/C/w_order.cpp` 同样）。cl.exe 加 MSVC 的 link 与真机是否如此未测；若也如此，就不只是工具链问题。
+- （十）上面（七）（八）两项里 cl.exe 之外的部分已做：哨兵比较与 `p2_inject.cpp` 以 clang-cl 的 `/MT`、`/MD`、`/MTd` 都跑过（重写的单文件在 `.review/tmp/E/p1_sent.cpp`、
+  `.review/tmp/A/p2_inject.cpp`），只剩 cl.exe。
 
 **本机可做、未做**
 
@@ -2214,6 +2250,22 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   帮手线程内改用返回状态码而不抛异常。另外，Wine 上帮手线程的第一次分配失败也会结束进程（退出码 9），这一点改什么都避免不了；真 Windows 上没有这个现象。
 - （八）逐进程注入扫描（`sweep.sh` 一类）不要用 `$(...)` 读 Wine 的输出：Wine 中途拉起的后台服务会继承管道，脚本就永远等下去。
   改为把输出写进临时文件。
+- （十）条目 151 的 `char8_t` 数值用例没有在 macOS 真机探针里跑（Homebrew 的 googletest 缺 `PrintU8StringTo`，链接不上），由 PR 的 CI 覆盖。
+- （十）第十轮问题 2（`is_eof()` 为假而输入已完）：兜底的修法只在两个探针上试过。定下修法后要跑 io 与 cvt 全量，并确认 `wcin`、管道不会因预读多等输入。
+  用户自定义设备与转换器的 `deof()`/`is_eof()` 能否"末尾要读一次才知道"，`device_concepts.h`、`cvt_concepts.h` 都没有写明；不改 `ichannel_iterator` 的话应写成契约。
+- （十）没有任何用例让 fork 的子进程走 `exit()`（都以 `exec` 或 `_exit` 结束），随第十轮问题 3 补，两种模式都跑。
+- （十）libstdc++ 的 `std::hash<std::filesystem::path>` 与 `==` 不一致（`"/"` 与 `"//"`）：GCC 主干与旧版本是否相同、上游有没有已有报告，都没有查；
+  `notes/upstream-bugs/` 里还没有这一条。
+- （十）zh_HK.big5hkscs 的字节 `88 62` 一次解出两个码位，`code_cvt` 交出第一个后报 cvtfailbit（`.review/tmp/E/p7_hkscs.cpp`；裸 `mbrtowc` 第二次返回 0 并写出
+  U+0304）。只看到现象，归 `cvt/` 的审查。
+- （十）Linux + libc++ 的共享库模式下，主程序不链接 `libiov2.so` 时，第二个 `RTLD_LOCAL` 插件的 `cout <<` 置坏流。推断是 `type_info` 按地址比较，
+  没有定位到比较点；是否支持这种组合待维护者定。
+- （十）clocale 三点及以上的分配失败已抽样（`/MT` 16685 次、`/MD` 5363 次，`bad=0`），没有穷举；帮手线程里的只抽样 110 组。
+- （十）流级提取的逐位置扫描（`.review/tmp/E/p3_stream.cpp`）没有在 libc++、MSVC STL 上跑；带消毒器的只跑了时间 3 个 locale、数值与货币 1 个。
+- （十）`copyable_mutex` 的内存序只有读码论证，本机只有 x86：可用 GenMC、herd7 一类的工具做模型检查，或在 arm64 上跑 `.review/tmp/B/stress.cpp`。
+- （十）支持下限 GCC 15、Clang 19 本机没有，第十轮全部在 g++ 16.2、clang++ 23.1 上跑；可用容器补。
+- （十）glibc 的回补已查到：主干 `52a103e2`（2.36），回补 2.34 分支 `ff450cdb`、2.35 分支 `6abb4002`；Ubuntu 22.04 的 2.35 没有带它，其它发行版是否跟随未查。
+  注释与 CHANGELOG 的"2.36 起"还没有改。
 
 **方法提示**
 
