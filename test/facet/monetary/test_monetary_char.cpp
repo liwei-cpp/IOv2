@@ -1472,20 +1472,23 @@ TEST(MonetaryChar, ReadingTheDataLeavesTheSharedLconvAlone)
         EXPECT_EQ(got.mon_grouping, expected.mon_grouping);
         EXPECT_EQ(got.positive_sign, expected.positive_sign);
         EXPECT_EQ(got.negative_sign, expected.negative_sign);
-        EXPECT_EQ(got.int_frac_digits, expected.int_frac_digits);
-        EXPECT_EQ(got.frac_digits, expected.frac_digits);
-        EXPECT_EQ(got.nat_pos.cs_precedes, expected.p_cs_precedes);
-        EXPECT_EQ(got.nat_pos.sep_by_space, expected.p_sep_by_space);
-        EXPECT_EQ(got.nat_pos.sign_posn, expected.p_sign_posn);
-        EXPECT_EQ(got.nat_neg.cs_precedes, expected.n_cs_precedes);
-        EXPECT_EQ(got.nat_neg.sep_by_space, expected.n_sep_by_space);
-        EXPECT_EQ(got.nat_neg.sign_posn, expected.n_sign_posn);
-        EXPECT_EQ(got.int_pos.cs_precedes, expected.int_p_cs_precedes);
-        EXPECT_EQ(got.int_pos.sep_by_space, expected.int_p_sep_by_space);
-        EXPECT_EQ(got.int_pos.sign_posn, expected.int_p_sign_posn);
-        EXPECT_EQ(got.int_neg.cs_precedes, expected.int_n_cs_precedes);
-        EXPECT_EQ(got.int_neg.sep_by_space, expected.int_n_sep_by_space);
-        EXPECT_EQ(got.int_neg.sign_posn, expected.int_n_sign_posn);
+        // "Not available" is the CHAR_MAX glibc was built with, SCHAR_MAX on x86, which under
+        // -funsigned-char is not the CHAR_MAX here.
+        const auto num = [](char c) { return c == SCHAR_MAX ? static_cast<char>(CHAR_MAX) : c; };
+        EXPECT_EQ(got.int_frac_digits, num(expected.int_frac_digits));
+        EXPECT_EQ(got.frac_digits, num(expected.frac_digits));
+        EXPECT_EQ(got.nat_pos.cs_precedes, num(expected.p_cs_precedes));
+        EXPECT_EQ(got.nat_pos.sep_by_space, num(expected.p_sep_by_space));
+        EXPECT_EQ(got.nat_pos.sign_posn, num(expected.p_sign_posn));
+        EXPECT_EQ(got.nat_neg.cs_precedes, num(expected.n_cs_precedes));
+        EXPECT_EQ(got.nat_neg.sep_by_space, num(expected.n_sep_by_space));
+        EXPECT_EQ(got.nat_neg.sign_posn, num(expected.n_sign_posn));
+        EXPECT_EQ(got.int_pos.cs_precedes, num(expected.int_p_cs_precedes));
+        EXPECT_EQ(got.int_pos.sep_by_space, num(expected.int_p_sep_by_space));
+        EXPECT_EQ(got.int_pos.sign_posn, num(expected.int_p_sign_posn));
+        EXPECT_EQ(got.int_neg.cs_precedes, num(expected.int_n_cs_precedes));
+        EXPECT_EQ(got.int_neg.sep_by_space, num(expected.int_n_sep_by_space));
+        EXPECT_EQ(got.int_neg.sign_posn, num(expected.int_n_sign_posn));
     }
 #else
     GTEST_SKIP() << "the shared lconv is glibc's";
