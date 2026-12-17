@@ -324,6 +324,17 @@ namespace detail
 {
 IOV2_API constinit fork_state copyable_mutex_fork_state;
 
+#if defined(__APPLE__)
+// The lock named locales are loaded under: one for every module, as newlocale's static data is
+// the process's. See common/platform/posix/clocale_backend.h.
+IOV2_API copyable_mutex<std::mutex>& clocale_load_mutex()
+{
+    // Never deleted on purpose: see there.
+    static auto* const m = new copyable_mutex<std::mutex>(); // NOLINT(cppcoreguidelines-owning-memory)
+    return *m;
+}
+#endif
+
 #if defined(__unix__) || defined(__APPLE__)
 IOV2_API void pin_module_of(const void* addr) noexcept
 {

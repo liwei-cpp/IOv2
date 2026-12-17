@@ -862,8 +862,7 @@ private:
         std::vector<char> vec_cs(cs_size);
 
         {
-            clocale_wrapper inter_locale("C");
-            clocale_user guard(inter_locale);
+            clocale_user guard(detail::c_clocale());
 
             auto do_snprintf = [&](char* buf, std::size_t size) {
                 if (fltfield == (ios_defs::fixed | ios_defs::scientific))
@@ -2158,8 +2157,7 @@ private:
         char* parse_end = nullptr;
 
         {
-            clocale_wrapper inter_locale("C");
-            clocale_user guard(inter_locale);
+            clocale_user guard(detail::c_clocale());
 
             if constexpr (std::is_same_v<TCarrier, float>)
                 parsed = strtof(s, &parse_end);

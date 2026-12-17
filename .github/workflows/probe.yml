@@ -9,29 +9,45 @@ jobs:
       matrix:
         os: [macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       F: -std=c++23 -O1 -g -I include
     steps:
       - uses: actions/checkout@v4
-      - run: sw_vers; clang++ --version
-      - name: locale threads
+      - run: sw_vers; clang++ --version; brew install googletest
+      - name: probes
         run: |
-          clang++ $F lconv_probe.cpp -o lp
-          clang++ $F -fsanitize=address lconv_probe.cpp -o lpa
           set +e
-          ./lp own
-          run() { echo "== $*"; perl -e 'alarm 90; exec @ARGV' "$@" > o.txt 2>&1; echo "rc=$?"; grep -vE '^.._.*dp=' o.txt | head -45; }
-          for k in 1 2 3; do run ./lp raw 20000 1; run ./lp rawm 10000 8; done
-          for k in 1 2 3 4 5; do for m in load raw raw1 iov2 conf; do run ./lp $m 10000 8; done; done
-          for m in rawm load raw iov2; do run ./lpa $m 3000 8; done
+          clang++ $F -Wall -Wextra -Werror lconv_probe.cpp -o lp || exit 1
+          clang++ $F -fsanitize=address,undefined lconv_probe.cpp -o lpa || exit 1
+          clang++ $F -DIOV2_EXPORTS -fPIC -fvisibility-ms-compat -dynamiclib src/iov2_objects.cpp -o libiov2.dylib -install_name @rpath/libiov2.dylib || exit 1
+          clang++ $F -DIOV2_SHARED lconv_probe.cpp libiov2.dylib -Wl,-rpath,$PWD -o lps || exit 1
+          nm -gU libiov2.dylib | c++filt | grep clocale_load_mutex; nm -m lps | c++filt | grep clocale_load_mutex
+          run() { echo "== $*"; perl -e 'alarm 120; exec @ARGV' "$@" > o.txt 2>&1; echo "rc=$?"; grep -vE '^.._.*dp=' o.txt | head -30; }
+          run ./lp raw 10000 8
+          for k in 1 2 3 4 5; do for b in lp lps; do for m in iov2 conf flt; do run ./$b $m 10000 8; done; done; done
+          for m in iov2 conf flt; do run ./lpa $m 3000 8; done
           exit 0
-      - name: fork child exit (issue 3)
+      - name: tests
         if: always()
         run: |
-          clang++ $F -DIOV2_SHARED -fPIC -fvisibility-ms-compat -dynamiclib src/iov2_objects.cpp -o libiov2.dylib -install_name @rpath/libiov2.dylib
-          clang++ $F -DIOV2_SHARED b1_modes.cpp libiov2.dylib -Wl,-rpath,$PWD -o m_shared
-          clang++ $F b1_modes.cpp -o m_header
-          clang++ $F b1_early.cpp b1_early2.cpp -o m_early
-          for b in m_shared m_header; do for m in none cout; do echo "== $b $m"; ./$b $m || true; done; done
-          echo "== early"; ./m_early || true
+          P=$(brew --prefix googletest)
+          for t in test_clocale_wrapper test_numeric_char test_numeric_wchar_t test_numeric_char8_t; do
+            clang++ $F -I test -I $P/include test/$t.cpp -L $P/lib -lgtest -lgtest_main -o $t && ./$t | grep -E 'FAILED|PASSED|AtTheSameTime|SharedCLocale' 
+          done
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - shell: cmd
+        run: |
+          for %%c in (MT MD) do (
+            cl /nologo /std:c++latest /EHsc /Zc:__cplusplus /utf-8 /O1 /%%c /I include lconv_probe.cpp /Fe:lp_%%c.exe || exit /b 1
+            for %%m in (iov2 conf flt) do (
+              echo == %%c %%m
+              lp_%%c.exe %%m 3000 8
+            )
+          )
+          exit /b 0

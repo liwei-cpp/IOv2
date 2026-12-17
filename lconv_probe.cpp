@@ -66,6 +66,16 @@ static snap load(int i)
 static snap rawm(int i) { return raw(i); }
 static snap load(int i) { return raw(i); }
 #endif
+// floats through the shared "C" locale, mixed with named locales being loaded
+static snap flt(int i)
+{
+    static const numeric<char> f(std::make_shared<numeric_conf<char>>("C"), std::make_shared<ctype<char>>(std::make_shared<ctype_conf<char>>("C")));
+    thread_local int k = 0;
+    if (k++ % 8 == 0) (void)iov2(i);
+    ios_base<char> ios; std::string out; f.put(std::back_inserter(out), ios, 3.25 + i);
+    double d = 0; f.get(out.begin(), out.end(), ios, d);
+    return {out, std::to_string(d)};
+}
 static snap conf(int i)
 {
     const numeric_conf<char> n{std::string(names[i])}; const monetary_conf<char> m{std::string(names[i])};
@@ -84,7 +94,7 @@ int main(int argc, char** argv)
         std::printf("RESULT own buffers=%s dp %s -> %s\n", p == q ? "SHARED" : "separate", before.c_str(), p->decimal_point);
         return 0;
     }
-    const auto f = mode == "iov2" ? iov2 : mode == "conf" ? conf : mode == "rawm" ? rawm : mode == "load" ? load : raw;
+    const auto f = mode == "iov2" ? iov2 : mode == "conf" ? conf : mode == "rawm" ? rawm : mode == "flt" ? flt : mode == "load" ? load : raw;
     snap want[N];
     for (int i = 0; i < N; ++i) { want[i] = f(i); std::printf("%s dp=[%s]\n", names[i], want[i][0].c_str()); }
     std::atomic<long> bad{0}, runs{0}; std::vector<std::thread> ts;
