@@ -25,6 +25,7 @@
 #include <IOv2/facet/monetary.h>
 #include <IOv2/facet/monetary_details.h>
 
+#include <IOv2/common/clocale_wrapper.h>
 #include <IOv2/common/defs.h>
 #include <IOv2/device/mem_device.h>
 #include <IOv2/io/io_base.h>
@@ -36,6 +37,7 @@
 #include <gtest/gtest.h>
 
 #include <climits>
+#include <clocale>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -1436,6 +1438,58 @@ TEST(MonetaryChar, AFieldWithNoDigitsIsNotAnInteger)
     int64_t            units = 4242;
     EXPECT_THROW((void)obj.get(input.begin(), input.end(), false, ios, units), stream_error);
     EXPECT_EQ(units, 4242);
+}
+
+// glibc's localeconv() fills one lconv for the whole process, so two threads reading different
+// locales' data through it could each get the other's. Reading the data must leave that lconv
+// alone, and give what localeconv() gives.
+TEST(MonetaryChar, ReadingTheDataLeavesTheSharedLconvAlone)
+{
+#if IOV2_TEST_LINUX_GLIBC
+    const clocale_wrapper english("en_US.UTF-8");
+    for (const char* name : {"C", "en_US.UTF-8", "de_DE.UTF-8", "ja_JP.UTF-8"})
+    {
+        SCOPED_TRACE(name);
+        const clocale_wrapper loc(name);
+        const clocale_user    outer(loc);
+        const lconv           expected = *std::localeconv();
+        const lconv*          shared = nullptr;
+        {
+            const clocale_user inner(english);
+            shared = std::localeconv();
+        }
+        const lconv           before = *shared;
+        const detail::monetary_raw_punct got = detail::monetary_read_punct();
+
+        EXPECT_EQ(shared->int_curr_symbol, before.int_curr_symbol);
+        EXPECT_EQ(shared->currency_symbol, before.currency_symbol);
+        EXPECT_EQ(shared->mon_decimal_point, before.mon_decimal_point);
+
+        EXPECT_EQ(got.int_curr_symbol, expected.int_curr_symbol);
+        EXPECT_EQ(got.currency_symbol, expected.currency_symbol);
+        EXPECT_EQ(got.mon_decimal_point, expected.mon_decimal_point);
+        EXPECT_EQ(got.mon_thousands_sep, expected.mon_thousands_sep);
+        EXPECT_EQ(got.mon_grouping, expected.mon_grouping);
+        EXPECT_EQ(got.positive_sign, expected.positive_sign);
+        EXPECT_EQ(got.negative_sign, expected.negative_sign);
+        EXPECT_EQ(got.int_frac_digits, expected.int_frac_digits);
+        EXPECT_EQ(got.frac_digits, expected.frac_digits);
+        EXPECT_EQ(got.nat_pos.cs_precedes, expected.p_cs_precedes);
+        EXPECT_EQ(got.nat_pos.sep_by_space, expected.p_sep_by_space);
+        EXPECT_EQ(got.nat_pos.sign_posn, expected.p_sign_posn);
+        EXPECT_EQ(got.nat_neg.cs_precedes, expected.n_cs_precedes);
+        EXPECT_EQ(got.nat_neg.sep_by_space, expected.n_sep_by_space);
+        EXPECT_EQ(got.nat_neg.sign_posn, expected.n_sign_posn);
+        EXPECT_EQ(got.int_pos.cs_precedes, expected.int_p_cs_precedes);
+        EXPECT_EQ(got.int_pos.sep_by_space, expected.int_p_sep_by_space);
+        EXPECT_EQ(got.int_pos.sign_posn, expected.int_p_sign_posn);
+        EXPECT_EQ(got.int_neg.cs_precedes, expected.int_n_cs_precedes);
+        EXPECT_EQ(got.int_neg.sep_by_space, expected.int_n_sep_by_space);
+        EXPECT_EQ(got.int_neg.sign_posn, expected.int_n_sign_posn);
+    }
+#else
+    GTEST_SKIP() << "the shared lconv is glibc's";
+#endif
 }
 
 // A self-move changes nothing, as for every IOv2 type with state of its own. Defaulted, the

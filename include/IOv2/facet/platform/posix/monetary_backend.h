@@ -4,16 +4,17 @@
 /**
  * @file monetary_backend.h
  * @lang{ZH}
- * `monetary` facet 的 POSIX 后端：在 `clocale_user` 切换后的线程 locale 下读 `localeconv()`。
- * glibc 没有 `localeconv_l`，故不用 `_l` 形式。
+ * `monetary` facet 的 POSIX 后端：在 `clocale_user` 切换后的线程 locale 下读 C 库的数据，macOS 上
+ * 经 `localeconv()`，glibc 上经 `nl_langinfo`，原因见 `numeric_backend.h`。
  *
  * POSIX 的 `lconv` 带 C99 的国际格式标志（`int_p_cs_precedes` 等），原样读出。macOS 的这些
  * 标志与国内格式的相同（探针看过的 locale 全是如此），于是那里国际格式的布局与国内格式一样，
  * 例如 en_US 的国际格式没有空格：`USD1,234.56`，而 glibc 是 `USD 1,234.56`。
  * @endif
  * @lang{EN}
- * POSIX backend of the `monetary` facet: `localeconv()`, read under the thread locale a
- * `clocale_user` switched to. glibc has no `localeconv_l`, so the `_l` form is not used.
+ * POSIX backend of the `monetary` facet: the C library's data, read under the thread locale a
+ * `clocale_user` switched to, from `localeconv()` on macOS and from `nl_langinfo` on glibc,
+ * for the reason given in `numeric_backend.h`.
  *
  * POSIX's `lconv` carries C99's international format flags (`int_p_cs_precedes` and the
  * rest), which are read as they are. macOS sets them to the national ones (in every
@@ -26,6 +27,7 @@
 
 #include <climits>
 #include <clocale>
+#include <langinfo.h>
 #include <optional>
 #include <string>
 
@@ -74,9 +76,38 @@ struct monetary_raw_punct
 // The monetary data of the calling thread's current locale. Call it under a clocale_user.
 inline monetary_raw_punct monetary_read_punct()
 {
+    monetary_raw_punct res;
+#if defined(__GLIBC__)
+    // Not localeconv(), whose lconv other threads write to; see numeric_backend.h. As
+    // localeconv() does, a number of '\377' is CHAR_MAX, "not available", also where char is
+    // signed, and a grouping that starts with '\177' or '\377' is an empty one.
+    const auto num = [](nl_item item) -> char
+    {
+        const char c = *nl_langinfo(item);
+        return c == '\377' ? static_cast<char>(CHAR_MAX) : c;
+    };
+    res.int_curr_symbol   = nl_langinfo(__INT_CURR_SYMBOL);
+    res.currency_symbol   = nl_langinfo(__CURRENCY_SYMBOL);
+    res.mon_decimal_point = nl_langinfo(__MON_DECIMAL_POINT);
+    res.mon_thousands_sep = nl_langinfo(__MON_THOUSANDS_SEP);
+    res.mon_grouping      = nl_langinfo(__MON_GROUPING);
+    if (res.mon_grouping.starts_with('\177') || res.mon_grouping.starts_with('\377'))
+        res.mon_grouping.clear();
+    res.positive_sign     = nl_langinfo(__POSITIVE_SIGN);
+    res.negative_sign     = nl_langinfo(__NEGATIVE_SIGN);
+    res.int_frac_digits   = num(__INT_FRAC_DIGITS);
+    res.frac_digits       = num(__FRAC_DIGITS);
+    res.nat_pos = {.cs_precedes = num(__P_CS_PRECEDES), .sep_by_space = num(__P_SEP_BY_SPACE),
+                   .sign_posn = num(__P_SIGN_POSN)};
+    res.nat_neg = {.cs_precedes = num(__N_CS_PRECEDES), .sep_by_space = num(__N_SEP_BY_SPACE),
+                   .sign_posn = num(__N_SIGN_POSN)};
+    res.int_pos = {.cs_precedes = num(__INT_P_CS_PRECEDES), .sep_by_space = num(__INT_P_SEP_BY_SPACE),
+                   .sign_posn = num(__INT_P_SIGN_POSN)};
+    res.int_neg = {.cs_precedes = num(__INT_N_CS_PRECEDES), .sep_by_space = num(__INT_N_SEP_BY_SPACE),
+                   .sign_posn = num(__INT_N_SIGN_POSN)};
+#else
     const auto str = [](const char* s) { return s ? std::string(s) : std::string(); };
     const lconv* lc = std::localeconv();
-    monetary_raw_punct res;
     res.int_curr_symbol   = str(lc->int_curr_symbol);
     res.currency_symbol   = str(lc->currency_symbol);
     res.mon_decimal_point = str(lc->mon_decimal_point);
@@ -94,6 +125,7 @@ inline monetary_raw_punct monetary_read_punct()
                    .sign_posn = lc->int_p_sign_posn};
     res.int_neg = {.cs_precedes = lc->int_n_cs_precedes, .sep_by_space = lc->int_n_sep_by_space,
                    .sign_posn = lc->int_n_sign_posn};
+#endif
     return res;
 }
 }

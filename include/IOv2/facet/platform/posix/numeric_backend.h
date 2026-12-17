@@ -4,8 +4,10 @@
 /**
  * @file numeric_backend.h
  * @lang{ZH}
- * `numeric` facet 的 POSIX 后端：在 `clocale_user` 切换后的线程 locale 下读 `localeconv()` 与
- * `nl_langinfo(YESSTR/NOSTR)`。glibc 没有 `localeconv_l`，故不用 `_l` 形式。
+ * `numeric` facet 的 POSIX 后端：在 `clocale_user` 切换后的线程 locale 下读 C 库的数据。布尔名称
+ * 经 `nl_langinfo(YESSTR/NOSTR)` 读；标点在 macOS 上经 `localeconv()` 读，glibc 上也经
+ * `nl_langinfo`：glibc 的 `localeconv()` 把结果写进全进程共用的一个 `lconv`，别的线程（不限于
+ * IOv2 的）同时调用就会换掉它的内容，线程 locale 隔离不了。macOS 的 `lconv` 每个 locale 各有一份。
  *
  * 布尔名称取自 `YESSTR`/`NOSTR`，这是 IOv2 自己的扩展：libstdc++、libc++ 与 MSVC STL 都固定
  * 用 `"true"`/`"false"`。glibc 每个 locale 存一个词（de_DE 为 `"ja"`/`"nein"`），也可能为空
@@ -16,9 +18,12 @@
  * 故那里缺数据的 locale 得到的是 `"yes"`/`"no"`，而不是空串。
  * @endif
  * @lang{EN}
- * POSIX backend of the `numeric` facet: `localeconv()` and `nl_langinfo(YESSTR/NOSTR)`,
- * read under the thread locale a `clocale_user` switched to. glibc has no `localeconv_l`, so
- * the `_l` forms are not used.
+ * POSIX backend of the `numeric` facet: the C library's data, read under the thread locale a
+ * `clocale_user` switched to. The boolean names come from `nl_langinfo(YESSTR/NOSTR)`; the
+ * punctuation from `localeconv()` on macOS, and from `nl_langinfo` too on glibc, whose
+ * `localeconv()` writes its result to one `lconv` the whole process shares: a call made by
+ * another thread meanwhile, IOv2's or not, replaces what is in it, and a thread locale is no
+ * protection. macOS keeps an `lconv` for each locale.
  *
  * The boolean names come from `YESSTR`/`NOSTR`, an extension of IOv2's own: libstdc++, libc++
  * and the MSVC STL all keep `"true"`/`"false"`. glibc stores one word per locale (`"ja"`/`"nein"`
@@ -94,11 +99,21 @@ inline std::string numeric_bool_name(const char* s)
 inline numeric_raw_punct numeric_read_punct()
 {
     numeric_raw_punct res;
+#if defined(__GLIBC__)
+    // Not localeconv(), whose lconv other threads write to; see the top of the file.
+    res.decimal_point = nl_langinfo(RADIXCHAR);
+    res.thousands_sep = nl_langinfo(THOUSEP);
+    res.grouping      = nl_langinfo(__GROUPING);
+    // "No grouping", which localeconv() gives as an empty string.
+    if (res.grouping.starts_with('\177') || res.grouping.starts_with('\377'))
+        res.grouping.clear();
+#else
     const lconv* lc = std::localeconv();
     if (lc->decimal_point) res.decimal_point = lc->decimal_point;
     if (lc->thousands_sep) res.thousands_sep = lc->thousands_sep;
     if (lc->grouping)      res.grouping      = lc->grouping;
-    res.truename  = numeric_bool_name(nl_langinfo(numeric_yesstr));
+#endif
+    res.truename = numeric_bool_name(nl_langinfo(numeric_yesstr));
     res.falsename = numeric_bool_name(nl_langinfo(numeric_nostr));
     return res;
 }
