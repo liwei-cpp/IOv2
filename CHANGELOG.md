@@ -79,6 +79,10 @@
 
 #### 修复
 
+- glibc 上，多个线程同时首次使用不同的 locale 时，`numeric` 与 `monetary` 不再可能取到别的线程那个 locale 的标点与
+  货币格式，或读到已卸下的 locale 数据而崩溃。取错的数据此前还会留在缓存里，此后用这个 locale 的流都写错、读错。
+  原因是 glibc 的 `localeconv()` 把结果写进全进程共用的缓冲区；现在改为经 `nl_langinfo` 读取，取到的数据与
+  `localeconv()` 相同。macOS 与 Windows 不受影响。
 - `timeio` 的 locale 数据里替代数字有重复时，构造函数抛 `io_error`，与星期、月份名重复时相同；此前抛出的是
   `std::runtime_error`。
 - 信号处理函数在另一次 `fork()` 进行途中又 fork、其子进程从处理函数返回继续运行时，这个子进程此后 fork 出的进程
@@ -881,6 +885,13 @@ have no release line of their own.
 
 #### Fixed
 
+- On glibc, when several threads use different locales for the first time at once, `numeric`
+  and `monetary` can no longer get the punctuation and currency format of another thread's
+  locale, or crash reading locale data already unloaded. The wrong data used to stay in the
+  cache too, so that streams using the locale afterwards wrote and read it wrong. glibc's
+  `localeconv()` writes its result to a buffer the whole process shares; the data is now read
+  through `nl_langinfo`, and is the same as `localeconv()` gives. macOS and Windows were not
+  affected.
 - `timeio`'s constructor throws `io_error` when the locale data repeats an alternative digit, as
   it does for a repeated weekday or month name; it used to throw `std::runtime_error`.
 - When a signal handler forks during another `fork()` and its child returns from the signal

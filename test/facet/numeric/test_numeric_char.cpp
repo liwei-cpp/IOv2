@@ -26,6 +26,7 @@
 #include <IOv2/facet/numeric.h>
 #include <IOv2/facet/numeric_details.h>
 
+#include <IOv2/common/clocale_wrapper.h>
 #include <IOv2/common/defs.h>
 #include <IOv2/device/mem_device.h>
 #include <IOv2/facet/ctype.h>
@@ -39,6 +40,7 @@
 
 #include <charconv>
 #include <climits>
+#include <clocale>
 #include <cstdint>
 #include <cstdio>
 #include <iterator>
@@ -1609,6 +1611,40 @@ TEST(NumericChar, FillTrailingAFieldIsSkippedByTheNextOne)
     expect_parses(obj, ios, "****17****", 17L, "****");
     expect_parses(obj, ios, "3.5**-1.5**", 3.5, "**-1.5**");
     expect_parses(obj, ios, "**-1.5**", -1.5, "**");
+}
+
+// glibc's localeconv() fills one lconv for the whole process, so two threads reading different
+// locales' punctuation through it could each get the other's. Reading it must leave that lconv
+// alone, and give what localeconv() gives.
+TEST(NumericChar, ReadingThePunctuationLeavesTheSharedLconvAlone)
+{
+#if IOV2_TEST_LINUX_GLIBC
+    const clocale_wrapper english("en_US.UTF-8");
+    for (const char* name : {"C", "en_US.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8"})
+    {
+        SCOPED_TRACE(name);
+        const clocale_wrapper   loc(name);
+        const clocale_user      outer(loc);
+        const lconv             expected = *std::localeconv();
+        const lconv*            shared = nullptr;
+        {
+            const clocale_user inner(english);
+            shared = std::localeconv();
+        }
+        const lconv             before = *shared;
+        const detail::numeric_raw_punct got = detail::numeric_read_punct();
+
+        EXPECT_EQ(shared->decimal_point, before.decimal_point);
+        EXPECT_EQ(shared->thousands_sep, before.thousands_sep);
+        EXPECT_EQ(shared->grouping, before.grouping);
+
+        EXPECT_EQ(got.decimal_point, expected.decimal_point);
+        EXPECT_EQ(got.thousands_sep, expected.thousands_sep);
+        EXPECT_EQ(got.grouping, expected.grouping);
+    }
+#else
+    GTEST_SKIP() << "the shared lconv is glibc's";
+#endif
 }
 
 // A self-move changes nothing, as for every IOv2 type with state of its own. Defaulted, the
