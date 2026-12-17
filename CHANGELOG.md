@@ -83,6 +83,10 @@
   货币格式，或读到已卸下的 locale 数据而崩溃。取错的数据此前还会留在缓存里，此后用这个 locale 的流都写错、读错。
   原因是 glibc 的 `localeconv()` 把结果写进全进程共用的缓冲区；现在改为经 `nl_langinfo` 读取，取到的数据与
   `localeconv()` 相同。macOS 与 Windows 不受影响。
+- macOS 上多个线程同时构造 locale（`clocale_wrapper`、`locale<T>`、宽字符流的转换器）不再使进程崩溃。Apple 的
+  `newlocale` 不加锁地使用静态数据，IOv2 现在逐个载入有名字的 locale；程序别处直接调用 `newlocale`、`setlocale` 或
+  构造有名字的 `std::locale` 仍须避免与之同时进行。共享库模式下 `libiov2` 为此多导出 `detail::clocale_load_mutex()`。
+- 浮点数的输出与输入不再每次构造一个 `"C"` locale，改用各线程共用的一个；Windows 上省去的开销尤其大。
 - `timeio` 的 locale 数据里替代数字有重复时，构造函数抛 `io_error`，与星期、月份名重复时相同；此前抛出的是
   `std::runtime_error`。
 - 信号处理函数在另一次 `fork()` 进行途中又 fork、其子进程从处理函数返回继续运行时，这个子进程此后 fork 出的进程
@@ -892,6 +896,13 @@ have no release line of their own.
   `localeconv()` writes its result to a buffer the whole process shares; the data is now read
   through `nl_langinfo`, and is the same as `localeconv()` gives. macOS and Windows were not
   affected.
+- On macOS, several threads constructing locales at once (`clocale_wrapper`, `locale<T>`, a wide
+  stream's converter) no longer crash the process. Apple's `newlocale` uses static data without
+  a lock; IOv2 now loads named locales one at a time. Calls made elsewhere in the program, to
+  `newlocale` or `setlocale` or through a named `std::locale`, still must not overlap that. In
+  shared mode `libiov2` exports `detail::clocale_load_mutex()` for it.
+- Writing and reading a floating-point number no longer constructs a `"C"` locale each time but
+  uses one all threads share, which saves the most on Windows.
 - `timeio`'s constructor throws `io_error` when the locale data repeats an alternative digit, as
   it does for a repeated weekday or month name; it used to throw `std::runtime_error`.
 - When a signal handler forks during another `fork()` and its child returns from the signal

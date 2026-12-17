@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
+#include <exception>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -1240,6 +1241,57 @@ TEST(ClocaleWrapperWindows, ClocaleUserNestsInPerThreadMode)
 #else
     GTEST_SKIP() << "the CRT's per-thread locale mode";
 #endif
+}
+
+// Apple's newlocale keeps the data it loaded last in static pointers with no lock, so threads
+// building different locales at once crashed the process; clocale_create takes a lock there.
+// "C" takes none, and is built alongside.
+TEST(ClocaleWrapper, ThreadsBuildLocalesAtTheSameTime)
+{
+#if IOV2_TEST_WINDOWS
+    const std::vector<std::string> names = {"en-US", "de-DE", "fr-FR", "ja-JP"};
+    constexpr int rounds = 50;
+#else
+    const std::vector<std::string> names = {"en_US.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8", "ja_JP.UTF-8"};
+    constexpr int rounds = 2000;
+#endif
+    std::vector<std::string> expected;
+    for (const auto& name : names)
+        expected.push_back(clocale_wrapper(name).ctype_name());
+
+    std::atomic<int> wrong{0};
+    std::vector<std::thread> threads;
+    for (std::size_t t = 0; t < 8; ++t)
+        threads.emplace_back([&, t] {
+            for (int i = 0; i < rounds; ++i)
+            {
+                const std::size_t n = (t + static_cast<std::size_t>(i)) % names.size();
+                try
+                {
+                    if (clocale_wrapper(names[n]).ctype_name() != expected[n]) ++wrong;
+                    if (clocale_wrapper("C").ctype_name() != "C") ++wrong;
+                }
+                catch (const std::exception&) { ++wrong; }
+            }
+        });
+    for (auto& t : threads) t.join();
+    EXPECT_EQ(wrong, 0);
+}
+
+// One "C" locale for the library's own use, the same in every thread.
+TEST(ClocaleWrapper, TheSharedCLocaleIsOneObject)
+{
+    const clocale_wrapper* here = &IOv2::detail::c_clocale();
+    const clocale_wrapper* there = nullptr;
+    std::string point;
+    std::thread([&] {
+        there = &IOv2::detail::c_clocale();
+        const clocale_user user(*there);
+        point = std::localeconv()->decimal_point;
+    }).join();
+    EXPECT_EQ(here, there);
+    EXPECT_EQ(here->ctype_name(), "C");
+    EXPECT_EQ(point, ".");
 }
 
 TEST(CommonDefs, DefaultEofErrorMessage)

@@ -50,7 +50,11 @@
 #include <langinfo.h>
 
 #if defined(__APPLE__)
+#include <IOv2/common/copyable_mutex.h>
+#include <IOv2/common/iov2_export.h>
+
 #include <cwchar>
+#include <mutex>
 #include <xlocale.h>
 #include <xlocale/_langinfo.h>
 #elif !defined(__GLIBC__)
@@ -60,6 +64,24 @@
 namespace IOv2::detail
 {
 using clocale_handle = locale_t;
+
+#if defined(__APPLE__)
+// The lock clocale_create loads a named locale under. Apple's newlocale keeps the LC_MONETARY
+// and LC_NUMERIC data it loaded last in static pointers it reads, frees and replaces with no
+// lock of its own, so two threads in it at once use freed memory. One lock in the process, like
+// the standard stream objects: single module, or every module built with IOV2_SHARED. Never
+// destroyed, as locales are built during exit too.
+#if defined(IOV2_SHARED)
+IOV2_API copyable_mutex<std::mutex>& clocale_load_mutex();   // defined in iov2_objects.cpp
+#else
+inline copyable_mutex<std::mutex>& clocale_load_mutex()
+{
+    // Never deleted on purpose: see above.
+    static auto* const m = new copyable_mutex<std::mutex>(); // NOLINT(cppcoreguidelines-owning-memory)
+    return *m;
+}
+#endif
+#endif
 
 // A locale with all categories from name; null if the C library rejects it. On macOS a name
 // some category has no file for gives LC_CTYPE alone, the rest staying "C", as "" builds it
@@ -73,12 +95,16 @@ using clocale_handle = locale_t;
 //
 // "C" and "POSIX" are built from a null name. Apple's newlocale looks for its locale directory
 // before it reads any name but a null one, and fails with ENAMETOOLONG for a PATH_LOCALE of 980
-// bytes or more, "C" included; a null name gives the C locale without looking.
-inline clocale_handle clocale_create(const char* name) noexcept
+// bytes or more, "C" included; a null name gives the C locale without looking. It loads no
+// data either, so only other names take clocale_load_mutex().
+inline clocale_handle clocale_create(const char* name)
 {
 #if defined(__APPLE__)
-    const bool c_locale = std::strcmp(name, "C") == 0 || std::strcmp(name, "POSIX") == 0;
-    locale_t loc = newlocale(LC_ALL_MASK, c_locale ? nullptr : name, nullptr);
+    if (std::strcmp(name, "C") == 0 || std::strcmp(name, "POSIX") == 0)
+        return newlocale(LC_ALL_MASK, nullptr, nullptr);
+
+    const std::lock_guard guard(clocale_load_mutex());
+    locale_t loc = newlocale(LC_ALL_MASK, name, nullptr);
     if (loc == nullptr && *name != '\0' && errno == ENOENT)
     {
         // Apple's newlocale bases a partial mask on the thread's current locale when base is
