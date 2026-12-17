@@ -12,6 +12,7 @@
 #include <clocale>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -44,6 +45,27 @@ static snap raw(int i)
     locale_t o = uselocale(l); snap r = of(std::localeconv()); uselocale(o); freelocale(l); return r;
 #endif
 }
+#if !defined(_WIN32)
+// raw with one lock around newlocale alone
+static std::mutex load_lock;
+static snap rawm(int i)
+{
+    locale_t l;
+    { std::lock_guard g(load_lock); l = newlocale(LC_ALL_MASK, names[i], nullptr); }
+    if (!l) return {"refused"};
+    locale_t o = uselocale(l); snap r = of(std::localeconv()); uselocale(o); freelocale(l); return r;
+}
+// no localeconv: newlocale and freelocale alone
+static snap load(int i)
+{
+    locale_t l = newlocale(LC_ALL_MASK, names[i], nullptr);
+    if (!l) return {"refused"};
+    freelocale(l); return {"ok"};
+}
+#else
+static snap rawm(int i) { return raw(i); }
+static snap load(int i) { return raw(i); }
+#endif
 static snap conf(int i)
 {
     const numeric_conf<char> n{std::string(names[i])}; const monetary_conf<char> m{std::string(names[i])};
@@ -62,7 +84,7 @@ int main(int argc, char** argv)
         std::printf("RESULT own buffers=%s dp %s -> %s\n", p == q ? "SHARED" : "separate", before.c_str(), p->decimal_point);
         return 0;
     }
-    const auto f = mode == "iov2" ? iov2 : mode == "conf" ? conf : raw;
+    const auto f = mode == "iov2" ? iov2 : mode == "conf" ? conf : mode == "rawm" ? rawm : mode == "load" ? load : raw;
     snap want[N];
     for (int i = 0; i < N; ++i) { want[i] = f(i); std::printf("%s dp=[%s]\n", names[i], want[i][0].c_str()); }
     std::atomic<long> bad{0}, runs{0}; std::vector<std::thread> ts;
