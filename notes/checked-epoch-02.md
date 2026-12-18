@@ -2124,7 +2124,7 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 ## 第十轮（2026-12-16，基于 `36ca0fa7`）：`common/`
 
 范围：`include/IOv2/common/` 全部头文件、它们的 `platform/` 后端，以及库内使用者是否满足它们的前提；按文件分工，审查员 A–E。确认 6 项，
-这里只记已修的三项（报告里的问题 1、6、2），其余 3 项与 9 项存疑还在 `issues.md`，处理后再并入。
+这里只记已修的五项（报告里的问题 1、6、2、3、5），问题 4 与 9 项存疑还在 `issues.md`，处理后再并入。
 
 ### 已修复
 
@@ -2160,6 +2160,21 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
        内容不变。移位序列也是流的内容，没读完就不算到末尾。先 `peek()` 把它读掉，再 `clear()` 掉 eofbit，即可写，实测写出的字节正确。
      - 交互输入不多等：Linux 管道分批喂 `cin`、`wcin` 共 256 种（含只到了半个多字节字符），值、状态位、等待时间、之后 `getchar()` 取到的字符与改前
        相同。
+153. **macOS 共享库模式下，fork 的子进程一调 `exit()` 就以 SIGABRT 结束**（问题 3，`465f3a04` 引入，未发布）：fork 记录 `fork_state` 里的
+     `std::mutex refresh` 随记录在退出时析构，Apple 的 `~mutex` 不是空操作；之后标准流的退出钩子刷新、加锁，`refresh_slow` 锁已析构的
+     `refresh`，抛出穿过 `noexcept`。改为把 `refresh` 放进匿名 union，`fork_state` 给 `constexpr` 构造函数与空析构函数，永不析构；子进程里仍以
+     `construct_at` 重建。只挪 `iov2_objects.cpp` 里的定义次序修不了 header-only 的变体（比记录更早构造的静态对象析构时加锁）。用例
+     `IoObjectsChar.AForkedChildThatCallsExitEndsNormally`（此前的 fork 用例子进程都以 `exec` 或 `_exit` 结束）。
+     - 本机以 libc++ 23 模拟（`.review/tmp/B/cxxapple`，`_LIBCPP_HAS_TRIVIAL_MUTEX_DESTRUCTION` 改为 0）：共享库模式 `b1_modes.cpp` 修前 `child signal 6`、
+       修后 `child exit 0`；header-only 的 `b1_early.cpp` 修前 `LOST: mutex lock failed`、修后正常。真机由 PR 的 CI（macos-clang 的两种模式）跑新用例。
+154. **Windows：静态析构里构造 wrapper 时用到已析构的 `thread_local` 缓存**（问题 5，v1.0.1 起）：`clocale_can_put_back` 每线程缓存几个答案，放在
+     `thread_local std::vector` 里；主线程的 `thread_local` 先于静态对象析构，per-thread 模式的主线程在静态析构里构造 `clocale_wrapper`（或经宽字符
+     转换）就对已析构的 `vector` 查找、`push_back`。改为另设一个平凡析构的 `thread_local` 标志，由持有 `vector` 的小结构在析构时置位；见标志已置
+     就不查、不存，直接问帮手线程。用例 `ClocaleWrapperWindows.AWrapperBuiltInAStaticDestructorAfterTheThreadLocalsAreGone`（在子进程里跑，单放在
+     `test_clocale_wrapper_exit.cpp`：那里的 `<windows.h>` 与 `support/test_child.h` 的声明冲突）。
+     - `clocale_user` 不经过这个缓存，只用守卫的写法触发不了；审查时的复现经宽字符转换，等价于构造 wrapper。
+     - Wine + clang-cl `/MTd`：用例修前子进程异常退出、修后通过；`w_tls4.cpp` 修前 per-thread 模式丢了析构里的输出，修后打出 `logged: hello bye`。
+       cl.exe 与真机由 PR 的 CI（windows-msvc-debug，`/MDd`）跑。
 
 ## 本清单未覆盖的范围
 
@@ -2177,8 +2192,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 第九轮（2026-12-15，基于 `31c47b36`，按视角分工，R1–R4）新产生的方向标「（九）」。报告与探针都已并入
 第九轮各条目，`issues.md` 与 `.review/` 已于 2026-12-16 删除，条目里的 `.review/` 路径只是当时的出处。
 
-第十轮（2026-12-16，基于 `36ca0fa7`，按文件分工，审查员 A–E）新产生的方向放在各段末尾并标「（十）」。确认 6 项，问题 1、6、2 已修（条目 150–152），
-问题 3–5 与存疑 9 项还没有处理，报告在仓库根目录的 `issues.md`，探针在 `.review/`；并入本清单之前不要删除二者。本轮对旧项的推进也写在「（十）」各条里，旧项原文未动，合并报告时再删改。
+第十轮（2026-12-16，基于 `36ca0fa7`，按文件分工，审查员 A–E）新产生的方向放在各段末尾并标「（十）」。确认 6 项，问题 1、6、2、3、5 已修（条目 150–154），
+问题 4 与存疑 9 项还没有处理，报告在仓库根目录的 `issues.md`，探针在 `.review/`；并入本清单之前不要删除二者。本轮对旧项的推进也写在「（十）」各条里，旧项原文未动，合并报告时再删改。
 
 **需真机**
 
@@ -2219,10 +2234,9 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   en-US（新套件另在用户缺省 quc-Latn-GT 下跑过）。其它用户缺省、自定义 locale，以及 Windows 10/11 客户端未测；`UcrtErrno.*` 可原样复用。
 - （八）第八轮 B 的 `p2_inject.cpp`（lru_cache 逐点注入，不依赖 googletest）可与上面 cl.exe 各项同批（`p1b_min.cpp` 在条目 131 之后已编译不过）：
   cl `/MT`、`/MD`，以及 `p2_inject.cpp` 的 `/MTd`（本机也未跑）。
-- （十）第十轮问题 3（macOS 共享库模式，fork 的子进程 `exit()` 即 SIGABRT）修前的现象已在真机核实（arm64 与 Intel 都是 `child signal 6`，运行 49942971998）；
-  修好后再以 `.review/tmp/B/b1_modes.cpp` 跑一次，应为 `child exit 0`，header-only 的变体用 `b1_early.cpp` + `b1_early2.cpp`。
-- （十）第十轮问题 4（`sing_temp` 的钩子跨模块丢失）在 cl.exe、真 Windows、macOS 上未跑（`.review/tmp/D/split/`）；问题 5（`clocale_can_put_back` 的
-  `thread_local` 缓存）在 cl.exe `/MTd`、`/MDd` 与真机上未跑（`.review/tmp/C/w_tls4.cpp`）。
+- （十）条目 153 的 header-only 变体（比 fork 记录更早构造的静态对象析构时加锁）没有用例，只在 libc++ 模拟里以 `.review/tmp/B/b1_early.cpp` 跑过；
+  真 macOS 上未跑。
+- （十）第十轮问题 4（`sing_temp` 的钩子跨模块丢失）在 cl.exe、真 Windows、macOS 上未跑（`.review/tmp/D/split/`）。
 - （十）clang-cl + lld-link 把同一翻译单元的静态对象排在 inline 变量之前初始化，命名空间作用域的静态流在 `main` 之前崩溃（不含 IOv2 的
   `.review/tmp/C/w_order.cpp` 同样）。cl.exe 加 MSVC 的 link 与真机是否如此未测；若也如此，就不只是工具链问题。
 - （十）上面（七）（八）两项里 cl.exe 之外的部分已做：哨兵比较与 `p2_inject.cpp` 以 clang-cl 的 `/MT`、`/MD`、`/MTd` 都跑过（重写的单文件在 `.review/tmp/E/p1_sent.cpp`、
@@ -2269,7 +2283,6 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 - （十）条目 152 的交互输入只在 Linux 管道上对照过，真终端、Windows、macOS 未测；"打开后变短的文件"只有探针（`.review/tmp/E/p4b_more.cpp`），没有用例。
 - （十）用户自定义设备与转换器的 `deof()`/`is_eof()` 能否"末尾要读一次才知道"，`device_concepts.h`、`cvt_concepts.h` 都没有写明。条目 152 之后
   提取与 `ignore` 已容得下，直接调用 `is_eof()` 的其它地方（如 `code_cvt`、`newline_cvt` 切换到写）没有查。
-- （十）没有任何用例让 fork 的子进程走 `exit()`（都以 `exec` 或 `_exit` 结束），随第十轮问题 3 补，两种模式都跑。
 - （十）libstdc++ 的 `std::hash<std::filesystem::path>` 与 `==` 不一致（`"/"` 与 `"//"`）：GCC 主干与旧版本是否相同、上游有没有已有报告，都没有查；
   `notes/upstream-bugs/` 里还没有这一条。
 - （十）zh_HK.big5hkscs 的字节 `88 62` 一次解出两个码位，`code_cvt` 交出第一个后报 cvtfailbit（`.review/tmp/E/p7_hkscs.cpp`；裸 `mbrtowc` 第二次返回 0 并写出
