@@ -94,6 +94,8 @@
   与整数相同。
 - 自定义 `io_traits::sread` 里逃出的 `eof_error` 现在使 `operator>>` 同时置 `strfailbit` 与 `eofbit`；此前只置 `eofbit`，
   即算作成功。
+- Windows 上主线程处于 per-thread locale 模式时，静态对象的析构函数里构造 `clocale_wrapper`、`locale<T>`，或经宽字符流转换，不再用到
+  已析构的 `thread_local` 缓存：调试版 CRT 下进程会在退出途中中止，这条输出与其后的静态析构随之丢失。
 - `timeio` 的 locale 数据里替代数字有重复时，构造函数抛 `io_error`，与星期、月份名重复时相同；此前抛出的是
   `std::runtime_error`。
 - 信号处理函数在另一次 `fork()` 进行途中又 fork、其子进程从处理函数返回继续运行时，这个子进程此后 fork 出的进程
@@ -920,6 +922,10 @@ have no release line of their own.
   in that read, as an integer does.
 - An `eof_error` that leaves a user's `io_traits::sread` now makes `operator>>` set `strfailbit`
   along with `eofbit`; it used to set `eofbit` alone, which counts as success.
+- On Windows, with the main thread in per-thread locale mode, constructing a `clocale_wrapper` or
+  a `locale<T>`, or converting through a wide stream, in a static object's destructor no longer
+  uses a `thread_local` cache already destroyed. Under the debug CRT the process stopped during
+  exit, losing that output and the static destructors after it.
 - `timeio`'s constructor throws `io_error` when the locale data repeats an alternative digit, as
   it does for a repeated weekday or month name; it used to throw `std::runtime_error`.
 - When a signal handler forks during another `fork()` and its child returns from the signal

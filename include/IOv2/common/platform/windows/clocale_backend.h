@@ -466,6 +466,10 @@ auto clocale_on_own_thread(F f) -> decltype(f())
 // parsed no name, which tries what a thread whose CRT remembers another name does. The answers
 // for the last few locales asked about are kept per thread, so that a thread's own locale, and
 // the locales of guards nesting others, cost a thread once.
+//
+// The main thread's thread_local objects are destroyed before its static ones, whose
+// destructors may still switch locales or convert wide characters. So the answers are not
+// touched once destroyed: a flag with nothing to destroy says so, and the thread asks anew.
 inline clocale_put_back_by clocale_can_put_back(const std::wstring& name, const clocale_identity& id)
 {
     struct answer
@@ -474,21 +478,37 @@ inline clocale_put_back_by clocale_can_put_back(const std::wstring& name, const 
         clocale_identity    id;
         clocale_put_back_by yes = clocale_put_back_by::none;
     };
-    constexpr std::size_t kept = 8;
-    static thread_local std::vector<answer> answers;   // the latest last
-    const auto it = std::ranges::find_if(answers, [&](const answer& a) { return a.name == name && a.id == id; });
-    if (it != answers.end())
+    static thread_local bool answers_gone = false;
+    struct answer_list
     {
-        std::rotate(it, it + 1, answers.end());
-        return answers.back().yes;
+        std::vector<answer> list;   // the latest last
+        answer_list() = default;
+        answer_list(const answer_list&) = delete;
+        answer_list& operator=(const answer_list&) = delete;
+        ~answer_list() { answers_gone = true; }
+    };
+    const auto ask = [&] {
+        return clocale_on_own_thread([&] {
+            _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+            return clocale_put_back(name, id);
+        });
+    };
+    if (answers_gone)
+        return ask();
+
+    constexpr std::size_t kept = 8;
+    static thread_local answer_list answers;
+    auto& list = answers.list;
+    const auto it = std::ranges::find_if(list, [&](const answer& a) { return a.name == name && a.id == id; });
+    if (it != list.end())
+    {
+        std::rotate(it, it + 1, list.end());
+        return list.back().yes;
     }
-    const clocale_put_back_by yes = clocale_on_own_thread([&] {
-        _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
-        return clocale_put_back(name, id);
-    });
-    if (answers.size() == kept)
-        answers.erase(answers.begin());
-    answers.push_back(answer{.name = name, .id = id, .yes = yes});
+    const clocale_put_back_by yes = ask();
+    if (list.size() == kept)
+        list.erase(list.begin());
+    list.push_back(answer{.name = name, .id = id, .yes = yes});
     return yes;
 }
 
