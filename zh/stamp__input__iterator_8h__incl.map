@@ -1,0 +1,37 @@
+<map id="include/IOv2/common/stamp_input_iterator.h" name="include/IOv2/common/stamp_input_iterator.h">
+<area shape="rect" id="Node000001" title=" " alt="" coords="498,5,670,50"/>
+<area shape="rect" id="Node000002" href="$iochannel__defs_8h.html" title=" " alt="" coords="317,98,496,143"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="544,49,463,93,461,88,539,52"/>
+<area shape="rect" id="Node000003" href="$metafunctions_8h.html" title=" " alt="" coords="324,199,547,227"/>
+<area shape="poly" id="edge14_Node000001_Node000003" title=" " alt="" coords="573,49,546,96,510,144,463,191,461,187,506,141,541,93,569,52"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,283,85,311"/>
+<area shape="poly" id="edge16_Node000001_Node000004" title=" " alt="" coords="495,37,411,47,317,60,234,78,201,89,177,100,154,118,134,138,100,184,74,231,57,270,52,268,69,229,95,181,130,134,151,114,174,96,199,84,232,73,316,55,410,42,499,35"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="612,283,681,311"/>
+<area shape="poly" id="edge18_Node000001_Node000007" title=" " alt="" coords="591,48,605,97,643,269,638,267,600,99,588,52"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="109,283,200,311"/>
+<area shape="poly" id="edge20_Node000001_Node000009" title=" " alt="" coords="495,32,407,44,358,55,308,70,260,91,215,117,177,151,146,192,139,210,138,230,146,270,141,268,133,230,134,209,141,189,173,147,212,113,257,86,306,65,356,50,406,39,500,29"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="317,283,376,311"/>
+<area shape="poly" id="edge21_Node000001_Node000011" title=" " alt="" coords="589,48,595,89,596,138,586,190,575,215,560,237,542,255,524,266,486,276,444,279,391,286,391,281,443,273,486,271,522,261,539,251,556,234,571,213,581,189,590,138,590,89,586,52"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="671,106,750,134"/>
+<area shape="poly" id="edge15_Node000001_Node000012" title=" " alt="" coords="614,48,682,97,677,97,613,53"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="773,106,872,134"/>
+<area shape="poly" id="edge17_Node000001_Node000013" title=" " alt="" coords="641,48,776,100,771,101,641,53"/>
+<area shape="rect" id="Node000014" title=" " alt="" coords="896,106,981,134"/>
+<area shape="poly" id="edge19_Node000001_Node000014" title=" " alt="" coords="670,43,773,66,884,95,895,101,890,101,883,101,772,71,670,48"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="415,141,429,185,424,183,412,145"/>
+<area shape="rect" id="Node000010" href="$device__concepts_8h.html" title=" " alt="" coords="155,191,300,235"/>
+<area shape="poly" id="edge9_Node000002_Node000010" title=" " alt="" coords="366,142,285,186,282,181,361,144"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="369,230,101,285,100,280,368,225"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="224,283,293,311"/>
+<area shape="poly" id="edge4_Node000003_Node000005" title=" " alt="" coords="410,227,301,279,300,274,405,228"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="400,283,487,311"/>
+<area shape="poly" id="edge5_Node000003_Node000006" title=" " alt="" coords="439,225,443,269,439,266,435,229"/>
+<area shape="poly" id="edge6_Node000003_Node000007" title=" " alt="" coords="470,225,601,277,596,277,469,230"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="511,283,587,311"/>
+<area shape="poly" id="edge7_Node000003_Node000008" title=" " alt="" coords="455,225,522,275,516,274,453,230"/>
+<area shape="poly" id="edge8_Node000003_Node000009" title=" " alt="" coords="393,228,215,281,213,276,388,227"/>
+<area shape="poly" id="edge10_Node000010_Node000004" title=" " alt="" coords="181,238,89,279,87,274,178,234"/>
+<area shape="poly" id="edge11_Node000010_Node000005" title=" " alt="" coords="237,234,251,269,246,267,234,238"/>
+<area shape="poly" id="edge12_Node000010_Node000009" title=" " alt="" coords="211,235,178,274,175,269,206,237"/>
+<area shape="poly" id="edge13_Node000010_Node000011" title=" " alt="" coords="260,233,318,274,312,274,258,238"/>
+</map>
