@@ -26,7 +26,9 @@ namespace IOv2::detail
 /**
  * @lang{ZH}
  * `copyable_mutex` 的进程级 fork 记录：`generation` 在每次 `fork()` 的子进程里加一，
- * `refresh` 串行化子进程里对过期互斥量的重建。
+ * `refresh` 串行化子进程里对过期互斥量的重建。`refresh` 永不析构：本记录析构之后，退出途中仍可能有
+ * 互斥量要加锁（别的静态对象的析构函数，或 fork 的子进程里标准流的退出钩子刷新时），而 Apple 上
+ * `std::mutex` 的析构不是空操作，对析构过的锁加锁会抛出。
  *
  * `forking` 是已过 IOv2 的 prepare 回调、尚未到 parent 回调的 `fork()` 数。子进程里 `forking`
  * 是 fork 那一刻的值，不为零，直到子进程回调把代数加一并清零；`forking` 不为零时，靠 `mark`
@@ -45,6 +47,10 @@ namespace IOv2::detail
  * @lang{EN}
  * The process-wide fork record of `copyable_mutex`: `generation` goes up by one in the
  * child of every `fork()`, and `refresh` serializes rebuilding stale mutexes in the child.
+ * `refresh` is never destroyed: once this record's destructor has run, a mutex may still be
+ * locked during exit (by another static object's destructor, or by a standard stream's exit
+ * hook flushing in the child of a fork), and Apple's `std::mutex` has a destructor that does
+ * something, after which locking throws.
  *
  * `forking` counts the `fork()`s past IOv2's prepare handler and not yet at its parent
  * handler. A child holds `forking` as it was at the fork, nonzero, until the child handler
@@ -66,10 +72,18 @@ namespace IOv2::detail
  */
 struct fork_state
 {
+    constexpr fork_state() noexcept : refresh() {}
+
+    // Leaves refresh alone, see above.
+    ~fork_state() {}
+
+    fork_state(const fork_state&) = delete;
+    fork_state& operator=(const fork_state&) = delete;
+
     std::atomic<unsigned> generation{0};
     std::atomic<unsigned> forking{0};
     std::atomic<long>     forker{0};
-    std::mutex            refresh;
+    union { std::mutex    refresh; };
     std::atomic<std::atomic<unsigned char>*> mark{nullptr};
     std::atomic<bool>     no_mark{false};
     fork_mark_storage     mark_storage;
