@@ -1303,3 +1303,47 @@ TEST(IoObjectsChar, AChildForkedWhileAnotherThreadHoldsCerrCanStillWriteToIt)
     GTEST_SKIP() << "fork() is POSIX's";
 #endif
 }
+
+// A child that ends in exit() runs the static destructors, and then the standard streams' exit
+// hooks, which flush and so lock. The fork record's destructor ran before them, and on macOS,
+// where ~mutex is not trivial, the first lock in the child after it threw through a noexcept:
+// shared mode, the child killed by SIGABRT and what it wrote lost. The other fork cases end
+// their children in exec or _exit, which run neither.
+TEST(IoObjectsChar, AForkedChildThatCallsExitEndsNormally)
+{
+#if !IOV2_TEST_WINDOWS
+    int fds[2];
+    ASSERT_EQ(::pipe(fds), 0);
+    std::fflush(nullptr);
+    const pid_t pid = ::fork();
+    if (pid == 0)
+    {
+        ::close(fds[0]);
+        ::dup2(fds[1], STDOUT_FILENO);
+        IOv2::cout << "child\n";
+        std::exit(0);
+    }
+    ::close(fds[1]);
+
+    std::string got;
+    char buf[64];
+    pollfd p{fds[0], POLLIN, 0};
+    while (::poll(&p, 1, 5000) == 1)
+    {
+        const ssize_t n = ::read(fds[0], buf, sizeof buf);
+        if (n <= 0)
+            break;
+        got.append(buf, static_cast<std::size_t>(n));
+    }
+    int status = 0;
+    if (got.empty())
+        ::kill(pid, SIGKILL);
+    ::waitpid(pid, &status, 0);
+    ::close(fds[0]);
+
+    EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << "child status " << status;
+    EXPECT_EQ(got, "child\n");
+#else
+    GTEST_SKIP() << "fork() is POSIX's";
+#endif
+}
