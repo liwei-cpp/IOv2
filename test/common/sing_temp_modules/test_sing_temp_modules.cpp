@@ -15,6 +15,7 @@
  * share no inline state and each module has a singleton of its own; the test skips there. Under
  * g++ the switch hides no function-local static, so the case passes there either way.
  */
+#include <common/sing_temp_modules/hooked_singleton.h>
 #include <common/sing_temp_modules/user_singleton.h>
 
 #include <gtest/gtest.h>
@@ -46,4 +47,27 @@ TEST(SingTempModules, APluginsInitLeavesTheProgramsSingletonAlone)
     ASSERT_NE(mine.get().owned, nullptr);
     EXPECT_EQ(*mine.get().owned, 42);
 #endif
+}
+
+// The exit hook used to be a static the base constructor wrote, and the base constructor is
+// compiled along with the derived class's, in the library here; the init, here in the program,
+// read the program's own static, still null, and so destroyed the singleton when it should
+// only have run the hook. The hook is in the singleton now. On every platform: a DLL keeps its
+// statics anyway, and elsewhere the library is built with -fvisibility-ms-compat.
+TEST(SingTempModules, AHookRegisteredByAConstructorInALibraryRunsAndTheSingletonStays)
+{
+    {
+        const hooked_singleton::init i;
+        (void)i.get();
+    }
+    EXPECT_EQ(hooked_singleton::hook_runs(), 1);
+    EXPECT_EQ(hooked_singleton::destructions(), 0);
+
+    // A later init finds the same singleton, still alive, and the hook does not run again.
+    {
+        const hooked_singleton::init again;
+        (void)again.get();
+    }
+    EXPECT_EQ(hooked_singleton::hook_runs(), 1);
+    EXPECT_EQ(hooked_singleton::destructions(), 0);
 }

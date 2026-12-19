@@ -96,6 +96,9 @@
   即算作成功。
 - Windows 上主线程处于 per-thread locale 模式时，静态对象的析构函数里构造 `clocale_wrapper`、`locale<T>`，或经宽字符流转换，不再用到
   已析构的 `thread_local` 缓存：调试版 CRT 下进程会在退出途中中止，这条输出与其后的静态析构随之丢失。
+- 用户自己的 `sing_temp` 单例登记了退出钩子、构造函数在共享库里类外定义、`init` 在另一个模块里构造时，退出时执行钩子、不再析构单例。
+  此前钩子记在静态量里，库与该模块各有一份时（ELF 上以 `-fvisibility-ms-compat` 或 hidden 编译，Windows 的 DLL），`init` 读到的是自己那份空值，
+  钩子不执行（缓冲内容丢失），单例被析构，之后按钩子的承诺继续使用它即是释放后使用。钩子现在存在单例里。
 - `timeio` 的 locale 数据里替代数字有重复时，构造函数抛 `io_error`，与星期、月份名重复时相同；此前抛出的是
   `std::runtime_error`。
 - 信号处理函数在另一次 `fork()` 进行途中又 fork、其子进程从处理函数返回继续运行时，这个子进程此后 fork 出的进程
@@ -926,6 +929,13 @@ have no release line of their own.
   a `locale<T>`, or converting through a wide stream, in a static object's destructor no longer
   uses a `thread_local` cache already destroyed. Under the debug CRT the process stopped during
   exit, losing that output and the static destructors after it.
+- A `sing_temp` singleton of the user's own that registers an exit hook, its constructor defined
+  out of the class in a shared library and its `init` constructed in another module, now has the
+  hook run at exit and is no longer destroyed. The hook used to be kept in a static, and where
+  the library and that module had one each (on ELF built with `-fvisibility-ms-compat` or
+  hidden, every DLL on Windows), the `init` read its own, still null: the hook did not run
+  (losing what it would have flushed) and the singleton was destroyed, so using it afterwards,
+  as the hook promises, used freed memory. The hook is now kept in the singleton.
 - `timeio`'s constructor throws `io_error` when the locale data repeats an alternative digit, as
   it does for a repeated weekday or month name; it used to throw `std::runtime_error`.
 - When a signal handler forks during another `fork()` and its child returns from the signal

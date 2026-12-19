@@ -2124,7 +2124,7 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 ## 第十轮（2026-12-16，基于 `36ca0fa7`）：`common/`
 
 范围：`include/IOv2/common/` 全部头文件、它们的 `platform/` 后端，以及库内使用者是否满足它们的前提；按文件分工，审查员 A–E。确认 6 项，
-这里只记已修的五项（报告里的问题 1、6、2、3、5），问题 4 与 9 项存疑还在 `issues.md`，处理后再并入。
+这里只记已修的六项（报告里的问题 1–6），9 项存疑还在 `issues.md`，处理后再并入。
 
 ### 已修复
 
@@ -2175,6 +2175,17 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
      - `clocale_user` 不经过这个缓存，只用守卫的写法触发不了；审查时的复现经宽字符转换，等价于构造 wrapper。
      - Wine + clang-cl `/MTd`：用例修前子进程异常退出、修后通过；`w_tls4.cpp` 修前 per-thread 模式丢了析构里的输出，修后打出 `logged: hello bye`。
        cl.exe 与真机由 PR 的 CI（windows-msvc-debug，`/MDd`）跑。
+155. **单例的构造函数在共享库里时，它登记的退出钩子丢失，单例退出时被析构**（问题 4，v1.0.0 起）：`sing_temp(exit_hook)` 写静态量 `s_exit_hook`，
+     这段代码随派生类的构造函数编进库；`init` 内联在构造它的模块里，读的是该模块自己那份。静态量每模块一份时（ELF 上以 `-fvisibility-ms-compat`
+     或 hidden 编译、`RTLD_LOCAL` 的插件，Windows 的 DLL）读到空值，`~init()` 便析构单例：钩子不执行，"退出后既有引用仍然有效"不成立。库自己的
+     单例构造函数都在类内内联，不触发。
+     - 修法：删去 `s_exit_hook`，钩子存为单例的非静态成员 `m_exit_hook`，`init()` 与 `~init()` 经 `s_instance` 读（`registered_hook()`）。审查时提的
+       "构造后从成员抄进本模块的静态量"会让两份并存，维护者定为只留成员。`init()` 里"在 `~T()` 中又构造 init"的检查在 `~T()` 函数体内读基类
+       成员，析构尚未完成，转换合法（[class.cdtor]）。私有继承时 `init` 本就不可访问，转换不增加限制。
+     - 用例 `SingTempModules.AHookRegisteredByAConstructorInALibraryRunsAndTheSingletonStays`：构造函数在新加的共享库 `test_lib_sing_temp_hook`
+       （`test/common/sing_temp_modules/libs/`，`-fvisibility-ms-compat`；Windows 上是 DLL）里，套件程序构造 init。所有平台都跑。
+     - 修前 g++ 下用例失败（钩子 0 次、析构 1 次），修后 g++、clang++ ASan/UBSan、Wine + clang-cl `/MTd`（DLL）通过；审查时的 `.review/tmp/D/split/`
+       修后执行钩子、ASan 干净。cl.exe、真 Windows、macOS 由 PR 的 CI 跑。
 
 ## 本清单未覆盖的范围
 
@@ -2192,8 +2203,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 第九轮（2026-12-15，基于 `31c47b36`，按视角分工，R1–R4）新产生的方向标「（九）」。报告与探针都已并入
 第九轮各条目，`issues.md` 与 `.review/` 已于 2026-12-16 删除，条目里的 `.review/` 路径只是当时的出处。
 
-第十轮（2026-12-16，基于 `36ca0fa7`，按文件分工，审查员 A–E）新产生的方向放在各段末尾并标「（十）」。确认 6 项，问题 1、6、2、3、5 已修（条目 150–154），
-问题 4 与存疑 9 项还没有处理，报告在仓库根目录的 `issues.md`，探针在 `.review/`；并入本清单之前不要删除二者。本轮对旧项的推进也写在「（十）」各条里，旧项原文未动，合并报告时再删改。
+第十轮（2026-12-16，基于 `36ca0fa7`，按文件分工，审查员 A–E）新产生的方向放在各段末尾并标「（十）」。确认 6 项，都已修（条目 150–155），
+存疑 9 项已调研、还没有处理，报告在仓库根目录的 `issues.md`，探针在 `.review/`；并入本清单之前不要删除二者。本轮对旧项的推进也写在「（十）」各条里，旧项原文未动，合并报告时再删改。
 
 **需真机**
 
@@ -2236,7 +2247,6 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   cl `/MT`、`/MD`，以及 `p2_inject.cpp` 的 `/MTd`（本机也未跑）。
 - （十）条目 153 的 header-only 变体（比 fork 记录更早构造的静态对象析构时加锁）没有用例，只在 libc++ 模拟里以 `.review/tmp/B/b1_early.cpp` 跑过；
   真 macOS 上未跑。
-- （十）第十轮问题 4（`sing_temp` 的钩子跨模块丢失）在 cl.exe、真 Windows、macOS 上未跑（`.review/tmp/D/split/`）。
 - （十）clang-cl + lld-link 把同一翻译单元的静态对象排在 inline 变量之前初始化，命名空间作用域的静态流在 `main` 之前崩溃（不含 IOv2 的
   `.review/tmp/C/w_order.cpp` 同样）。cl.exe 加 MSVC 的 link 与真机是否如此未测；若也如此，就不只是工具链问题。
 - （十）上面（七）（八）两项里 cl.exe 之外的部分已做：哨兵比较与 `p2_inject.cpp` 以 clang-cl 的 `/MT`、`/MD`、`/MTd` 都跑过（重写的单文件在 `.review/tmp/E/p1_sent.cpp`、
