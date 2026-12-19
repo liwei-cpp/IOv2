@@ -2187,6 +2187,21 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
      - 修前 g++ 下用例失败（钩子 0 次、析构 1 次），修后 g++、clang++ ASan/UBSan、Wine + clang-cl `/MTd`（DLL）通过；审查时的 `.review/tmp/D/split/`
        修后执行钩子、ASan 干净。cl.exe、真 Windows、macOS 由 PR 的 CI 跑。
 
+### 存疑项的处理
+
+156. **注释与事实不符，只改文档**（存疑 1、3、5、7、8、9 的文档部分）：
+     - `metafunctions.h` 的 `unordered_key`、`locale/ori_facet_buf.h` 的 `msg_key` 哈希：libstdc++ 上 `path("/") == path("//")` 为真、哈希不同
+       （GCC 16.2.1 实测，主干 `fs_path.cc` 的 `hash_value` 仍按分量原文哈希），写明本概念不查这一点；`msg_key` 至多把同一目录缓存两份。
+       上游尚未报告。
+     - `copyable_mutex.h` 类说明的"只有一种例外"：条件由"内核早于 4.14"改为"没有 fork 标记页"（另含沙箱拒绝 `MADV_WIPEONFORK`、页大于
+       storage）。用例 `AnEarlyChildHandlerTakesALockAnotherThreadHeldWhenTheChildHasItsParentsId` 在没有标记页时失败而不是跳过，属测试，未改。
+     - `platform/posix/fork_backend.h` 与 CHANGELOG 中英文：`dlclose` 不等待进行中的 fork，除 2.36 起外还有带 BZ #24595 回补（主干
+       `52a103e2`，2.34 分支 `ff450cdb`、2.35 分支 `6abb4002`）的稳定分支；Ubuntu 22.04 的 2.35 没带（细化条目 123）。
+     - `iov2_export.h`：漏宏自检的漏报加上 `-fvisibility-ms-compat`（漏宏插件 0 行，与 hidden 相同；默认可见性 15 行）；"Linux 上不受影响"改为
+       "libstdc++ 上不受影响"，并写明 Linux + libc++ 时 `RTLD_LOCAL` 插件的绕法（`RTLD_GLOBAL` 或主程序链接 `libiov2.so`）。libc++ 在 ELF 上
+       默认按地址比较 `type_info`，按 ABI 的取舍，不修。
+     - `platform/windows/clocale_backend.h` 中已改名的 `clocale_readable_ctype_name`（`32a71a47`）改为 `clocale_pick_ctype_name`。
+
 ## 本清单未覆盖的范围
 
 第五轮（2026-12-09，基于 `fc7edb4a`）结束时写下，第六轮（2026-12-12，基于 `d305b01c`）接手后改写：做完的项已删去，第六轮新产生的
@@ -2304,7 +2319,7 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 - （十）`copyable_mutex` 的内存序只有读码论证，本机只有 x86：可用 GenMC、herd7 一类的工具做模型检查，或在 arm64 上跑 `.review/tmp/B/stress.cpp`。
 - （十）支持下限 GCC 15、Clang 19 本机没有，第十轮全部在 g++ 16.2、clang++ 23.1 上跑；可用容器补。
 - （十）glibc 的回补已查到：主干 `52a103e2`（2.36），回补 2.34 分支 `ff450cdb`、2.35 分支 `6abb4002`；Ubuntu 22.04 的 2.35 没有带它，其它发行版是否跟随未查。
-  注释与 CHANGELOG 的"2.36 起"还没有改。
+  注释与 CHANGELOG 已按此改（条目 156）。
 
 **方法提示**
 

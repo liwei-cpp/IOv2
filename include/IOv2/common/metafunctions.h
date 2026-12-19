@@ -331,7 +331,9 @@ namespace IOv2
      * 不一（libstdc++ 在 noexcept 函数里重算哈希而终止进程，MSVC STL 扩容中途抛出即清空整个
      * 表，结果为浮点时转换越界是未定义行为），本库不为它们各写一套应对，一律不收。哈希对象的
      * 拷贝、移动或交换抛出时，移动到一半的 `std::unordered_map` 状态不定（可能指向已释放的节点），
-     * 同样不收。算术与字符类型、枚举、指针、`std::string`、`std::filesystem::path` 等都满足；
+     * 同样不收。算术与字符类型、枚举、指针、`std::string`、`std::filesystem::path` 等都满足
+     * （本概念不查哈希与 `==` 是否一致：libstdc++ 上 `path("/") == path("//")` 为真，哈希却不同，
+     * 只有纯斜杠的拼写如此，这是 libstdc++ 的缺陷）；
      * 标准库里也有不满足的，因其哈希的调用没有声明为 `noexcept`，各家不一：如 `std::unique_ptr`、
      * `std::vector<bool>`，libstdc++ 上还有 `std::optional`、`std::variant`。
      *
@@ -362,8 +364,11 @@ namespace IOv2
      * hash object throws as it is copied, moved or swapped: that leaves a
      * `std::unordered_map` half moved, in no particular state (it may point to freed nodes).
      * Arithmetic and character types, enumerations, pointers, `std::string`,
-     * `std::filesystem::path` and the like qualify. Some standard types do not, the call of
-     * their hash not being declared `noexcept`, and which ones depends on the library:
+     * `std::filesystem::path` and the like qualify (this concept does not check that the hash
+     * agrees with `==`: on libstdc++ `path("/") == path("//")` holds while their hashes
+     * differ, for spellings of slashes alone, a defect of libstdc++). Some standard types do
+     * not, the call of their hash not being declared `noexcept`, and which ones depends on the
+     * library:
      * `std::unique_ptr` and `std::vector<bool>`, say, and on libstdc++ `std::optional` and
      * `std::variant` too.
      *
