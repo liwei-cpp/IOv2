@@ -137,8 +137,9 @@ inline void pin_image_of(const void* addr) noexcept
  * header-only 模式下为什么要钉：glibc 卸载模块时注销它登记的回调，却不等待正在进行的
  * `fork`：`fork` 在调用每个回调之前释放登记表的锁，`dlclose` 注销回调时不等它。另一线程的
  * `fork` 已取到本模块的回调、尚未执行完时模块解除映射，那次 `fork` 就执行到已解除映射的代码，
- * 宿主进程崩溃，崩在与模块无关的线程里。钉住后模块永不卸载，回调一直有效。这是 glibc 2.36 起的
- * 行为；实测 2.31、2.35 上 `dlclose` 与 `fork` 互相等待，不会崩，钉住在那里不必要，但无害。
+ * 宿主进程崩溃，崩在与模块无关的线程里。钉住后模块永不卸载，回调一直有效。这是 glibc 2.36 起，
+ * 以及带 BZ #24595 回补的 2.34、2.35 稳定分支的行为（发行版不一定带，Ubuntu 22.04 的 2.35 没带）；
+ * 实测 2.31、Ubuntu 的 2.35 上 `dlclose` 与 `fork` 互相等待，不会崩，钉住在那里不必要，但无害。
  *
  * 做法：`dladdr1` 取模块的 `link_map`，按其中的名字以 `RTLD_NOLOAD | RTLD_NODELETE` 再打开一次。
  * 不用 `dladdr` 给的名字：主程序的那个取自 `argv[0]`，由 exec 的调用方决定，按它 `dlopen` 会去
@@ -166,8 +167,10 @@ inline void pin_image_of(const void* addr) noexcept
  * be unmapped while another thread's `fork` has taken one of its handlers and not finished it,
  * that `fork` runs unmapped code, and the host crashes, in a thread with nothing to do with the
  * module. Pinned, the module is never unloaded, and its handlers stay valid. That is glibc's
- * behaviour from 2.36 on; on 2.31 and 2.35, as tested, `dlclose` and `fork` wait for each
- * other and nothing crashes: the pin is needless there, though harmless.
+ * behaviour from 2.36 on, and on the 2.34 and 2.35 stable branches with the backport for
+ * BZ #24595 (which distributions need not carry; Ubuntu 22.04's 2.35 does not); on 2.31 and
+ * Ubuntu's 2.35, as tested, `dlclose` and `fork` wait for each other and nothing crashes: the
+ * pin is needless there, though harmless.
  *
  * How: `dladdr1` gives the module's `link_map`, and the module is opened once more by the name
  * there, with `RTLD_NOLOAD | RTLD_NODELETE`. Not by the name `dladdr` gives: the main

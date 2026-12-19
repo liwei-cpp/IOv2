@@ -88,7 +88,8 @@ namespace std
  *
  * 逐字段哈希 `(domain, lang, dirname, cvt)`，再以 boost 风格的混合式（golden-ratio
  * 常量加移位）合并。字符串分量用 `std::hash<std::string>`；`dirname` 用
- * `std::filesystem::hash_value`，它与 `path` 的 `==`（按路径分量比较）一致。
+ * `std::filesystem::hash_value`，它与 `path` 的 `==`（按路径分量比较）一致，只有 libstdc++ 上
+ * 纯斜杠的拼写例外（`"/"` 与 `"//"` 相等而哈希不同），后果只是同一目录缓存两份。
  * @endif
  *
  * @lang{EN}
@@ -97,7 +98,9 @@ namespace std
  * Hashes the fields `(domain, lang, dirname, cvt)` individually and combines them with
  * a boost-style mixer (a golden-ratio constant plus shifts). The string components use
  * `std::hash<std::string>`; `dirname` uses `std::filesystem::hash_value`, which agrees
- * with `path`'s `==` (a comparison by path element).
+ * with `path`'s `==` (a comparison by path element) save for spellings of slashes alone on
+ * libstdc++ (`"/"` and `"//"` are equal yet hash differently), which at worst caches the same
+ * directory twice.
  * @endif
  */
 template <>

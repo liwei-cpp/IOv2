@@ -676,7 +676,7 @@ inline bool clocale_composite_name_ok(std::wstring_view name)
 // not allow gives nullopt, where the CRT would take it for an invalid parameter and end the
 // process. An ASCII name is read as ASCII, byte for byte, whatever the code page: the same as
 // the CRT in every ASCII-compatible code page, unlike it in an EBCDIC one, where the CRT would
-// read the bytes as EBCDIC; clocale_readable_ctype_name reads names back the same way. Call
+// read the bytes as EBCDIC; clocale_pick_ctype_name picks only ASCII names. Call
 // before the thread's locale changes.
 inline std::optional<std::wstring> clocale_widen_name(const std::string& name)
 {

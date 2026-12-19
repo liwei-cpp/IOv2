@@ -74,8 +74,8 @@
  *          以 `-rdynamic` 链接的程序还会导出几个本该每个模块各有一份的变量。只看 `nm` 的
  *          字母不够：gcc 编出的显示 `u`（STB_GNU_UNIQUE），clang 编出的显示 `V`（弱对象），g++ `-flto` 编出的却显示
  *          `B`，与 COPY 重定位那一份同字母。配方用到进程替换，需在 bash 下运行。
- *          以 `-fvisibility=hidden` 编译的漏宏程序不导出单例符号，配方没有输出，但进程里
- *          同样是两套单例（只是互不插桩），同属不支持的用法。
+ *          以 `-fvisibility-ms-compat` 或 `-fvisibility=hidden` 编译的漏宏程序不导出单例符号，
+ *          配方没有输出，但进程里同样是两套单例（只是互不插桩），同属不支持的用法。
  *
  * @warning **不支持 header-only 与共享库模式混用**：进程里有多个模块用到 IOv2 时，每个模块
  *          都必须使用共享库模式（见 README「使用方式」）。「header-only 可执行文件 + 链接
@@ -96,7 +96,10 @@
  *          `type_info` 为键，转换器的调整参数经 `dynamic_cast` 识别；libc++ 对它认为只属于一个
  *          模块的类型（clang 在 macOS arm64 上把非默认可见性的类型都算在内）只按地址比较
  *          `type_info`，而每个模块各有一份，于是库与该模块之间的 facet 查找、`dynamic_cast`
- *          全部失败。macOS 上这是必需的；libstdc++ 按名字比较，Linux 上不受影响。
+ *          全部失败。macOS 上这是必需的；libstdc++ 按名字比较，不受影响。Linux 上的 libc++
+ *          （不在 README 的支持范围内）只按地址比较一切类型的 `type_info`，以 `RTLD_LOCAL` 载入的
+ *          插件即使默认可见性也各有一份，同样失败：插件改以 `RTLD_GLOBAL` 载入，或让主程序链接
+ *          `libiov2.so`。
  *
  * @warning **共享库模式会钉住每个消费者模块**：共享模式下包含本头文件会给每个模块加一个 inline
  *          变量，其初始化把该模块钉住，使它不可卸载：ELF / Mach-O 上经
@@ -152,10 +155,10 @@
  *          variables each module is meant to have of its own. The `nm` letter alone is not
  *          enough: gcc shows `u` (STB_GNU_UNIQUE), clang `V` (a weak object), but g++ with `-flto`
  *          shows `B`, the same letter as a COPY relocation. The recipe uses process
- *          substitution, so run it under bash. A consumer built with `-fvisibility=hidden`
- *          that missed the macro exports no singleton symbol, so the recipe prints nothing,
- *          yet the process still has two sets of singletons (they just do not interpose
- *          each other) -- equally unsupported.
+ *          substitution, so run it under bash. A consumer built with `-fvisibility-ms-compat`
+ *          or `-fvisibility=hidden` that missed the macro exports no singleton symbol, so the
+ *          recipe prints nothing, yet the process still has two sets of singletons (they just
+ *          do not interpose each other) -- equally unsupported.
  *
  * @warning **Header-only and shared-library mode cannot be mixed**: when more than one
  *          module in the process uses IOv2, every module must use shared-library mode (see
@@ -185,8 +188,11 @@
  *          compares by address alone the `type_info` of a type it deems unique to one module
  *          (clang on macOS arm64 counts every type not of default visibility), each module has a
  *          copy of its own, and every facet lookup and `dynamic_cast` between the library and that
- *          module then fails. On macOS this is required; libstdc++ compares names, so Linux is
- *          unaffected.
+ *          module then fails. On macOS this is required; libstdc++ compares names and is
+ *          unaffected. libc++ on Linux (outside what the README supports) compares the
+ *          `type_info` of every type by address alone, so plugins loaded with `RTLD_LOCAL` have
+ *          a copy each even at default visibility, and fail the same way: load them with
+ *          `RTLD_GLOBAL`, or link the main program with `libiov2.so`.
  *
  * @warning **Shared-library mode pins every consumer module**: including this header in shared
  *          mode adds one inline variable per module, whose initializer pins the module, making
