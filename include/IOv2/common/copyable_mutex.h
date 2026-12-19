@@ -242,8 +242,10 @@ inline void copyable_mutex_catch_up_fork() noexcept
     auto& state = copyable_mutex_fork_state;
     if (state.forking.load(std::memory_order_acquire) == 0)
         return;
-    // The acquire above saw the mark page the prepare handler made, if it made one.
-    const auto* mark = state.mark.load(std::memory_order_relaxed);
+    // The acquire above saw the mark page if the prepare handler it pairs with made it. Another
+    // thread's may have made it, its own attempt having failed: acquire the page from there
+    // too, or the mark could read as the 0 it was before that thread wrote 1.
+    const auto* mark = state.mark.load(std::memory_order_acquire);
     const bool child = mark != nullptr
         ? mark->load(std::memory_order_relaxed) == 0
         : state.forker.load(std::memory_order_relaxed) != current_process_id();
@@ -315,7 +317,8 @@ namespace IOv2
  * `std::shared_mutex`、`std::timed_mutex` 析构时会永久等待已不存在的线程，例如子进程 `exit()`
  * 时的静态析构）；在比 IOv2 更早登记的 `pthread_atfork` 子进程回调里加锁也是如此（只有一种
  * 例外：没有 fork 标记页（Linux 内核早于 4.14、沙箱拒绝 `MADV_WIPEONFORK`、页大于 64 KiB 等），
- * 又 fork 进另一个 PID 命名空间、子进程号恰与父进程相同时，这样的回调里加锁不受保护）。这一切靠程序启动时登记的 `pthread_atfork` 回调；登记失败时本类不报错，此后
+ * 又 fork 进另一个 PID 命名空间、子进程号恰与父进程相同时，这样的回调里加锁不受保护）。这一切
+ * 靠程序启动时登记的 `pthread_atfork` 回调；登记失败时本类不报错，此后
  * fork 出的子进程里与裸用 `TMutex` 相同。glibc 只在内存不足时登记失败；macOS 的登记表有上限
  * （`vm_page_size / 24` 项，x86_64 上 170、arm64 上 682，登记永不删除），header-only 模式下每个
  * 使用 IOv2 的模块各占一项，表被程序里别的登记占满时 IOv2 的登记也失败（返回 `ENOMEM`）。
