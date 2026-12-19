@@ -533,6 +533,32 @@ namespace
         ::pthread_atfork(nullptr, nullptr, &early_child_handler);
     }
 
+    // Whether this libc lets a child handler fork. Before 2.36 (and on 2.34, 2.35 without the
+    // backport for BZ #24595: Ubuntu 22.04's, say) glibc holds its handler lock while it runs
+    // the handlers of a multithreaded program, and a fork in a child handler takes it again
+    // and blocks, IOv2 or not. Asked in a child, with a thread of its own, through a handler
+    // registered there.
+    bool a_child_handler_can_fork()
+    {
+        return child_gets_through([] {
+            static bool forked = false;
+            std::thread([] { ::pause(); }).detach();
+            ::pthread_atfork(nullptr, nullptr, [] {
+                if (forked)
+                    return;
+                forked = true;
+                const pid_t pid = ::fork();
+                if (pid == 0)
+                {
+                    ::execl("/bin/true", "true", static_cast<char*>(nullptr));
+                    ::_exit(127);
+                }
+                ::waitpid(pid, nullptr, 0);
+            });
+            return child_gets_through([] { return true; }, 2000);
+        }, 3000);
+    }
+
     // Points the early child handler at `m` for the scope.
     class early_lock_scope
     {
@@ -564,6 +590,8 @@ TEST(CopyableMutex, AChildHandlerRegisteredBeforeIOv2sTakesALockAnotherThreadHel
 TEST(CopyableMutex, AnEarlyChildHandlerThatForksFirstTakesALockAnotherThreadHeld)
 {
 #if IOV2_TEST_LINUX_GLIBC && !defined(IOV2_SHARED)
+    if (!a_child_handler_can_fork())
+        GTEST_SKIP() << "this glibc blocks a fork in a child handler of a multithreaded program";
     copyable_mutex<std::mutex> m;
     const early_lock_scope scope(m);
     while_another_thread_holds(m, [](auto& x) { x.lock(); }, [](auto& x) { x.unlock(); }, [&] {
@@ -635,6 +663,10 @@ TEST(CopyableMutex, AnEarlyChildHandlerTakesALockAnotherThreadHeldWhenTheChildHa
 #if IOV2_TEST_LINUX_GLIBC && !defined(IOV2_SHARED)
     if (!in_a_process_1([] { return fork_a_child_with_the_same_id([] { return true; }, 3000); }, 5000))
         GTEST_SKIP() << "cannot enter user and PID namespaces here";
+    // Only the mark page tells such a child apart; without one (a kernel before 4.14, a sandbox
+    // refusing MADV_WIPEONFORK, pages larger than the storage) this is the documented exception.
+    if (detail::copyable_mutex_fork_mark() == nullptr)
+        GTEST_SKIP() << "no fork mark page here";
 
     copyable_mutex<std::mutex> m;
     EXPECT_TRUE(in_a_process_1([&] {

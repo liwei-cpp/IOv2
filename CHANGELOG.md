@@ -135,8 +135,9 @@
   正在 `fork`（包括 `system()`、`popen()`）而偶发崩溃。`copyable_mutex.h` 在模块载入时以
   `pthread_atfork` 登记回调；glibc 卸载模块时注销它们，却不等待正在进行的 `fork`：`fork` 在调用
   每个回调之前释放登记表的锁，已取到插件回调的那次 `fork` 随后执行到已解除映射的代码（SIGSEGV），
-  崩在与插件无关的线程里（glibc 2.36 起，以及带 BZ #24595 回补的 2.34、2.35 稳定分支如此，发行版不一定带；实测 2.31、Ubuntu 22.04 的 2.35 不崩）。受影响的是有自己一份 fork 记录、因而卸得掉的插件：以 `-fvisibility=hidden`
-  或 `-fno-gnu-unique` 编译，或 clang 编、宿主不含 IOv2；g++ 默认编出的插件本来就卸不掉。现在这样的
+  崩在与插件无关的线程里（glibc 2.36 起，以及带 BZ #24595 回补的 2.34、2.35 稳定分支如此，发行版
+  不一定带；实测 2.31、Ubuntu 22.04 的 2.35 不崩）。受影响的是有自己一份 fork 记录、因而卸得掉的
+  插件：以 `-fvisibility=hidden` 或 `-fno-gnu-unique` 编译，或 clang 编、宿主不含 IOv2；g++ 默认编出的插件本来就卸不掉。现在这样的
   模块载入后不可卸载（见「变更」）。`copyable_mutex` 的 fork 标记页也改为 fork 记录里整页对齐的零
   初始化成员，不再另行 `mmap`：记录因此在 x86 上大 4 KiB，在其他架构上大 64 KiB（Linux 在那里的
   最大页），在模块的 `.bss` 里，不用的页不占物理内存。
@@ -995,7 +996,8 @@ have no release line of their own.
   releases the handler table's lock before it calls each handler, and a `fork` that had taken
   the plugin's handler then ran unmapped code (SIGSEGV), in a thread with nothing to do with the
   plugin (so from glibc 2.36 on, and on the 2.34 and 2.35 stable branches with the backport for
-  BZ #24595, which distributions need not carry; 2.31 and Ubuntu 22.04's 2.35 did not crash as tested). Affected was a plugin with a fork record of its own, and so unloadable: built with
+  BZ #24595, which distributions need not carry; 2.31 and Ubuntu 22.04's 2.35 did not crash as
+  tested). Affected was a plugin with a fork record of its own, and so unloadable: built with
   `-fvisibility=hidden` or `-fno-gnu-unique`, or by clang for a host without IOv2; one g++
   builds by default could not be unloaded anyway. Such a module now cannot be unloaded once
   loaded (see "Changed"). The fork mark page `copyable_mutex` uses is also a page-aligned,

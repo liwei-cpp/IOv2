@@ -2201,6 +2201,18 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
        "libstdc++ 上不受影响"，并写明 Linux + libc++ 时 `RTLD_LOCAL` 插件的绕法（`RTLD_GLOBAL` 或主程序链接 `libiov2.so`）。libc++ 在 ELF 上
        默认按地址比较 `type_info`，按 ABI 的取舍，不修。
      - `platform/windows/clocale_backend.h` 中已改名的 `clocale_readable_ctype_name`（`32a71a47`）改为 `clocale_pick_ctype_name`。
+157. **存疑 2、3、4：一处内存序与两条用例的跳过条件**：
+     - 存疑 2：`copyable_mutex_catch_up_fork` 以 relaxed 读 `mark` 指针，改为 acquire。它前面对 `forking` 的 acquire 只与配对的那次 prepare 回调
+       同步；那次回调建页失败、而另一线程的回调同时建成时，指针来自另一线程，按标准可能读到标记的旧值 0，父进程把自己当作子进程。没有复现，
+       x86、ARM 的地址依赖次序下也不会发生；x86 上 acquire 没有代价。子进程回调里那处只有一个线程，不改。
+     - 存疑 3：`AnEarlyChildHandlerTakesALockAnotherThreadHeldWhenTheChildHasItsParentsId` 在没有标记页时跳过（问 `detail::copyable_mutex_fork_mark()`，
+       比照抄探测更准：页大于 storage 也算）。没有标记页正是类说明写明的例外。`LD_PRELOAD` 让 `madvise(MADV_WIPEONFORK)` 失败
+       （`.review/tmp/B/fakemadv.c`）时，此前 19 过 1 败，现在 19 过 1 跳过。
+     - 存疑 4：`AnEarlyChildHandlerThatForksFirstTakesALockAnotherThreadHeld`（条目 147）先在子进程里试"多线程程序的子进程回调里 fork"，超时就跳过。
+       glibc 2.36 以前（及未带 BZ #24595 回补的 2.34、2.35）跑回调时一直持着登记表的锁，回调里 fork 再取即死锁，与 IOv2 无关。探测的 C 版
+       （`.review/tmp/coord/doubts/chf.c`）在 Ubuntu 22.04（2.35-0ubuntu3.18）上为否、Debian bookworm（2.36）与本机（2.44）上为是；用例本身没有
+       在 22.04 上编译跑过（宿主编出的测试程序要更新的 glibc 符号）。探测须在子进程里另起一个线程：单线程时 glibc 不加这把锁。
+     - 本机 gcc-release 与 clang ASan/UBSan 下 `CopyableMutex.*` 20 条通过。
 
 ## 本清单未覆盖的范围
 
@@ -2219,7 +2231,7 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 第九轮各条目，`issues.md` 与 `.review/` 已于 2026-12-16 删除，条目里的 `.review/` 路径只是当时的出处。
 
 第十轮（2026-12-16，基于 `36ca0fa7`，按文件分工，审查员 A–E）新产生的方向放在各段末尾并标「（十）」。确认 6 项，都已修（条目 150–155），
-存疑 9 项已调研、还没有处理，报告在仓库根目录的 `issues.md`，探针在 `.review/`；并入本清单之前不要删除二者。本轮对旧项的推进也写在「（十）」各条里，旧项原文未动，合并报告时再删改。
+存疑 9 项已调研，除存疑 6（待报 LLVM）外都已处理（条目 156、157），报告在仓库根目录的 `issues.md`，探针在 `.review/`；并入本清单之前不要删除二者。本轮对旧项的推进也写在「（十）」各条里，旧项原文未动，合并报告时再删改。
 
 **需真机**
 
@@ -2308,8 +2320,9 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 - （十）条目 152 的交互输入只在 Linux 管道上对照过，真终端、Windows、macOS 未测；"打开后变短的文件"只有探针（`.review/tmp/E/p4b_more.cpp`），没有用例。
 - （十）用户自定义设备与转换器的 `deof()`/`is_eof()` 能否"末尾要读一次才知道"，`device_concepts.h`、`cvt_concepts.h` 都没有写明。条目 152 之后
   提取与 `ignore` 已容得下，直接调用 `is_eof()` 的其它地方（如 `code_cvt`、`newline_cvt` 切换到写）没有查。
-- （十）libstdc++ 的 `std::hash<std::filesystem::path>` 与 `==` 不一致（`"/"` 与 `"//"`）：GCC 主干与旧版本是否相同、上游有没有已有报告，都没有查；
-  `notes/upstream-bugs/` 里还没有这一条。
+- （十）libstdc++ 的 `std::hash<std::filesystem::path>` 与 `==` 不一致（`"/"` 与 `"//"`）：主干仍如此（`fs_path.cc` 的 `hash_value` 逐元素哈希原文，
+  遍历时根目录元素保留 `"//"` 的拼写，`root_directory()` 却给 `"/"`）。上游已有 GCC PR 126730（2026-08-08，UNCONFIRMED），维护者定不评论、
+  不另报；`notes/upstream-bugs/` 里还没有这一条。
 - （十）zh_HK.big5hkscs 的字节 `88 62` 一次解出两个码位，`code_cvt` 交出第一个后报 cvtfailbit（`.review/tmp/E/p7_hkscs.cpp`；裸 `mbrtowc` 第二次返回 0 并写出
   U+0304）。只看到现象，归 `cvt/` 的审查。
 - （十）Linux + libc++ 的共享库模式下，主程序不链接 `libiov2.so` 时，第二个 `RTLD_LOCAL` 插件的 `cout <<` 置坏流。推断是 `type_info` 按地址比较，
