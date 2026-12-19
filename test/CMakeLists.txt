@@ -66,10 +66,10 @@ include(IOv2GoogleTest)
 # tests silently while staying green.
 file(GLOB_RECURSE IOV2_TEST_ALL_SOURCES CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
-# A plugins/ directory holds modules a suite dlopens and a helpers/ directory
-# programs it starts, not tests of their own, and cmake/ holds the main() every
-# suite links.
-list(FILTER IOV2_TEST_ALL_SOURCES EXCLUDE REGEX "/(plugins|helpers)/")
+# A plugins/ directory holds modules a suite dlopens, a libs/ directory shared
+# libraries it links and a helpers/ directory programs it starts, not tests of
+# their own, and cmake/ holds the main() every suite links.
+list(FILTER IOV2_TEST_ALL_SOURCES EXCLUDE REGEX "/(plugins|libs|helpers)/")
 set(IOV2_TEST_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gtest_main.cpp")
 list(REMOVE_ITEM IOV2_TEST_ALL_SOURCES "${IOV2_TEST_MAIN}")
 if(NOT IOV2_TEST_ALL_SOURCES)
@@ -314,6 +314,22 @@ if(NOT WIN32)
       IOV2_TEST_SING_TEMP_PLUGIN="$<TARGET_FILE:test_plugin_sing_temp>"
       ${IOV2_TEST_PLUGIN_DEFS})
 endif()
+
+# A singleton of the user's own whose constructor, registering the exit hook, is in a shared
+# library that keeps its statics to itself: -fvisibility-ms-compat as iov2_export.h advises,
+# and on Windows a DLL, which always does. The suite links it as a user's program would.
+add_library(test_lib_sing_temp_hook SHARED
+    "${CMAKE_CURRENT_SOURCE_DIR}/common/sing_temp_modules/libs/test_lib_sing_temp_hook.cpp")
+target_link_libraries(test_lib_sing_temp_hook PRIVATE iov2_test_subject iov2_test_options)
+target_include_directories(test_lib_sing_temp_hook PRIVATE
+    ${IOV2_TEST_SUBJECT_INCLUDE_DIRS} "${CMAKE_CURRENT_SOURCE_DIR}")
+if(NOT MSVC)
+  target_compile_options(test_lib_sing_temp_hook PRIVATE -fvisibility-ms-compat)
+endif()
+set_target_properties(test_lib_sing_temp_hook PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${IOV2_TEST_BIN_DIR}"
+    LIBRARY_OUTPUT_DIRECTORY "${IOV2_TEST_BIN_DIR}")
+target_link_libraries(test_common_sing_temp_modules PRIVATE test_lib_sing_temp_hook)
 
 list(LENGTH IOV2_TEST_ALL_SOURCES IOV2_TEST_SOURCE_TOTAL)
 list(LENGTH IOV2_TEST_SUITE_DIRS IOV2_TEST_SUITE_COUNT)

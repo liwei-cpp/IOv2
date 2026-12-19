@@ -251,7 +251,7 @@ public:
             const std::size_t before = sing_temp::s_init_count.fetch_add(1);
             if (sing_temp::s_instance != nullptr)
             {
-                if (before == 0 && sing_temp::s_exit_hook == nullptr)
+                if (before == 0 && sing_temp::registered_hook() == nullptr)
                     std::abort();
                 return;
             }
@@ -275,9 +275,9 @@ public:
             // destroyed.
             if (sing_temp::s_init_count.fetch_sub(1) != 1)
                 return;
-            if (sing_temp::s_exit_hook != nullptr) {
+            if (const exit_hook h = sing_temp::registered_hook(); h != nullptr) {
                 if (!sing_temp::s_hook_ran.exchange(true))
-                    sing_temp::s_exit_hook(sing_temp::s_instance);
+                    h(sing_temp::s_instance);
             } else {
                 sing_temp::s_instance->~T();
                 sing_temp::s_instance = nullptr;
@@ -324,7 +324,8 @@ private:
      * @brief 登记退出钩子；不给（默认的 `nullptr`）时不登记，init 对象析构时析构单例。
      *
      * 由派生类的构造函数在其初始化列表里调用；派生类的构造发生在 init 对象的构造函数
-     * 内部，因此钩子一定先于 init 对象的析构登记完毕。
+     * 内部，因此钩子一定先于 init 对象的析构登记完毕。钩子存在单例里（`m_exit_hook`），
+     * 派生类的构造函数可以在类外定义、编进另一个模块（共享库）。
      *
      * @param hook 退出钩子，见 `exit_hook`；`nullptr` 表示不登记。
      * @endif
@@ -335,15 +336,16 @@ private:
      *
      * Called from the derived class's constructor in its initializer list; the derived
      * class is constructed inside the init object's constructor, so the hook is always
-     * registered before the init object is destroyed.
+     * registered before the init object is destroyed. The hook is kept in the singleton
+     * (`m_exit_hook`), so the derived class's constructor may be defined out of the class
+     * and compiled into another module (a shared library).
      *
      * @param hook The exit hook, see `exit_hook`; `nullptr` registers none.
      * @endif
      */
     explicit sing_temp(exit_hook hook = nullptr) noexcept
-    {
-        s_exit_hook = hook;
-    }
+        : m_exit_hook(hook)
+    {}
 
     ~sing_temp() = default;
 
@@ -358,18 +360,33 @@ private:
      * @lang{ZH}
      * @brief 已登记的退出钩子；nullptr 表示未登记。
      *
-     * 常量初始化的平凡对象，无动态初始化、不登记 atexit；由 `sing_temp(exit_hook)`
-     * 写入、`init::~init()` 读取。
+     * 存在单例里，不是静态量：写它的 `sing_temp(exit_hook)` 随派生类的构造函数编进那个
+     * 构造函数所在的模块，读它的 init 编进构造 init 的模块。静态量每模块一份时（ELF 上以
+     * `-fvisibility-ms-compat` 或 hidden 编译，或 `RTLD_LOCAL` 载入的插件；Windows 的每个
+     * DLL），二者不是同一个变量，构造函数在共享库里类外定义的单例就被当作没有钩子而析构。
+     * 经 `s_instance` 读，两边看到的是同一个对象。
      * @endif
      *
      * @lang{EN}
      * @brief The registered exit hook; nullptr when none is registered.
      *
-     * A constant-initialized trivial object: no dynamic initialization, no atexit
-     * registration; written by `sing_temp(exit_hook)`, read by `init::~init()`.
+     * Kept in the singleton, not in a static: `sing_temp(exit_hook)`, which writes it, is
+     * compiled along with the derived class's constructor into that constructor's module,
+     * and the init that reads it into the module constructing the init. Where each module has
+     * statics of its own (on ELF built with `-fvisibility-ms-compat` or hidden, or a plugin
+     * loaded with `RTLD_LOCAL`; every DLL on Windows), the two were different variables, and a
+     * singleton whose constructor was defined out of the class in a shared library was taken
+     * for one with no hook and destroyed. Read through `s_instance`, both see the one object.
      * @endif
      */
-    inline static exit_hook s_exit_hook = nullptr;
+    exit_hook m_exit_hook;
+
+    // The singleton's hook. Also read inside ~T(), where T's destruction has not completed
+    // and the conversion to this base is still allowed ([class.cdtor]).
+    [[nodiscard]] static exit_hook registered_hook() noexcept
+    {
+        return static_cast<const sing_temp&>(*s_instance).m_exit_hook;
+    }
 
     /**
      * @lang{ZH}
@@ -403,7 +420,8 @@ private:
      * 常量初始化，任何 init 运行之前即已就绪；原子的，因为 main 之后 init 可能在任意线程上
      * 来去。
      *
-     * 每个 `T` 的状态——单例指针、退出钩子、计数、`s_hook_ran`、存储——全是静态数据成员，
+     * 每个 `T` 的状态——单例指针、计数、`s_hook_ran`、存储——全是静态数据成员（退出钩子在
+     * 单例里），
      * 链接时按同一套规则解析：要么全进程一份，要么每个模块一份。函数内静态量的可见性跟着
      * 所在的内联函数走，`-fvisibility-inlines-hidden`（Xcode 的默认设置）下每个模块各一份，
      * 静态数据成员却不受它影响；两者混用时，主程序与插件共用单例指针而各有计数，插件里最后
@@ -416,8 +434,9 @@ private:
      * Constant-initialized, so it is ready before any init runs; atomic, since an init may
      * come and go on any thread after main.
      *
-     * Every piece of state a `T` has -- the singleton pointer, the exit hook, the count,
-     * `s_hook_ran`, the storage -- is a static data member, so the linker resolves them all
+     * Every piece of state a `T` has -- the singleton pointer, the count, `s_hook_ran`, the
+     * storage -- is a static data member (the exit hook is in the singleton), so the linker
+     * resolves them all
      * by the same rules: one per process, or one per module. A function-local static goes by
      * the visibility of its inline function, one per module under `-fvisibility-inlines-hidden`
      * (Xcode's default), while a static data member is untouched by that switch; with the two
