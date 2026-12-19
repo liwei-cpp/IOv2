@@ -2123,8 +2123,9 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 
 ## 第十轮（2026-12-16，基于 `36ca0fa7`）：`common/`
 
-范围：`include/IOv2/common/` 全部头文件、它们的 `platform/` 后端，以及库内使用者是否满足它们的前提；按文件分工，审查员 A–E。确认 6 项，
-这里只记已修的六项（报告里的问题 1–6），9 项存疑还在 `issues.md`，处理后再并入。
+范围：`include/IOv2/common/` 全部头文件、它们的 `platform/` 后端，以及库内使用者是否满足它们的前提；按文件分工，审查员 A–E。确认 6 项
+（报告里的问题 1–6，条目 150–155），都已修；存疑 9 项，处理见「存疑项的处理」（条目 156–158）。没有一项存疑是 IOv2 代码里实际会触发的 bug。
+报告与探针已于 2026-12-19 并入本轮各条目与「本清单未覆盖的范围」，条目里的 `.review/` 路径只是当时的出处。
 
 ### 已修复
 
@@ -2132,6 +2133,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
      一个 `lconv`，线程 locale 隔离不了；`ori_facet_buf` 在锁外构造 conf，取错的数据还会留在缓存里。glibc 上改为经 `nl_langinfo` 读，它直接
      返回线程 locale 数据里的指针；`'\377'` 转 `CHAR_MAX`、以 `\177` 或 `\377` 开头的 grouping 视为空，与 `localeconv()` 一致。用例
      `NumericChar.ReadingThePunctuationLeavesTheSharedLconvAlone`、`MonetaryChar.ReadingTheDataLeavesTheSharedLconvAlone`，旧头文件上失败。
+     - 修前：`.review/tmp/C/p1_lconv.cpp` 80000 次中 22 次读到别的 locale 的标点；只用公开 `locale<char>` 的 `p2_lconv_pub.cpp` 285440 次错 10 次；
+       目录形式的 locale（`p3_lconv_uaf.cpp`）g++ + ASan 两次都 `SEGV`，栈顶 `__strlen_avx2`。
      - 本机 892 个 locale 逐字段与 `localeconv()` 比对，`bad=0`；并发探针 g++、clang++ 各 3 次，每次 80000 例，`bad=0`；ASan/UBSan 下无报告。
      - macOS 与 Windows 不受影响，真机核实：两个线程拿到的是不同的缓冲区，Windows `/MT`、`/MD` 各模式 24000 次 0 错（运行 49942971998）。
 151. **macOS 的 `newlocale()` 不是线程安全的，并发构造 locale 时进程崩溃**（问题 6，修条目 150 时查到）：Apple 的 `__monetary_load_locale`、
@@ -2141,7 +2144,10 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
      - `numeric` 原来每读写一个浮点值就构造一次 `"C"`，改为各线程共用一个永不析构的 `detail::c_clocale()`，浮点读写不再调用 `newlocale`。
        切换加一次 `strtod`，Linux 由 287 ns 降到 210 ns，Wine `/MT` 由约 162 µs 降到 2.2 µs。`numeric_conf` 构造时先建好它，避免首次构造与
        别的线程的 `fork()` 重叠而使子进程卡在静态量的守卫上。用例 `ClocaleWrapper.TheSharedCLocaleIsOneObject`。
-     - 真机（探针分支 `probe/r10-realmachine`，macOS arm64 与 Intel，8 线程）：修前 5/5 崩溃（运行 49943829078）；修后每台 30 次、每次 80000 例，
+     - 修前真机（运行 49943829078，8 线程、每线程 10000 次，arm64 与 Intel 各 5 次）：不含 IOv2 的 `newlocale`+`freelocale` 5/5 与 5/5 崩溃，
+       所有线程同一个 locale 时 3/5 与 1/5，单线程、只给 `newlocale` 加锁的对照 0/3。ASan 报 heap-use-after-free，读在
+       `__monetary_load_locale`、`__numeric_load_locale` 的 `strcmp`；Apple Libc 源码 `lmonetary.c:108–112`、`:168–170`，`lnumeric.c:72–76`、`:103–105`。
+     - 修后真机（探针分支 `probe/r10-realmachine`，macOS arm64 与 Intel，8 线程）：每台 30 次、每次 80000 例，
        单模块与共享库各半，0 崩溃、0 错值，ASan/UBSan 无报告，同机不加锁直接调 `newlocale` 的对照仍崩溃（运行 49945874279）。
      - 残留：程序别处直接调 `newlocale`、`setlocale` 或构造有名字的 `std::locale`，仍会与 IOv2 竞争，IOv2 管不到，已写进 `clocale_wrapper`
        的文档。尚未报 Apple。
@@ -2167,6 +2173,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
      `IoObjectsChar.AForkedChildThatCallsExitEndsNormally`（此前的 fork 用例子进程都以 `exec` 或 `_exit` 结束）。
      - 本机以 libc++ 23 模拟（`.review/tmp/B/cxxapple`，`_LIBCPP_HAS_TRIVIAL_MUTEX_DESTRUCTION` 改为 0）：共享库模式 `b1_modes.cpp` 修前 `child signal 6`、
        修后 `child exit 0`；header-only 的 `b1_early.cpp` 修前 `LOST: mutex lock failed`、修后正常。真机由 PR 的 CI（macos-clang 的两种模式）跑新用例。
+     - 修前真机（2026-12-16，运行 49942971998、49943829078）：macOS 26.7.3 arm64 与 15.8.3 Intel 上共享库模式都是 `child signal 6`
+       （`mutex lock failed: Invalid argument`），header-only 正常；header-only 的变体 `b1_early.cpp` 两台都报 `LOST: mutex lock failed`。
 154. **Windows：静态析构里构造 wrapper 时用到已析构的 `thread_local` 缓存**（问题 5，v1.0.1 起）：`clocale_can_put_back` 每线程缓存几个答案，放在
      `thread_local std::vector` 里；主线程的 `thread_local` 先于静态对象析构，per-thread 模式的主线程在静态析构里构造 `clocale_wrapper`（或经宽字符
      转换）就对已析构的 `vector` 查找、`push_back`。改为另设一个平凡析构的 `thread_local` 标志，由持有 `vector` 的小结构在析构时置位；见标志已置
@@ -2174,6 +2182,7 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
      `test_clocale_wrapper_exit.cpp`：那里的 `<windows.h>` 与 `support/test_child.h` 的声明冲突）。
      - `clocale_user` 不经过这个缓存，只用守卫的写法触发不了；审查时的复现经宽字符转换，等价于构造 wrapper。
      - Wine + clang-cl `/MTd`：用例修前子进程异常退出、修后通过；`w_tls4.cpp` 修前 per-thread 模式丢了析构里的输出，修后打出 `logged: hello bye`。
+       审查时修前的 per-thread 模式退出码 9，`w_tls7.cpp` 的断言为 `vector(116) : cannot seek invalidated vector iterator`。
        cl.exe 与真机由 PR 的 CI（windows-msvc-debug，`/MDd`）跑。
 155. **单例的构造函数在共享库里时，它登记的退出钩子丢失，单例退出时被析构**（问题 4，v1.0.0 起）：`sing_temp(exit_hook)` 写静态量 `s_exit_hook`，
      这段代码随派生类的构造函数编进库；`init` 内联在构造它的模块里，读的是该模块自己那份。静态量每模块一份时（ELF 上以 `-fvisibility-ms-compat`
@@ -2192,9 +2201,19 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 156. **注释与事实不符，只改文档**（存疑 1、3、5、7、8、9 的文档部分）：
      - `metafunctions.h` 的 `unordered_key`、`locale/ori_facet_buf.h` 的 `msg_key` 哈希：libstdc++ 上 `path("/") == path("//")` 为真、哈希不同
        （GCC 16.2.1 实测，主干 `fs_path.cc` 的 `hash_value` 仍按分量原文哈希），写明本概念不查这一点；`msg_key` 至多把同一目录缓存两份。
-       上游尚未报告。
+       只有纯斜杠的根目录如此：`/a`↔`//a`、`a/`↔`a//`、`a/b`↔`a//b` 哈希一致；libc++、MSVC STL 没有。原因（读码推断）：`path::compare` 按
+       [LWG 2936](https://cplusplus.github.io/LWG/issue2936) 只比 `has_root_directory()`，`hash_value` 却哈希根目录分量的原文；GCC 12 起 `std::hash<path>`
+       转调 `hash_value`（LWG 3657），同样受影响。
+     - 上游已有报告：GCC [PR 126730](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=126730)（2026-08-08，UNCONFIRMED，未指派，例子正是 `"/"`、`"//"`），
+       经 gcc-bugs 邮件存档查到（bugzilla 拦截自动访问），此后没有回复或补丁。维护者定（2026-12-19）：不评论、不另报。没有记入
+       `notes/upstream-bugs/`：那里只收 IOv2 报的。
+     - 维护者定不改代码：库里以 `path` 为键的只有 `ori_facet_buf.h` 的 `lru_cache<detail::msg_key, …, 256>`，容量 ≤ 65536 时开头即预留桶、
+       不重新分桶，走不到下面的释放后使用。`lru_cache` 是通用工具，不为 `path` 另写哈希或加哈希模板参数。
+       - 机制（只有大容量才出事）：两个相等的键哈希不同，`put` 时落在不同桶，表里存两项；容量 > 65536 时扩容重新分桶，两项可能落进同一个桶
+         （libstdc++ 对 `path` 不缓存哈希值，桶内只按 `==` 找），驱逐其一时 `find` 找到另一项而删错，留下的映射项指向已释放的链表节点，之后
+         `get` 即释放后使用。审查时 `lru_cache<path, int, 65537>` 跑出了 heap-use-after-free（`lru_cache.h:236`），容量 65536 时干净。
      - `copyable_mutex.h` 类说明的"只有一种例外"：条件由"内核早于 4.14"改为"没有 fork 标记页"（另含沙箱拒绝 `MADV_WIPEONFORK`、页大于
-       storage）。用例 `AnEarlyChildHandlerTakesALockAnotherThreadHeldWhenTheChildHasItsParentsId` 在没有标记页时失败而不是跳过，属测试，未改。
+       storage）。用例 `AnEarlyChildHandlerTakesALockAnotherThreadHeldWhenTheChildHasItsParentsId` 在没有标记页时失败而不是跳过，属测试，这里未改（条目 157 改为跳过）。
      - `platform/posix/fork_backend.h` 与 CHANGELOG 中英文：`dlclose` 不等待进行中的 fork，除 2.36 起外还有带 BZ #24595 回补（主干
        `52a103e2`，2.34 分支 `ff450cdb`、2.35 分支 `6abb4002`）的稳定分支；Ubuntu 22.04 的 2.35 没带（细化条目 123）。
      - `iov2_export.h`：漏宏自检的漏报加上 `-fvisibility-ms-compat`（漏宏插件 0 行，与 hidden 相同；默认可见性 15 行）；"Linux 上不受影响"改为
@@ -2213,6 +2232,42 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
        （`.review/tmp/coord/doubts/chf.c`）在 Ubuntu 22.04（2.35-0ubuntu3.18）上为否、Debian bookworm（2.36）与本机（2.44）上为是；用例本身没有
        在 22.04 上编译跑过（宿主编出的测试程序要更新的 glibc 符号）。探测须在子进程里另起一个线程：单线程时 glibc 不加这把锁。
      - 本机 gcc-release 与 clang ASan/UBSan 下 `CopyableMutex.*` 20 条通过。
+     - PR #651（`9f44c9f4`）是条目 156，PR #652（`a7781b05`）是本条，都已于 2026-12-19 合并。
+158. **clang-cl 把同一翻译单元的静态对象排在它前面定义的 inline 变量之前初始化，工具链缺陷，IOv2 不改**（存疑 6）：违反
+     [basic.start.dynamic]/3。对用户的后果：header-only 模式下用 clang-cl 编译，命名空间作用域的静态对象在构造函数里用 `IOv2::cout` 等标准流，
+     流依赖的 inline 单例（如 `ori_facet_buf.h` 的 `s_ori_facet_buf`）还没构造，`main` 之前崩溃（审查时 `.review/tmp/C/w_tls3.cpp`，页错误，rc=5）。
+     不含 IOv2 的程序（`.review/tmp/coord/doubts/wo2.cpp`）以 `clang-cl /std:c++17` 编译，先打印 `static B, a.v=0 ra=0000000000000000`，后打印
+     `inline A`；应当反过来，且 `a.v=7`：
+     ```cpp
+     extern "C" int puts(const char*); extern "C" int printf(const char*, ...);
+     struct A { int v; A() : v(7) { puts("inline A"); } };
+     inline A a;
+     inline A& ra = *new A(a);
+     struct B { B() { printf("static B, a.v=%d ra=%p\n", a.v, (void*)&ra); } };
+     static B b;
+     int main() { puts("main"); }
+     ```
+     - 原因：clang 的 `llvm.global_ctors` 次序正确（`a`、`ra`、本文件的 `_GLOBAL__sub_I`），写成 COFF 时，`a`、`ra` 的初始化指针放在与各自 `.bss`
+       associative 的 COMDAT `.CRT$XCU` 段里，编号（`llvm-readobj` 的 23、24）大于本文件那个普通 `.CRT$XCU` 段（14）；链接器按段号拼接同名段，
+       CRT 于是先跑 `b`。上游 PR [llvm#229174](https://github.com/llvm/llvm-project/pull/229174)（"[MC][COFF] Number sections in creation order"，
+       2026-10-05，open，未审）指出编号在 `llvm/lib/MC/WinCOFFObjectWriter.cpp` 的 `assignSectionNumbers`：为避免 link.exe 不认的前向引用，先编
+       所有非 associative 段、再编 associative 段，打乱了同名段的次序。所以是 LLVM 的 COFF 写出，不是 clang 前端，也不是 lld。
+     - 真机（2026-12-19，探针分支 `probe/r10-init-order`，运行 50547022418，windows-latest，cl 19.52.37032、link 14.52.37032）：cl 编的目标文件
+       交给 link.exe 或 lld-link 都对；clang-cl 20.1.8、22.1.8 编的交给二者都错，驱动默认（link.exe）与 `-fuse-ld=lld` 也错。本机 clang 23.1.6
+       + lld-link + Wine 同样错，`/O2` 也是。CI 的 windows-clang-cl 只设 `CC/CXX=clang-cl`，CMake 4.5.0 选的链接器是 lld-link。探针分支已删，运行保留。
+     - 上游已有报告 [llvm#233752](https://github.com/llvm/llvm-project/issues/233752)（2026-10-20，open，clang:codegen），与此相同，另说跨翻译单元
+       也会发生（本轮未测）。2026-12-19 在其下评论，补了 20.1.8、22.1.8 真机、类类型的 inline 变量与上表，并链接 #229174。没有另开报告，
+       也没有记入 `notes/upstream-bugs/`。#229122 是另一个 PR（修 #110975：MS ABI 下类内 inline 静态成员在 IR 的 `global_ctors` 里就排错），与本条无关。
+     - IOv2 不规避：标准保证的次序，库内无从补救；用户可把这类对象改为函数内的局部静态量。
+
+### 与旧条目的出入
+
+- 第二轮「未覆盖」的"库内已无此触发路径"（数值等提取遇 `eof_error`）不成立，见条目 152。
+- 条目 105 的"条目 39 的分家已不存在"只对单个模块内的符号绑定成立；静态量每模块一份时仍会分家，见条目 155。
+- 条目 131 把 `std::filesystem::path` 列为合格的键：libstdc++ 上 `"/"` 与 `"//"` 相等而哈希不同，语义不成立，见条目 156。
+- 条目 110、123 的"glibc 2.36 起"不全，还有带回补的 2.34、2.35 稳定分支，见条目 156；条目 147 所说的例外，条件应为"没有标记页"而不是
+  "内核早于 4.14"，见条目 156、157。
+- 「本清单未覆盖的范围」（七）把哨兵比较 16 个 CASE 的三种 CRT 都列为未跑，条目 135 其实已用 clang-cl 跑过，只剩 cl.exe；已在该项改正。
 
 ## 本清单未覆盖的范围
 
@@ -2230,8 +2285,9 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 第九轮（2026-12-15，基于 `31c47b36`，按视角分工，R1–R4）新产生的方向标「（九）」。报告与探针都已并入
 第九轮各条目，`issues.md` 与 `.review/` 已于 2026-12-16 删除，条目里的 `.review/` 路径只是当时的出处。
 
-第十轮（2026-12-16，基于 `36ca0fa7`，按文件分工，审查员 A–E）新产生的方向放在各段末尾并标「（十）」。确认 6 项，都已修（条目 150–155），
-存疑 9 项已调研，除存疑 6（待报 LLVM）外都已处理（条目 156、157），报告在仓库根目录的 `issues.md`，探针在 `.review/`；并入本清单之前不要删除二者。本轮对旧项的推进也写在「（十）」各条里，旧项原文未动，合并报告时再删改。
+第十轮（2026-12-16，基于 `36ca0fa7`，按文件分工，审查员 A–E）新产生的方向放在各段末尾并标「（十）」；本轮对旧项的推进已并入各旧项，
+了结的已删去。确认 6 项都已修（条目 150–155），存疑 9 项都已处理（条目 156–158）。报告与探针已并入第十轮各条目，`issues.md` 与 `.review/`
+已于 2026-12-19 删除，条目里的 `.review/` 路径只是当时的出处。
 
 **需真机**
 
@@ -2261,7 +2317,8 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 - （七）条目 116 的第四个候选（缩写）在真机上的覆盖面：统计缩写为通用 `ZZZ`、或缩写解析到中性名的 locale 有多少（Wine 1184 个里有 5 个
   非 ANSI 代码页因此被拒）。数量多时可考虑再加"语言缩写 + 英文国家名"等写法，属设计取舍，先看数据。
 - （七）cl.exe 前端与 `/MD` 未跑的几组单文件探针（都在 Wine 下以 clang-cl 跑过），可与上面各项同批：
-  - `stamp_input_iterator` 的哨兵比较 16 个 CASE（`3ca68bca`）：`/MT`、`/MD`、`/MTd` 各一次；`W == optional<W>` 在各编译器上本就分歧，只记录不判。
+  - `stamp_input_iterator` 的哨兵比较 16 个 CASE（`3ca68bca`）：clang-cl 的 `/MT`、`/MD`、`/MTd` 已跑（条目 135；第十轮重写为单文件
+    `.review/tmp/E/p1_sent.cpp` 又跑一遍，各 97/97），只剩 cl.exe；`W == optional<W>` 在各编译器上本就分歧，只记录不判。
   - 条目 106–108 与存疑 M-S1 的单文件版（不依赖 googletest）。M-S2 与 `prefix_tree` 的可抛键注入随条目 123 失效：这样的键已不满足
     `unordered_key`。
 - （七）条目 95、110 的 arm64 补充：aarch64 上 GNU ld、gold 与 g++ 在 PIE 下是否产生 COPY 重定位（第七轮只用 clang + lld 交叉链接看过：
@@ -2271,13 +2328,11 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 - （八）条目 130 以 errno 判别分配失败，所依据的 UCRT 行为已在 windows-2022、windows-2025 的 `/MT`、`/MD` 上实测，runner 的用户区域都是
   en-US（新套件另在用户缺省 quc-Latn-GT 下跑过）。其它用户缺省、自定义 locale，以及 Windows 10/11 客户端未测；`UcrtErrno.*` 可原样复用。
 - （八）第八轮 B 的 `p2_inject.cpp`（lru_cache 逐点注入，不依赖 googletest）可与上面 cl.exe 各项同批（`p1b_min.cpp` 在条目 131 之后已编译不过）：
-  cl `/MT`、`/MD`，以及 `p2_inject.cpp` 的 `/MTd`（本机也未跑）。
-- （十）条目 153 的 header-only 变体（比 fork 记录更早构造的静态对象析构时加锁）没有用例，只在 libc++ 模拟里以 `.review/tmp/B/b1_early.cpp` 跑过；
-  真 macOS 上未跑。
-- （十）clang-cl + lld-link 把同一翻译单元的静态对象排在 inline 变量之前初始化，命名空间作用域的静态流在 `main` 之前崩溃（不含 IOv2 的
-  `.review/tmp/C/w_order.cpp` 同样）。cl.exe 加 MSVC 的 link 与真机是否如此未测；若也如此，就不只是工具链问题。
-- （十）上面（七）（八）两项里 cl.exe 之外的部分已做：哨兵比较与 `p2_inject.cpp` 以 clang-cl 的 `/MT`、`/MD`、`/MTd` 都跑过（重写的单文件在 `.review/tmp/E/p1_sent.cpp`、
-  `.review/tmp/A/p2_inject.cpp`），只剩 cl.exe。
+  只剩 cl `/MT`、`/MD`、`/MTd`。clang-cl 的三种 CRT 第十轮已跑（`.review/tmp/A/p2_inject.cpp`，`/MT`、`/MD` 各 1342 点、`/MTd` 1052 点，`bad=0`）。
+- （十）条目 153 的 header-only 变体（比 fork 记录更早构造的静态对象析构时加锁）没有用例。`.review/tmp/B/b1_early.cpp` 修前在两台真 macOS 上
+  都复现，修后只在 libc++ 模拟里跑过，真 macOS 上未跑。
+- （十）条目 158 的上游修复 llvm#229174 合并后，用新版 clang-cl 复跑条目 158 里的程序（本机 xwin + Wine 即可），并看 #233752
+  是否随之关闭。跨翻译单元的情形（#233752 所说）本轮未测。
 
 **本机可做、未做**
 
@@ -2290,15 +2345,15 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   cmake --build build-libcxx --target test_common test_common_fork_unload
   ctest --test-dir build-libcxx -L common --output-on-failure
   ```
-- （六）K-1（条目 110，已改为钉住）：glibc 上游对"atfork 回调执行期间 `dlclose` 不等待"的修复提交号未读到（回补情况见下面（七）一项）。
-  第七轮已在容器里测 2.31、2.35、2.36（条目 129）。"接受 `MADV_WIPEONFORK` 却不清零"的沙箱仍未找到实例（gVisor 主干返回 EINVAL，Firecracker、Kata、WSL1 未查）。
+- （六）K-1（条目 110，已改为钉住）：glibc 上游对"atfork 回调执行期间 `dlclose` 不等待"的修复是主干 `52a103e2`（2.36；BZ #24595、#27054），
+  第十轮经 GitHub 镜像 `bminor/glibc` 查到，回补见下面（七）一项。第七轮已在容器里测 2.31、2.35、2.36（条目 129）。"接受 `MADV_WIPEONFORK` 却不清零"的沙箱仍未找到实例（gVisor 主干返回 EINVAL，Firecracker、Kata、WSL1 未查）。
 - （六）条目 113 的已知限制，属设计取舍，未做：per-thread 线程第一次遇到某个 locale 要起线程，持有加载器锁时会死锁（无公开 API 可检测，
   只写进文档）。
 - （七）上面 libc++ 作业的命令有两处错：`cmake -S .` 配出的是库工程、没有测试目标，应为 `-S test`；「方法提示」里的 libc++ 封装整树构建时
   撞上 `-Werror`，要加 `-Wno-unused-command-line-argument`。第七轮 Q 照改后的做法在本机整树构建，`ctest -L common` 4/4 通过。
-- （七）glibc 2.34、2.35 稳定分支对 BZ#27054 一类修复（fork 执行回调时不再持有登记表的锁）的回补：ubuntu 22.04 的 2.35 实测无窗口，
-  其它发行版未查。具体上游提交号未读到（sourceware 拒绝自动抓取）。条目 110 的注释原把"不等待进行中的 fork"写成 glibc 的一般行为，
-  条目 123 已在 `pin_image_of` 的说明与 CHANGELOG 里改为"2.36 起；实测 2.31、2.35 不崩"；查到回补情况后按发行版细化。
+- （七）glibc 2.34、2.35 稳定分支对 BZ#27054 一类修复（fork 执行回调时不再持有登记表的锁）的回补：第十轮查到，`52a103e2` 回补进
+  `release/2.34/master`（`ff450cdb`）、`release/2.35/master`（`6abb4002`），不在 2.34、2.35 正式发布里，也不在 2.31 分支；Ubuntu 22.04 的
+  2.35 没带，这就是它"实测不崩"的原因。注释与 CHANGELOG 已按此细化（条目 156）。还没查的只有其它发行版是否带了回补。
 - （七）未做、只记录：`-ffast-math`（`-ffinite-math-only`）下 `lru_cache` 的 `!(key == key)` 会被折叠为假，NaN 键不再被挡住（调用方违约，
   不在四类内）；`sing_temp` 在 Windows DLL + header-only 多模块下的行为（`iov2_export.h` 的 @warning 已把它排除在契约外）。
 - （七）Wine 自带的 builtin `ucrtbase.dll`（`/MD`）有 LC_ALL 读回名簿记错误与 EBCDIC 乱码，`ALongCompositeNameBuilds`、
@@ -2320,19 +2375,12 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 - （十）条目 152 的交互输入只在 Linux 管道上对照过，真终端、Windows、macOS 未测；"打开后变短的文件"只有探针（`.review/tmp/E/p4b_more.cpp`），没有用例。
 - （十）用户自定义设备与转换器的 `deof()`/`is_eof()` 能否"末尾要读一次才知道"，`device_concepts.h`、`cvt_concepts.h` 都没有写明。条目 152 之后
   提取与 `ignore` 已容得下，直接调用 `is_eof()` 的其它地方（如 `code_cvt`、`newline_cvt` 切换到写）没有查。
-- （十）libstdc++ 的 `std::hash<std::filesystem::path>` 与 `==` 不一致（`"/"` 与 `"//"`）：主干仍如此（`fs_path.cc` 的 `hash_value` 逐元素哈希原文，
-  遍历时根目录元素保留 `"//"` 的拼写，`root_directory()` 却给 `"/"`）。上游已有 GCC PR 126730（2026-08-08，UNCONFIRMED），维护者定不评论、
-  不另报；`notes/upstream-bugs/` 里还没有这一条。
 - （十）zh_HK.big5hkscs 的字节 `88 62` 一次解出两个码位，`code_cvt` 交出第一个后报 cvtfailbit（`.review/tmp/E/p7_hkscs.cpp`；裸 `mbrtowc` 第二次返回 0 并写出
   U+0304）。只看到现象，归 `cvt/` 的审查。
-- （十）Linux + libc++ 的共享库模式下，主程序不链接 `libiov2.so` 时，第二个 `RTLD_LOCAL` 插件的 `cout <<` 置坏流。推断是 `type_info` 按地址比较，
-  没有定位到比较点；是否支持这种组合待维护者定。
 - （十）clocale 三点及以上的分配失败已抽样（`/MT` 16685 次、`/MD` 5363 次，`bad=0`），没有穷举；帮手线程里的只抽样 110 组。
 - （十）流级提取的逐位置扫描（`.review/tmp/E/p3_stream.cpp`）没有在 libc++、MSVC STL 上跑；带消毒器的只跑了时间 3 个 locale、数值与货币 1 个。
 - （十）`copyable_mutex` 的内存序只有读码论证，本机只有 x86：可用 GenMC、herd7 一类的工具做模型检查，或在 arm64 上跑 `.review/tmp/B/stress.cpp`。
 - （十）支持下限 GCC 15、Clang 19 本机没有，第十轮全部在 g++ 16.2、clang++ 23.1 上跑；可用容器补。
-- （十）glibc 的回补已查到：主干 `52a103e2`（2.36），回补 2.34 分支 `ff450cdb`、2.35 分支 `6abb4002`；Ubuntu 22.04 的 2.35 没有带它，其它发行版是否跟随未查。
-  注释与 CHANGELOG 已按此改（条目 156）。
 
 **方法提示**
 
