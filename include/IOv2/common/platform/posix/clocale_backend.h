@@ -97,11 +97,20 @@ inline copyable_mutex<std::mutex>& clocale_load_mutex()
 // before it reads any name but a null one, and fails with ENAMETOOLONG for a PATH_LOCALE of 980
 // bytes or more, "C" included; a null name gives the C locale without looking. It loads no
 // data either, so only other names take clocale_load_mutex().
+//
+// "C" and "POSIX" still build the lock, without taking it. The lock is a function-local static,
+// and a fork() by another thread while it is first built leaves its guard taken in the child,
+// where the next named locale would wait forever. c_clocale() builds "C" at program start, as
+// the standard streams' locales are constructed, when there usually are no other threads yet:
+// the lock is built then even where no named locale is (no LANG, say).
 inline clocale_handle clocale_create(const char* name)
 {
 #if defined(__APPLE__)
     if (std::strcmp(name, "C") == 0 || std::strcmp(name, "POSIX") == 0)
+    {
+        (void)clocale_load_mutex();
         return newlocale(LC_ALL_MASK, nullptr, nullptr);
+    }
 
     const std::lock_guard guard(clocale_load_mutex());
     locale_t loc = newlocale(LC_ALL_MASK, name, nullptr);
