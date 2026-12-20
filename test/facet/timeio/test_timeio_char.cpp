@@ -37,6 +37,7 @@
 
 #include <chrono>
 #include <clocale>
+#include <concepts>
 #include <cstddef>
 #include <ctime>
 #include <iterator>
@@ -48,6 +49,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 using namespace IOv2;
@@ -1130,6 +1132,43 @@ namespace
     };
     static_assert(steppable_back<step_back_iter>);
     static_assert(!std::bidirectional_iterator<step_back_iter>);
+
+    // As step_back_iter, but move-only: steppable_back admits it, as prefix_tree::max_match
+    // works with it, while timeio::get copies the iterator and so must not take it.
+    struct move_only_step_back_iter
+    {
+        using value_type       = char;
+        using difference_type  = std::ptrdiff_t;
+        using iterator_concept = std::input_iterator_tag;
+
+        const char* p   = nullptr;
+        const char* end = nullptr;
+
+        move_only_step_back_iter(const char* b, const char* e) : p(b), end(e) {}
+        move_only_step_back_iter(move_only_step_back_iter&&) = default;
+        move_only_step_back_iter& operator=(move_only_step_back_iter&&) = default;
+
+        char operator*() const { return *p; }
+        move_only_step_back_iter& operator++() { ++p; return *this; }
+        void operator++(int) { ++p; }
+        move_only_step_back_iter& operator--() { --p; return *this; }
+
+        // A member, not a hidden friend: it is never called, only named by the concepts
+        // below, and clang reports a friend never called (-Wunneeded-internal-declaration).
+        bool operator==(std::default_sentinel_t) const { return p == end; }
+    };
+    static_assert(steppable_back<move_only_step_back_iter>);
+    static_assert(!std::copyable<move_only_step_back_iter>);
+
+    template <typename TIter>
+    concept timeio_get_takes =
+        requires (const timeio<char>& f, TIter it, time_parse_context<char>& ctx) {
+            f.get(std::move(it), std::default_sentinel, ctx, "%Y");
+        };
+
+    // Refused by the constraint rather than chosen and failing in the body.
+    static_assert(!timeio_get_takes<move_only_step_back_iter>);
+    static_assert(timeio_get_takes<step_back_iter>);
 
     // A random access iterator written in the C++17 style: the four relational operators and
     // no <=>.
