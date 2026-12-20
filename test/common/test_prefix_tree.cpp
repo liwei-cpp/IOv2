@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -42,6 +43,30 @@ namespace
         bool operator==(const no_address_value& o) const { return val == o.val; }
         const no_address_value* operator&() const { return nullptr; }
     };
+
+    // add and max_match copy-assign the value, so the class takes only a copyable one: a
+    // value it could do nothing with is refused where the tree is named, not deep in add.
+    template <typename TValue>
+    concept tree_of = requires { typename IOv2::prefix_tree<char, TValue>; };
+
+    struct move_only_value
+    {
+        std::unique_ptr<int> p;
+        bool operator==(const move_only_value&) const = default;
+    };
+
+    struct const_member_value
+    {
+        const int v;
+        bool operator==(const const_member_value&) const = default;
+    };
+
+    static_assert(!tree_of<move_only_value>);
+    static_assert(!tree_of<const_member_value>);
+    static_assert(!tree_of<const int>);
+    static_assert(tree_of<int>);
+    static_assert(tree_of<std::string>);
+    static_assert(tree_of<no_address_value>);
 }
 
 // prefix_tree names std::basic_string_view<CharT>, and libc++ deprecates the char_traits it would
