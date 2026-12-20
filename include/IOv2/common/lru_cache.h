@@ -190,6 +190,8 @@ public:
      *          @endcode
      *          `put()` 替换该项的值时就地赋值，指针仍有效，指向新值。
      * @throw std::logic_error 在本缓存的另一次调用期间被调用（见类说明）。
+     * @note 对于小类型，复制值抛出时异常照样传出。这时该项已被标为最近使用：失败的 `get()` 也
+     *       改变了驱逐次序。
      * @endif
      *
      * @lang{EN}
@@ -214,6 +216,9 @@ public:
      *          `put()` replacing the item's value assigns it in place: the pointer stays valid,
      *          and points to the new value.
      * @throw std::logic_error If called while another call on this cache runs (see the class).
+     * @note For small types, an exception from copying the value propagates. The item has been
+     *       marked as recently used by then: a `get()` that fails has changed the eviction
+     *       order too.
      * @endif
      */
     [[nodiscard]] return_type get(key_param_type key)
@@ -329,8 +334,9 @@ public:
      * @param key 键
      * @param value 值
      * @note 插入新项时若抛出异常，结果同 `try_put`。
-     * @note 替换已有项的值时就地赋值，`get()` 给出的指针仍有效。值的拷贝、移动或赋值抛出时，该项
-     *       仍在缓存里，值是赋值抛出时留下的样子。
+     * @note 替换已有项的值时就地赋值，`get()` 给出的指针仍有效。抛出时该项都仍在缓存里：复制新值
+     *       抛出时它原样不动；把旧值移出或把新值赋入时抛出，它已被标为最近使用，值是那次移动或
+     *       赋值留下的样子（可能是被移走后的状态）。
      * @note 要求值可移动赋值；不可赋值的值（如带 `const` 成员的）只能用 `try_put()`。
      * @throw std::logic_error 在本缓存的另一次调用期间被调用（见类说明）。
      * @endif
@@ -345,8 +351,10 @@ public:
      * @param value The value
      * @note If inserting a new item throws, the outcome is as for `try_put`.
      * @note Replacing an item's value assigns it in place: a pointer `get()` gave stays valid.
-     *       Should copying, moving or assigning the value throw, the item stays in the cache, its
-     *       value as the assignment left it.
+     *       Whatever throws, the item stays in the cache: if copying the new value throws, it is
+     *       untouched; if moving the old value out or assigning the new one in throws, it has
+     *       been marked as recently used, its value as that move or assignment left it (moved
+     *       from, possibly).
      * @note The value has to be move assignable; one that cannot be assigned (with a `const`
      *       member, say) can only be put in by `try_put()`.
      * @throw std::logic_error If called while another call on this cache runs (see the class).

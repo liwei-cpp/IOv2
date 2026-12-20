@@ -43,7 +43,9 @@ namespace IOv2
  * @tparam TValue 与字符串关联的值类型，必须可复制（`add` 与 `max_match` 复制赋值它）、可比较
  *
  * @note 此类供内部使用，不提供完整的公共接口（如 remove、clear、size）。
- * @note 此类不是线程安全的。
+ * @note 线程兼容：const 成员（`max_match`）可在多个线程上并发调用同一棵树，修改（`add`、
+ *       赋值）须独占。库内依赖这一点：timeio 的时区树全进程一份、facet 里的树在 locale 之间
+ *       共享，都由多个线程同时查找。
  * @note 查找用的迭代器不必以 `CharT` 为值类型：`max_match` 允许输入范围是别的字符类型，
  *       逐字符转换为 `CharT` 后比对，但只比对 ASCII 字符（0 到 0x7F），遇到别的字符匹配就此
  *       结束。这让一棵以字节为键的树可以直接用于宽字符输入，只是只有 ASCII 条目能这样命中：
@@ -74,7 +76,10 @@ namespace IOv2
  *
  * @note This class is intended for internal use and does not provide a comprehensive
  *       set of public interfaces (e.g., remove, clear, size).
- * @note This class is NOT thread-safe.
+ * @note Thread-compatible: the const members (`max_match`) may be called on one tree from
+ *       several threads at once, while a change (`add`, assignment) needs it to itself. The
+ *       library relies on this: timeio's time zone tree, one per process, and the trees in a
+ *       facet shared between locales are all searched by several threads at once.
  * @note The iterators used for lookup need not have `CharT` as their value type:
  *       `max_match` accepts an input range of another character type, converting each
  *       character to `CharT` before comparing, but compares ASCII characters (0 to 0x7F)

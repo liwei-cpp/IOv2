@@ -324,9 +324,12 @@ namespace IOv2
  * 使用 IOv2 的模块各占一项，表被程序里别的登记占满时 IOv2 的登记也失败（返回 `ENOMEM`）。
  * 回调登记在载入该模块的那份 libc 里：经 glibc 的 `dlmopen` 载入另一链接命名空间的模块，登记进
  * 那个命名空间自己的 libc，程序 fork 时不会执行，该模块里的本类在子进程里同样与裸用 `TMutex`
- * 相同；绕过回调的 fork（裸 `clone`、`_Fork()`）也是如此。平时的
- * 代价是每次加锁多三次读；不 fork 的进程里重建从不发生，没有 `fork()` 的平台上不登记任何东西。重建只救回锁，不修复它保护的数据：持锁线程若正改到一半，
- * 子进程看到的就是半截状态（glibc 在 fork 时重置 `FILE` 的锁，取舍相同）。
+ * 相同；绕过回调的 fork（裸 `clone`、`_Fork()`）也是如此。平时的代价是每次加锁多三次读；
+ * 不 fork 的进程里重建从不发生，没有 `fork()` 的平台上不登记任何东西。重建只救回锁，不修复它
+ * 保护的数据：持锁线程若正改到一半，子进程看到的就是半截状态（glibc 在 fork 时重置 `FILE` 的
+ * 锁，取舍相同）。重建时不先析构旧的 `TMutex`（它可能正被已不存在的线程持有），因此 `TMutex`
+ * 的析构不得有对象之外的副作用，例如释放它持有的堆内存：否则每个子进程里每重建一把锁就漏掉
+ * 一份。
  *
  * @warning 拷贝/移动时**不会**转移锁的持有状态。请勿在锁被持有期间拷贝或移动
  *          外层对象——那本身就是对该对象的数据竞争。
@@ -387,11 +390,14 @@ namespace IOv2
  * that loaded the module: a module glibc's `dlmopen` loads into another link namespace
  * registers them with that namespace's own libc, which the program's fork does not run, and
  * in the child this class in that module behaves as a bare `TMutex` as well; so does it after
- * a fork that bypasses the handlers (a bare `clone`, `_Fork()`). The
- * everyday cost is three extra loads per lock; in a process that never forks no rebuild
- * happens, and on platforms without `fork()` nothing is registered. The rebuild saves the lock only, not
- * the data it guards: if the holder was halfway through a change, the child sees it half
- * done (glibc resets the `FILE` locks at fork, with the same trade-off).
+ * a fork that bypasses the handlers (a bare `clone`, `_Fork()`). The everyday cost is three
+ * extra loads per lock; in a process that never forks no rebuild happens, and on platforms
+ * without `fork()` nothing is registered. The rebuild saves the lock only, not the data it
+ * guards: if the holder was halfway through a change, the child sees it half done (glibc
+ * resets the `FILE` locks at fork, with the same trade-off). The rebuild does not destroy
+ * the old `TMutex` first (a thread that no longer exists may hold it), so `TMutex`'s
+ * destructor must have no effect beyond the object, such as freeing heap memory it owns:
+ * otherwise every rebuilt lock leaks one in every child.
  *
  * @warning Copy/move does **not** transfer lock ownership. Do not copy or move the
  *          enclosing object while the lock is held -- that is itself a data race on

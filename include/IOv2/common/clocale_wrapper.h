@@ -276,7 +276,8 @@ struct clocale_wrapper
      * 不是构造时的实参，而是 C 库解析后的名字：以 `""` 构造时，返回的是当时查环境（Windows 上
      * 为用户缺省 locale）得到的具体名字（如 `"C.UTF-8"`）；别名按平台规范化（glibc 把 `"POSIX"`
      * 报成 `"C"`）。返回值可原样再交给本类构造或 `newlocale`，得到同一个编码；glibc 上有一种
-     * 例外：以 `""` 构造、而 `LC_CTYPE` 指向的 locale 没有装齐各类别时，交回它会抛 `io_error`。
+     * 例外：`LC_CTYPE` 指向的 locale 没有装齐各类别时，交回它会抛 `io_error`。以 `""` 构造
+     * （环境里只有 `LC_CTYPE` 指向它）和以复合名字构造都可能得到这样的名字。
      * 宽字符标准流的 `code()` 经 `code_cvt::code()` 报告的就是它。
      *
      * 名字取自 `LC_CTYPE` 类别——编码由它决定；本类以 `LC_ALL_MASK` 构造，各类别通常一致
@@ -315,10 +316,11 @@ struct clocale_wrapper
      * user default locale) resolved to at that time (e.g. `"C.UTF-8"`), and aliases are
      * normalized the way the platform normalizes them (glibc reports `"POSIX"` as `"C"`). The
      * result can be handed back as-is to this class or to `newlocale` to obtain the same
-     * encoding, with one exception on glibc: when the locale was built from `""` and
-     * `LC_CTYPE` names a locale installed without all its categories, handing the name back
-     * throws `io_error`. It is what the wide standard streams' `code()` reports, through
-     * `code_cvt::code()`.
+     * encoding, with one exception on glibc: when `LC_CTYPE` names a locale installed without
+     * all its categories, handing the name back throws `io_error`. Both a locale built from
+     * `""` (with only `LC_CTYPE` in the environment naming it) and one built from a composite
+     * name can give such a name. It is what the wide standard streams' `code()` reports,
+     * through `code_cvt::code()`.
      *
      * The name is taken from the `LC_CTYPE` category, the one that decides the encoding;
      * this class constructs with `LC_ALL_MASK`, so the categories normally agree (for the
@@ -347,15 +349,16 @@ struct clocale_wrapper
      *       `"English_St Helena, Ascension, Tristan da Cunha.1252"`, see the constructor's note),
      *       the name is the one the wrapper was built from, or for a wrapper built from `""` the
      *       BCP-47 name (`"quc-Latn-GT"`, `"en-SH"`, say); either can be handed back just the
-     *       same, as construction checks with the CRT made to parse it afresh. Only ASCII names are reported: the CRT reads a narrow name with
-     *       the calling thread's code page, so a CRT name with non-ASCII characters
-     *       (`"Norwegian Bokmål_Norway.1252"`) names no locale in a thread of another code page,
-     *       and the BCP-47 name is reported instead (`"nb-NO"`, or `"nb-NO.utf8"` for UTF-8). A
-     *       BCP-47 name gives the locale's default ANSI code page or UTF-8 only; a locale built
-     *       with another code page whose name has non-ASCII characters is reported by the CRT's
-     *       three-letter abbreviation (`"Norwegian Bokmål_Norway.850"` as `"NOR_NOR.850"`). A
-     *       locale none of these spells is refused at construction with `io_error`, so the name
-     *       reported can always be handed back.
+     *       same, as construction checks with the CRT made to parse it afresh. Only ASCII
+     *       names are reported: the CRT reads a narrow name with the calling thread's code
+     *       page, so a CRT name with non-ASCII characters (`"Norwegian Bokmål_Norway.1252"`)
+     *       names no locale in a thread of another code page, and the BCP-47 name is reported
+     *       instead (`"nb-NO"`, or `"nb-NO.utf8"` for UTF-8). A BCP-47 name gives the locale's
+     *       default ANSI code page or UTF-8 only; a locale built with another code page whose
+     *       name has non-ASCII characters is reported by the CRT's three-letter abbreviation
+     *       (`"Norwegian Bokmål_Norway.850"` as `"NOR_NOR.850"`). A locale none of these
+     *       spells is refused at construction with `io_error`, so the name reported can always
+     *       be handed back.
      * @return The resolved locale name.
      * @throws io_error If this object is in a moved-from state.
      * @endif
@@ -473,6 +476,10 @@ private:
  *          wrapper 按上一条只需比外层守卫活得久，此时可能已经销毁——POSIX 上线程便用着已释放的
  *          locale；Windows 上线程则停在外层的 locale 与 per-thread 模式里。用 `std::optional`、
  *          `std::unique_ptr` 等持有守卫、让它们不在作用域末尾结束时尤须注意。
+ * @warning 守卫存续期间不要在本线程调 `setlocale`：两个平台的结果相反。POSIX 上它改的是全局
+ *          locale，本线程在守卫期间看不到（`uselocale` 的优先），守卫结束后却仍在；查询
+ *          `setlocale(LC_ALL, nullptr)` 报的也是全局 locale，不是守卫的。Windows 上线程处于
+ *          per-thread 模式，它只改本线程，守卫结束时被丢掉；查询报的是守卫的 locale。
  *
  * @par 示例
  * @code
@@ -506,6 +513,12 @@ private:
  *          locale; on Windows it is left on the outer locale and in per-thread mode. Take care
  *          when guards are held in a `std::optional`, a `std::unique_ptr` or the like, so that
  *          they do not end at the end of a scope.
+ * @warning Do not call `setlocale` on this thread while a guard lives: the two platforms do
+ *          opposite things. On POSIX it changes the global locale, which this thread does not
+ *          see during the guard (the `uselocale` one comes first) but which stays after it;
+ *          a query `setlocale(LC_ALL, nullptr)` reports the global locale too, not the
+ *          guard's. On Windows the thread is in per-thread mode, so it changes this thread
+ *          alone and is dropped as the guard ends; a query reports the guard's locale.
  *
  * @par Example
  * @code
