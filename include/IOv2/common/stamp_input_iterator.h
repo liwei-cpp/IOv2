@@ -449,6 +449,10 @@ private:
  * 已是步进后的字符。因此本特化只满足 C++20 的 `std::input_iterator`，不声明
  * `iterator_category`——C++17 的输入迭代器要求 `*it++` 可用。
  *
+ * 通道是共用的，读取记录却是每个副本各一份：拷贝时连同记录一起拷贝。因此同一段读取只能经
+ * 其中一个副本 `rollback()`，两个都回滚则字符放回两次；以 `internal()` 另建的内层戳须先于外层
+ * 回滚，否则放回的字符次序颠倒。
+ *
  * @tparam TIter 必须是 IOv2::ichannel_iterator 的特化
  * @endif
  *
@@ -469,6 +473,11 @@ private:
  * channel, so a copy taken before a step reads the character after it. This specialization
  * therefore models only the C++20 `std::input_iterator` and declares no `iterator_category`,
  * since a C++17 input iterator must support `*it++`.
+ *
+ * The channel is shared, but the record of what was read is each copy's own: a copy takes the
+ * record along. So a stretch of reading may be rolled back through one of the copies only, as
+ * rolling back two puts the characters back twice; and an inner stamp built from `internal()`
+ * has to be rolled back before the outer one, or the characters go back out of order.
  *
  * @tparam TIter Must be a specialization of IOv2::ichannel_iterator
  * @endif

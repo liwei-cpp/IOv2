@@ -145,6 +145,10 @@ namespace IOv2
  *
  * @note 线程安全由内部 `m_mutex` 提供；但 facet 的**构造发生在锁外**（见 `try_get`），
  * 以避免序列化构造，并允许 facet 构造函数重入本缓存。
+ * @warning facet conf 的**析构**则可能发生在锁内：缓存满时插入新项会驱逐最久未用的一项，
+ * 缓存若是它的最后一个持有者，它就在 `m_mutex` 持有期间析构。因此 conf 的析构函数不得
+ * 调用本缓存，否则自锁死。库自己的 conf 都满足；经 `try_get`、`put_msg` 放入自定义 conf
+ * 的，须自行保证。
  * @endif
  *
  * @lang{EN}
@@ -164,6 +168,11 @@ namespace IOv2
  * @note Thread safety is provided internally via `m_mutex`; however facet
  * *construction happens outside the lock* (see `try_get`) to avoid serializing
  * construction and to allow a facet constructor to re-enter this cache.
+ * @warning A facet conf's *destruction* may happen inside the lock, though: inserting into a
+ * full cache evicts the least recently used item, and if the cache held the last reference
+ * to it, it is destroyed while `m_mutex` is held. A conf's destructor therefore must not
+ * call this cache, or it deadlocks on itself. The library's own confs comply; a custom conf
+ * put in through `try_get` or `put_msg` has to see to it.
  * @endif
  */
 class ori_facet_buf : public sing_temp<ori_facet_buf>

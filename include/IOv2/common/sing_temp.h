@@ -175,7 +175,9 @@ public:
      *          它们的 init 对象会在本模块另造一份单例，`get()` 拿到的不是全局那一个。共享
      *          模式下不要自行构造这些类型的 init 对象。
      * @warning 计数从 0 起、真正构造单例的那一次假定没有并发：惯用的 inline init 对象在
-     *          静态初始化期间完成它。
+     *          静态初始化期间完成它。之后在别的线程上构造 init，须与那次构造有 happens-before
+     *          （互斥量、线程创建、`join` 等）：计数只负责计数，不负责发布单例。只靠计数或
+     *          relaxed 标志得知单例已建好，读到的单例指针是数据竞争。
      * @warning 不支持在单例自身的构造与析构中使用它：`T` 的构造函数，以及未登记退出钩子时
      *          `T` 的析构（含其各基类的析构函数），其调用链里（直接或经别的函数）不得构造
      *          `T::init`，否则进程以 `std::abort()` 终止。前者此时尚无单例可给；后者的单例
@@ -211,7 +213,11 @@ public:
      *          shared mode.
      * @warning The construction that starts the count from zero, the one that builds the
      *          singleton, is assumed not to race: the idiomatic inline init object does it
-     *          during static initialization.
+     *          during static initialization. An init constructed afterwards on another thread
+     *          needs a happens-before from that construction (a mutex, the thread's creation,
+     *          a `join`, ...): the count counts, it does not publish the singleton. Learning
+     *          of the singleton through the count or a relaxed flag alone, reading its pointer
+     *          is a data race.
      * @warning The singleton cannot be used in its own construction and destruction: no
      *          `T::init` may be constructed from `T`'s constructor, nor, when no exit hook
      *          is registered, from `T`'s destruction (the destructors of its bases
@@ -423,8 +429,9 @@ private:
      * @brief 存活的 init 对象个数。
      *
      * 常量初始化，任何 init 运行之前即已就绪；原子的，因为 main 之后 init 可能在任意线程上
-     * 来去。登记了钩子时，执行钩子的最后一个 init 不把它减回 0（见 `~init`），此后它不再
-     * 低于 1：计数为 0 而单例还在，就只能是未登记钩子的单例正在析构。
+     * 来去——原子只保证计数正确，不发布单例（见 `init` 的 `@warning`）。登记了钩子时，执行
+     * 钩子的最后一个 init 不把它减回 0（见 `~init`），此后它不再低于 1：计数为 0 而单例还在，
+     * 就只能是未登记钩子的单例正在析构。
      *
      * 每个 `T` 的状态——单例指针、计数、存储——全是静态数据成员（退出钩子在单例里），
      * 链接时按同一套规则解析：要么全进程一份，要么每个模块一份。函数内静态量的可见性跟着
@@ -437,9 +444,10 @@ private:
      * @brief How many init objects are alive.
      *
      * Constant-initialized, so it is ready before any init runs; atomic, since an init may
-     * come and go on any thread after main. With a hook, the last init, which runs it, does
-     * not take the count back to 0 (see `~init`), and from then on the count stays at 1 or
-     * above: a count of 0 with the singleton still there can only be a singleton with no
+     * come and go on any thread after main -- which keeps the count right, and publishes no
+     * singleton (see the `@warning`s of `init`). With a hook, the last init, which runs it,
+     * does not take the count back to 0 (see `~init`), and from then on the count stays at 1
+     * or above: a count of 0 with the singleton still there can only be a singleton with no
      * hook being destroyed.
      *
      * Every piece of state a `T` has -- the singleton pointer, the count, the storage -- is a
