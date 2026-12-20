@@ -213,6 +213,44 @@ TEST(PrefixTree, StringViewKey)
     EXPECT_EQ(it, sv.end());
 }
 
+namespace
+{
+    // A character unit that converts to char only explicitly.
+    struct explicit_unit
+    {
+        char c;
+        explicit operator char() const noexcept { return c; }
+    };
+}
+
+// add takes a range of another value type and converts each element by static_cast, as its
+// documentation says: an explicit conversion, std::byte among them, is enough. Copy-
+// initialization refused both.
+TEST(PrefixTree, AddConvertsAForeignValueTypeByStaticCast)
+{
+    // A tree of char, not of unsigned char: libc++ deprecates the char_traits the tree's
+    // string_view would take for unsigned char, an error under -Werror.
+    prefix_tree<char, int> bytes;
+    const std::vector<std::byte> key{std::byte{'a'}, std::byte{'b'}};
+    bytes.add(key.begin(), key.end(), 1);
+
+    decltype(bytes)::match_out_type out{};
+    const std::string in = "ab";
+    (void)bytes.max_match(in.begin(), in.end(), out);
+    ASSERT_TRUE(out.has_value());
+    EXPECT_EQ(*out, 1);
+
+    prefix_tree<char, int> chars;
+    const std::vector<explicit_unit> units{{'c'}, {'d'}};
+    chars.add(units.begin(), units.end(), 2);
+
+    decltype(chars)::match_out_type out2{};
+    const std::string cd = "cd";
+    (void)chars.max_match(cd.begin(), cd.end(), out2);
+    ASSERT_TRUE(out2.has_value());
+    EXPECT_EQ(*out2, 2);
+}
+
 TEST(PrefixTree, VectorConstructor)
 {
     std::vector<const char*> strs = {"apple", "banana", "cherry"};

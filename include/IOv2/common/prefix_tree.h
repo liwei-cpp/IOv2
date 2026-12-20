@@ -288,7 +288,7 @@ public:
         node* node_ptr = &m_root;
         while (b != e)
         {
-            CharT ch = *b++;
+            const auto ch = static_cast<CharT>(*b++);
 
             auto child = node_ptr->children.find(ch);
             if (child == node_ptr->children.end())
