@@ -432,7 +432,11 @@ public:
 
     void lock()     { refresh_after_fork(); m_mutex.lock(); }
     void unlock()   { m_mutex.unlock(); }
-    bool try_lock() { refresh_after_fork(); return m_mutex.try_lock(); }
+    bool try_lock() requires requires (TMutex& m) { m.try_lock(); }
+    {
+        refresh_after_fork();
+        return m_mutex.try_lock();
+    }
 
     void lock_shared() requires requires (TMutex& m) { m.lock_shared(); }
     {

@@ -84,6 +84,24 @@ static_assert(std::is_move_constructible_v<CopyableHolder>);
 static_assert(!std::is_copy_constructible_v<RawMutexHolder>);
 static_assert(!std::is_move_constructible_v<RawMutexHolder>);
 
+// 包装只在 TMutex 有 try_lock() 时才有：只满足 BasicLockable 的 TMutex 包出来的也只是
+// BasicLockable，std::scoped_lock 多把锁、std::try_lock 等不会选中它再在头文件里出错。
+namespace
+{
+    struct basic_lockable_only
+    {
+        void lock() {}
+        void unlock() {}
+    };
+
+    template <typename M>
+    concept has_try_lock = requires (M& m) { m.try_lock(); };
+}
+
+static_assert(!has_try_lock<copyable_mutex<basic_lockable_only>>);
+static_assert(has_try_lock<copyable_mutex<>>);
+static_assert(has_try_lock<copyable_mutex<std::recursive_mutex>>);
+
 TEST(CopyableMutex, Traits)
 {
     // 所有断言均为编译期 static_assert；能编译通过即已验证。
