@@ -40,7 +40,7 @@ namespace IOv2
  *
  * @tparam CharT 字符类型，满足 `unordered_key`：哈希与 `==` 不抛出，结果分别就是 `std::size_t`
  *               与 `bool`
- * @tparam TValue 与字符串关联的值类型，必须可比较
+ * @tparam TValue 与字符串关联的值类型，必须可复制（`add` 与 `max_match` 复制赋值它）、可比较
  *
  * @note 此类供内部使用，不提供完整的公共接口（如 remove、clear、size）。
  * @note 此类不是线程安全的。
@@ -69,7 +69,8 @@ namespace IOv2
  *
  * @tparam CharT Character type, satisfying `unordered_key`: its hash and `==` do not throw,
  *               and yield `std::size_t` and `bool` themselves
- * @tparam TValue Value type associated with strings, must be equality comparable
+ * @tparam TValue Value type associated with strings, must be copyable (`add` and `max_match`
+ *                copy-assign it) and equality comparable
  *
  * @note This class is intended for internal use and does not provide a comprehensive
  *       set of public interfaces (e.g., remove, clear, size).
@@ -99,7 +100,8 @@ namespace IOv2
  */
 // The MSVC STL's unordered_map allocates in its move constructor, so on Windows moving a tree
 // (or a node) can throw bad_alloc; nothing relies on that move being noexcept.
-template <unordered_key CharT, std::equality_comparable TValue>
+template <unordered_key CharT, typename TValue>
+    requires std::copyable<TValue> && std::equality_comparable<TValue>
 class prefix_tree   // NOLINT(bugprone-exception-escape)
 {
     /// @cond INTERNAL
