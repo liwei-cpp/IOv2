@@ -12,8 +12,6 @@
  */
 
 #pragma once
-#include <IOv2/common/iov2_export.h>
-
 #include <array>
 #include <atomic>
 #include <cstddef>
