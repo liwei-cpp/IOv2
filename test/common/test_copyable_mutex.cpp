@@ -102,6 +102,10 @@ static_assert(!has_try_lock<copyable_mutex<basic_lockable_only>>);
 static_assert(has_try_lock<copyable_mutex<>>);
 static_assert(has_try_lock<copyable_mutex<std::recursive_mutex>>);
 
+// fork 记录平凡析构，退出时不登记析构：退出途中加锁读到的记录仍在生存期内（第十一轮问题 1）。
+static_assert(std::is_trivially_destructible_v<detail::fork_state>);
+static_assert(std::is_trivially_destructible_v<detail::fork_refresh_lock>);
+
 TEST(CopyableMutex, Traits)
 {
     // 所有断言均为编译期 static_assert；能编译通过即已验证。
@@ -256,6 +260,34 @@ TEST(CopyableMutex, MutualExclusion)
     EXPECT_EQ(counter, static_cast<long long>(kThreads) * kPerThread);
 }
 
+// fork 记录的重建锁是自旋锁，同样要真正互斥。线程数取得比本机核数多，等待的线程要靠让出
+// 处理器让持锁线程跑完。
+TEST(CopyableMutex, TheForkRecordsRebuildLockExcludes)
+{
+    detail::fork_refresh_lock lock;
+    long long       counter    = 0;
+    const int       kThreads   = 8;
+    const long long kPerThread = 20000;
+
+    std::vector<std::thread> threads;
+    threads.reserve(kThreads);
+    for (int t = 0; t < kThreads; ++t)
+    {
+        threads.emplace_back([&]
+        {
+            for (long long i = 0; i < kPerThread; ++i)
+            {
+                std::lock_guard guard(lock);
+                ++counter;
+            }
+        });
+    }
+    for (auto& th : threads)
+        th.join();
+
+    EXPECT_EQ(counter, static_cast<long long>(kThreads) * kPerThread);
+}
+
 // ---------------------------------------------------------------------------
 // 6. 含 copyable_mutex 的外层类型可被实际拷贝/移动后仍正常工作。
 // ---------------------------------------------------------------------------
@@ -395,6 +427,27 @@ TEST(CopyableMutex, ALockAnotherThreadHeldAtForkIsUsableInTheChild)
         SCOPED_TRACE("std::shared_mutex");
         check_exclusive_held_across_fork<copyable_mutex<std::shared_mutex>>();
     }
+#else
+    GTEST_SKIP() << "needs fork()";
+#endif
+}
+
+// fork 时别的线程正持有重建锁（它正在重建某个互斥量）：子进程回调须放开它，子进程里重建
+// 过期的锁才不会自旋到超时。
+TEST(CopyableMutex, ARebuildLockAnotherThreadHeldAtForkIsReleasedInTheChild)
+{
+#if IOV2_TEST_LINUX_GLIBC || IOV2_TEST_MACOS
+    copyable_mutex<std::mutex> m;
+    auto& refresh = detail::copyable_mutex_fork_state.refresh;
+    while_another_thread_holds(refresh, [](auto& r) { r.lock(); }, [](auto& r) { r.unlock(); }, [&] {
+        while_another_thread_holds(m, [](auto& x) { x.lock(); }, [](auto& x) { x.unlock(); }, [&] {
+            EXPECT_TRUE(child_gets_through([&] {
+                m.lock();
+                m.unlock();
+                return true;
+            }));
+        });
+    });
 #else
     GTEST_SKIP() << "needs fork()";
 #endif

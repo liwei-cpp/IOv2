@@ -25,6 +25,7 @@
 #include <cstddef>
 
 #include <pthread.h>
+#include <sched.h>
 #include <unistd.h>
 
 #if defined(__linux__)
@@ -227,6 +228,13 @@ inline int register_fork_handlers(void (*prepare)(), void (*parent)(), void (*ch
 inline long current_process_id() noexcept
 {
     return static_cast<long>(::getpid());
+}
+
+// Gives up the processor, for a thread spinning on the fork record's rebuild lock. Here and not
+// std::this_thread::yield, which would bring <thread> into every user of copyable_mutex.h.
+inline void fork_yield() noexcept
+{
+    ::sched_yield();
 }
 
 #if defined(__linux__)
