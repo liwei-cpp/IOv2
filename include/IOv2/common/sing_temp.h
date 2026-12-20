@@ -125,8 +125,8 @@ public:
      * @lang{ZH}
      * @brief 退出钩子的类型：以单例指针调用、不抛出的函数指针。
      *
-     * 派生类通过 `sing_temp(exit_hook)` 构造函数登记它。计数第一次归零（最后一个 init
-     * 对象析构）时以 `T*` 调用，只调用这一次：此后再来的 init 对象只增减计数，`get()`
+     * 派生类通过 `sing_temp(exit_hook)` 构造函数登记它。最后一个 init 对象析构时以 `T*`
+     * 调用，只调用这一次：那个 init 不把计数减回 0，此后再来的 init 对象只增减计数，`get()`
      * 拿到的仍是这个单例。钩子可以刷新单例或什么都不做，但不得析构它；需要在退出时析构的
      * 单例不登记钩子，未登记（默认构造 `sing_temp`）时 init 对象析构单例（`~T()`）。
      * 登记了钩子时，单例的存储（静态缓冲）与其持有的堆内存保持可达、由操作系统在
@@ -143,12 +143,12 @@ public:
      * singleton pointer.
      *
      * The derived class registers it through the `sing_temp(exit_hook)` constructor. It is
-     * called with a `T*` when the count first falls to zero (the last init object is
-     * destroyed), and that once only: an init object that comes afterwards only moves the
-     * count, and its `get()` returns the same singleton. The hook may flush the singleton or
-     * do nothing, but must not destroy it; a singleton that is to be destroyed at exit
-     * registers no hook, and without one (default-constructed `sing_temp`) the init object
-     * destroys the singleton (`~T()`). With a hook, the singleton's storage (a static
+     * called with a `T*` when the last init object is destroyed, and that once only: that
+     * init does not take the count back to zero, an init object that comes afterwards only
+     * moves the count, and its `get()` returns the same singleton. The hook may flush the
+     * singleton or do nothing, but must not destroy it; a singleton that is to be destroyed
+     * at exit registers no hook, and without one (default-constructed `sing_temp`) the init
+     * object destroys the singleton (`~T()`). With a hook, the singleton's storage (a static
      * buffer) and the heap it owns stay reachable and are reclaimed by the operating system
      * at process end, and existing references remain valid after exit begins -- exactly how
      * libstdc++ treats `std::cout` and the other standard stream objects, and the right
@@ -169,7 +169,7 @@ public:
      * 最后一个析构的 init 对象执行退出逻辑，其余的只增减计数。惯用法仍是在头文件里定义
      * 一个 inline init 对象；它先于包含该头文件的翻译单元里其后的静态对象初始化、晚于它们
      * 析构，因此用户另外构造的 init 对象（`static`、块作用域皆可）都落在它的生命期之内，
-     * 不会重建或提前收尾正在使用的单例。登记了退出钩子时，计数归零之后再来的 init 对象
+     * 不会重建或提前收尾正在使用的单例。登记了退出钩子时，钩子执行之后再来的 init 对象
      * 既不在单例身上重新构造一次，也不再执行钩子，只增减计数。
      *
      * @warning 共享库模式下，各模块的 `sing_temp<T>` 静态量（存储、计数）是该模块私有的。
@@ -179,14 +179,15 @@ public:
      * @warning 计数从 0 起、真正构造单例的那一次假定没有并发：惯用的 inline init 对象在
      *          静态初始化期间完成它。
      * @warning 不支持在单例自身的构造与析构中使用它：`T` 的构造函数，以及未登记退出钩子时
-     *          `T` 的析构函数，其调用链里（直接或经别的函数）不得构造 `T::init`，否则进程
-     *          以 `std::abort()` 终止。前者此时尚无单例可给；后者的单例正在被析构，内层
-     *          init 析构时会再析构一次。登记了钩子时，钩子里构造 init 不受此限。
-     * @warning 进程退出时仍有 init 对象存活，计数就到不了 0，退出逻辑（钩子，或未登记钩子时的
-     *          析构）不会执行。`exit()` 不析构块作用域的对象，它的调用者或仍在运行的线程持有的
-     *          init 对象都属此列；`fork()` 的子进程里，父进程别的线程当时持有的 init 对象也一直
-     *          计数。靠钩子刷新的输出流可能因此丢失尚未写出的内容，有这类情形时，退出前自行
-     *          `flush()`。
+     *          `T` 的析构（含其各基类的析构函数），其调用链里（直接或经别的函数）不得构造
+     *          `T::init`，否则进程以 `std::abort()` 终止。前者此时尚无单例可给；后者的单例
+     *          正在被析构，内层 init 析构时会再析构一次。登记了钩子时，钩子里构造 init
+     *          不受此限。
+     * @warning 进程退出时仍有 init 对象存活，最后一个 init 对象就不会析构，退出逻辑（钩子，
+     *          或未登记钩子时的析构）不会执行。`exit()` 不析构块作用域的对象，它的调用者或仍在
+     *          运行的线程持有的 init 对象都属此列；`fork()` 的子进程里，父进程别的线程当时持有
+     *          的 init 对象也一直计数。靠钩子刷新的输出流可能因此丢失尚未写出的内容，有这类
+     *          情形时，退出前自行 `flush()`。
      * @warning 如果派生类定义了在构造期间使用的静态成员，它们必须在 init 对象
      *          之前初始化。使用 `inline static` 可以确保这一点。
      * @endif
@@ -201,8 +202,8 @@ public:
      * any translation unit including that header, so an init object a user constructs on
      * top (`static` or at block scope alike) lies within its lifetime and neither rebuilds
      * nor winds up the singleton in use. With an exit hook registered, an init object that
-     * comes after the count fell to zero neither constructs the singleton again over itself
-     * nor runs the hook again; it only moves the count.
+     * comes after the hook ran neither constructs the singleton again over itself nor runs
+     * the hook again; it only moves the count.
      *
      * @warning In shared-library mode each module has its own `sing_temp<T>` statics
      *          (storage and count). This library's standard streams and `ori_facet_buf` are
@@ -215,18 +216,18 @@ public:
      *          during static initialization.
      * @warning The singleton cannot be used in its own construction and destruction: no
      *          `T::init` may be constructed from `T`'s constructor, nor, when no exit hook
-     *          is registered, from `T`'s destructor, directly or through other functions;
-     *          the process ends with `std::abort()` if one is. In the first there is no
-     *          singleton to give yet; in the second the singleton is being destroyed, and
-     *          the nested init would destroy it again as it goes. An init made in an exit
-     *          hook is not affected.
-     * @warning While an init object is still alive at process exit, the count does not reach
-     *          zero and the exit logic (the hook, or the destruction without one) does not
-     *          run. `exit()` destroys no block-scope object, so this includes an init object
-     *          held by its caller or by a thread still running; in the child of a `fork()`,
-     *          the init objects the parent's other threads held at that moment stay counted
-     *          too. An output stream flushed by its hook may then lose what it has not
-     *          written yet: where this can happen, `flush()` it before exiting.
+     *          is registered, from `T`'s destruction (the destructors of its bases
+     *          included), directly or through other functions; the process ends with
+     *          `std::abort()` if one is. In the first there is no singleton to give yet; in
+     *          the second the singleton is being destroyed, and the nested init would
+     *          destroy it again as it goes. An init made in an exit hook is not affected.
+     * @warning While an init object is still alive at process exit, the last init object is
+     *          not destroyed and the exit logic (the hook, or the destruction without one)
+     *          does not run. `exit()` destroys no block-scope object, so this includes an
+     *          init object held by its caller or by a thread still running; in the child of
+     *          a `fork()`, the init objects the parent's other threads held at that moment
+     *          stay counted too. An output stream flushed by its hook may then lose what it
+     *          has not written yet: where this can happen, `flush()` it before exiting.
      * @warning If the derived class defines static members used during construction,
      *          they must be initialized BEFORE the init object. Use `inline static`
      *          to ensure this.
@@ -240,22 +241,23 @@ public:
             // sing_temp<T> as its base, and is_abstract needs a complete type.
             static_assert(!std::is_abstract_v<T>, "sing_temp: T cannot be abstract");
 
-            // Only the first init constructs. A singleton with an exit hook stays alive, so
-            // an init that comes after the count fell to 0 finds it and does not rebuild it.
+            // Only the first init constructs; the others only move the count.
             //
-            // An init made inside T() or inside the ~T() an init runs is not supported, and
-            // ends the process here rather than in a null reference or a double destruction
-            // further on. The state tells both apart from every allowed case: in T() the
-            // count is not 0 yet there is no singleton; in ~T() the count is 0, there is no
-            // hook, and the singleton is still there, as it is set to null only after ~T().
-            const std::size_t before = sing_temp::s_init_count.fetch_add(1);
-            if (sing_temp::s_instance != nullptr)
+            // An init made inside T() or inside the destruction an init runs is not
+            // supported, and ends the process here rather than in a null reference or a
+            // double destruction further on. Neither reads the singleton. In T() the count
+            // is not 0 yet there is no singleton, as s_instance is set only after T()
+            // returns. With a hook the count never falls back to 0 (see ~init), so a count
+            // of 0 with the singleton still there means one with no hook is being
+            // destroyed: in ~T(), or in a base's destructor after sing_temp<T> is gone, as
+            // s_instance is set to null only after the whole destruction.
+            if (sing_temp::s_init_count.fetch_add(1) != 0)
             {
-                if (before == 0 && sing_temp::registered_hook() == nullptr)
+                if (sing_temp::s_instance == nullptr)
                     std::abort();
                 return;
             }
-            if (before != 0)
+            if (sing_temp::s_instance != nullptr)
                 std::abort();
             try {
                 // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
@@ -270,15 +272,20 @@ public:
 
         ~init()
         {
-            // Only the last init runs the exit logic. A registered hook runs once: an init
-            // that comes after it only moves the count. Without a hook the singleton is
-            // destroyed.
-            if (sing_temp::s_init_count.fetch_sub(1) != 1)
-                return;
+            // Only the last init runs the exit logic. Without a hook the singleton is
+            // destroyed. With a hook the last init keeps its count, so the count never falls
+            // back to 0: the hook runs once, and an init that comes after it, in the hook or
+            // anywhere else, only moves the count above 1. The hook is read while this init
+            // still holds the singleton alive.
             if (const exit_hook h = sing_temp::registered_hook(); h != nullptr) {
-                if (!sing_temp::s_hook_ran.exchange(true))
+                // Lower the count by one unless it is 1, as one step: lowered and raised
+                // again, it would pass through 0, and an init made meanwhile on another
+                // thread would take that for a singleton with no hook being destroyed.
+                std::size_t n = sing_temp::s_init_count.load();
+                while (n != 1 && !sing_temp::s_init_count.compare_exchange_weak(n, n - 1)) {}
+                if (n == 1)
                     h(sing_temp::s_instance);
-            } else {
+            } else if (sing_temp::s_init_count.fetch_sub(1) == 1) {
                 sing_temp::s_instance->~T();
                 sing_temp::s_instance = nullptr;
             }
@@ -381,8 +388,8 @@ private:
      */
     exit_hook m_exit_hook;
 
-    // The singleton's hook. Also read inside ~T(), where T's destruction has not completed
-    // and the conversion to this base is still allowed ([class.cdtor]).
+    // The singleton's hook. Read only by ~init, while the init still holds the singleton
+    // alive: never in the singleton's own destruction.
     [[nodiscard]] static exit_hook registered_hook() noexcept
     {
         return static_cast<const sing_temp&>(*s_instance).m_exit_hook;
@@ -418,10 +425,10 @@ private:
      * @brief 存活的 init 对象个数。
      *
      * 常量初始化，任何 init 运行之前即已就绪；原子的，因为 main 之后 init 可能在任意线程上
-     * 来去。
+     * 来去。登记了钩子时，执行钩子的最后一个 init 不把它减回 0（见 `~init`），此后它不再
+     * 低于 1：计数为 0 而单例还在，就只能是未登记钩子的单例正在析构。
      *
-     * 每个 `T` 的状态——单例指针、计数、`s_hook_ran`、存储——全是静态数据成员（退出钩子在
-     * 单例里），
+     * 每个 `T` 的状态——单例指针、计数、存储——全是静态数据成员（退出钩子在单例里），
      * 链接时按同一套规则解析：要么全进程一份，要么每个模块一份。函数内静态量的可见性跟着
      * 所在的内联函数走，`-fvisibility-inlines-hidden`（Xcode 的默认设置）下每个模块各一份，
      * 静态数据成员却不受它影响；两者混用时，主程序与插件共用单例指针而各有计数，插件里最后
@@ -432,11 +439,13 @@ private:
      * @brief How many init objects are alive.
      *
      * Constant-initialized, so it is ready before any init runs; atomic, since an init may
-     * come and go on any thread after main.
+     * come and go on any thread after main. With a hook, the last init, which runs it, does
+     * not take the count back to 0 (see `~init`), and from then on the count stays at 1 or
+     * above: a count of 0 with the singleton still there can only be a singleton with no
+     * hook being destroyed.
      *
-     * Every piece of state a `T` has -- the singleton pointer, the count, `s_hook_ran`, the
-     * storage -- is a static data member (the exit hook is in the singleton), so the linker
-     * resolves them all
+     * Every piece of state a `T` has -- the singleton pointer, the count, the storage -- is a
+     * static data member (the exit hook is in the singleton), so the linker resolves them all
      * by the same rules: one per process, or one per module. A function-local static goes by
      * the visibility of its inline function, one per module under `-fvisibility-inlines-hidden`
      * (Xcode's default), while a static data member is untouched by that switch; with the two
@@ -445,10 +454,6 @@ private:
      * @endif
      */
     inline static constinit std::atomic<std::size_t> s_init_count{0};
-
-    /// @lang{ZH} 退出钩子是否已经执行过：它只执行一次，见 `exit_hook`。 @endif
-    /// @lang{EN} Whether the exit hook has run: it runs once, see `exit_hook`. @endif
-    inline static constinit std::atomic<bool> s_hook_ran{false};
 
     /**
      * @lang{ZH}

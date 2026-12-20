@@ -5,11 +5,15 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <csignal>
 #include <cstdio>
+#include <latch>
 #include <optional>
 #include <stdexcept>
+#include <thread>
 #include <type_traits>
+#include <vector>
 #if __has_include(<unistd.h>)
 #include <unistd.h>
 #endif
@@ -249,6 +253,84 @@ TEST(SingTemp, AnInitAfterTheSingletonWasDestroyedConstructsItAgain)
     EXPECT_EQ(probe::destructions, 2);
 }
 
+namespace
+{
+// A hook that pins the singleton with an init of its own, as a flush helper would.
+class self_using_hook_probe : public sing_temp<self_using_hook_probe>
+{
+    friend sing_temp<self_using_hook_probe>;
+
+public:
+    static inline int hooks = 0;
+    static inline int destructions = 0;
+
+private:
+    self_using_hook_probe()
+        : sing_temp<self_using_hook_probe>([](self_using_hook_probe*) noexcept {
+              ++hooks;
+              const init pin;
+              (void)pin.get();
+          })
+    {}
+    ~self_using_hook_probe() { ++destructions; }
+};
+}
+
+// An init made in the exit hook is allowed: it neither rebuilds the singleton nor runs the
+// hook again as it goes, nor does any init after it.
+TEST(SingTemp, AnInitMadeInTheExitHookDoesNotRunItAgain)
+{
+    using probe = self_using_hook_probe;
+    probe* observed = nullptr;
+    {
+        probe::init first;
+        observed = &first.get();
+    }
+    EXPECT_EQ(probe::hooks, 1);
+    {
+        probe::init late;
+        EXPECT_EQ(&late.get(), observed);
+    }
+    EXPECT_EQ(probe::hooks, 1);
+    EXPECT_EQ(probe::destructions, 0);
+}
+
+// Inits come and go on several threads while the one that built the singleton goes away:
+// whichever goes last runs the hook, exactly once. The count never passes through 0 on the
+// way, or an init made meanwhile would take it for a destruction in progress and abort.
+TEST(SingTemp, InitsOnManyThreadsRunTheExitHookOnce)
+{
+    using probe = hooked_probe<3>;
+    std::optional<probe::init> first(std::in_place);
+    probe* const observed = &first->get();
+
+    constexpr int threads = 8;
+    constexpr int rounds = 2000;
+    std::latch start(threads + 1);
+    std::atomic<int> wrong{0};
+    std::vector<std::thread> workers;
+    workers.reserve(threads);
+    for (int i = 0; i < threads; ++i)
+        workers.emplace_back([&] {
+            start.arrive_and_wait();
+            for (int r = 0; r < rounds; ++r)
+            {
+                const probe::init pin;
+                if (&pin.get() != observed)
+                    wrong.fetch_add(1);
+            }
+        });
+    start.arrive_and_wait();
+    first.reset();
+    for (auto& t : workers)
+        t.join();
+
+    EXPECT_EQ(wrong.load(), 0);
+    EXPECT_EQ(probe::constructions, 1);
+    EXPECT_EQ(probe::destructions, 0);
+    EXPECT_EQ(probe::flushes, 1);
+}
+
 #if GTEST_HAS_DEATH_TEST
 namespace
 {
@@ -327,6 +409,36 @@ void construct_a_singleton_that_uses_itself()
     say_abort_on_abort();
     const self_using_on_construction::init lifetime;
 }
+
+// sing_temp as the last base, as in the header's example, so the other base is destroyed
+// after it: an init made in that base's destructor once read the hook out of the
+// sing_temp<T> subobject already destroyed (MSan: use-of-uninitialized-value).
+struct base_using_the_singleton
+{
+    ~base_using_the_singleton();
+};
+
+class self_using_in_base_destruction : public base_using_the_singleton
+                                     , public sing_temp<self_using_in_base_destruction>
+{
+    friend sing_temp<self_using_in_base_destruction>;
+
+private:
+    self_using_in_base_destruction() = default;
+    ~self_using_in_base_destruction() = default;
+};
+
+base_using_the_singleton::~base_using_the_singleton()
+{
+    const self_using_in_base_destruction::init pin;
+    (void)pin.get();
+}
+
+void destroy_a_singleton_whose_base_uses_it()
+{
+    say_abort_on_abort();
+    const self_using_in_base_destruction::init lifetime;
+}
 }
 
 // Neither is supported: the init made inside ~T() or T() ends the process.
@@ -338,5 +450,11 @@ TEST(SingTempDeathTest, AnInitMadeInTheSingletonsDestructorEndsTheProcess)
 TEST(SingTempDeathTest, AnInitMadeInTheSingletonsConstructorEndsTheProcess)
 {
     EXPECT_DEATH(construct_a_singleton_that_uses_itself(), "sing_temp test: abort");
+}
+
+// Nor in the destructor of a base destroyed after sing_temp<T>.
+TEST(SingTempDeathTest, AnInitMadeInABaseDestructorEndsTheProcess)
+{
+    EXPECT_DEATH(destroy_a_singleton_whose_base_uses_it(), "sing_temp test: abort");
 }
 #endif
