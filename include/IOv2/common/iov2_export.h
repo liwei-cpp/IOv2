@@ -49,8 +49,11 @@
  *  - 构建共享库：同时定义 `IOV2_SHARED` 与 `IOV2_EXPORTS`（仅在 iov2_objects.cpp）。
  *    Windows 上 `IOV2_API` 展开为 `dllexport`。
  *
- * `IOV2_EXPORTS` 仅在 Windows 上有意义——它区分“我正在构建这个库”（导出）与
- * “我在使用这个库”（导入）。ELF/Mach-O 两侧都是 default 可见性，与它无关。
+ * `IOV2_EXPORTS` 区分“我正在构建这个库”与“我在使用这个库”，只能在构建库时定义，各平台
+ * 都是如此。Windows 上它决定 `IOV2_API` 展开为导出还是导入；各平台上，只有没定义它的消费者
+ * 模块才定义 `s_module_pin`，把自己钉住、不可卸载（理由见下文关于它的 `@warning`）。
+ * 消费者模块误定义它，在 ELF/Mach-O 上照样能编译、能链接，但模块不再被钉住，卸载后库里的
+ * 缓存悬空。
  *
  * @warning `IOV2_SHARED` 必须在同一次链接的所有翻译单元中“要么都定义、要么都不
  *          定义”。混用会导致一边 inline 定义、一边 extern 声明，属于 ODR 违规。
@@ -124,9 +127,13 @@
  *  - Building the shared lib: define `IOV2_SHARED` and `IOV2_EXPORTS` (only in
  *    iov2_objects.cpp). On Windows `IOV2_API` expands to `dllexport`.
  *
- * `IOV2_EXPORTS` matters only on Windows: it distinguishes "I am building the
- * library" (export) from "I am using the library" (import). On ELF/Mach-O both
- * sides use default visibility, so it has no effect there.
+ * `IOV2_EXPORTS` distinguishes "I am building the library" from "I am using the
+ * library", and is defined only when building the library, on every platform. On
+ * Windows it decides whether `IOV2_API` exports or imports; on every platform, only a
+ * consumer module, one without it, defines `s_module_pin`, which pins that module so it
+ * is never unloaded (see its `@warning` below for why). A consumer that defines it
+ * anyway still compiles and links on ELF/Mach-O, but its module is no longer pinned, and
+ * unloading it leaves the library's caches dangling.
  *
  * @warning `IOV2_SHARED` must be defined (or left undefined) consistently across
  *          every translation unit in a single link. Mixing the two would pair an

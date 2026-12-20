@@ -179,7 +179,10 @@ namespace IOv2
 
     /**
      * @lang{ZH}
-     * 检查类型 P 是否为指向可转换为 T 的类型的 shared_ptr。
+     * 检查类型 P 是否为 `shared_ptr<U>`，且 `U*` 可转换为 `const T*`。
+     *
+     * 判定的是指针转换，不是值转换：`shared_ptr<int>` 对 `long` 为假；指向常量也接受
+     * （`shared_ptr<const Derived>` 对 `Base` 为真），使用者须把它存成 `shared_ptr<const T>`。
      *
      * @tparam P 要检查的类型（应为 std::shared_ptr 特化）
      * @tparam T 目标类型
@@ -202,7 +205,11 @@ namespace IOv2
      * @endif
      *
      * @lang{EN}
-     * Checks if type P is a shared_ptr to a type convertible to T.
+     * Checks if type P is a `shared_ptr<U>` whose `U*` converts to `const T*`.
+     *
+     * The conversion checked is that of pointers, not of values: `shared_ptr<int>` is false
+     * for `long`; a pointer to const is accepted too (`shared_ptr<const Derived>` is true for
+     * `Base`), so a user has to keep it as a `shared_ptr<const T>`.
      *
      * @tparam P The type to check (should be a std::shared_ptr specialization)
      * @tparam T The target type
