@@ -20,15 +20,52 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <type_traits>
 
 namespace IOv2::detail
 {
 /**
  * @lang{ZH}
+ * fork 记录的重建锁：在 `std::atomic_flag` 上自旋，平凡析构，常量初始化（未加锁）。只在 fork
+ * 的子进程里、几个线程同时重建过期互斥量时才有争用，临界区只是一次 `construct_at`。
+ *
+ * 自旋不同于阻塞：持锁线程跑不到时，等待的线程一直占着处理器。`SCHED_FIFO` 之类的实时线程
+ * 绑在同一个处理器上，高优先级的线程在这里等低优先级的持锁线程，就会永远等下去（让出处理器
+ * 只让给同优先级的线程）。不支持在 fork 的子进程里这样使用。
+ * @endif
+ *
+ * @lang{EN}
+ * The fork record's rebuild lock: a spin on a `std::atomic_flag`, trivially destructible and
+ * constant-initialized (unlocked). It is contended only in the child of a fork, by threads
+ * rebuilding stale mutexes at once, and holds for one `construct_at`.
+ *
+ * A spin is not a block: while the holder cannot run, a waiter keeps the processor. Real-time
+ * threads (`SCHED_FIFO`, say) on one processor, a higher-priority one waiting here for a
+ * lower-priority holder, wait forever, as yielding the processor yields it to threads of the
+ * same priority only. Such use in the child of a fork is not supported.
+ * @endif
+ */
+struct fork_refresh_lock
+{
+    void lock() noexcept
+    {
+        while (flag.test_and_set(std::memory_order_acquire))
+            fork_yield();
+    }
+    void unlock() noexcept { flag.clear(std::memory_order_release); }
+
+    std::atomic_flag flag;
+};
+
+/**
+ * @lang{ZH}
  * `copyable_mutex` 的进程级 fork 记录：`generation` 在每次 `fork()` 的子进程里加一，
- * `refresh` 串行化子进程里对过期互斥量的重建。`refresh` 永不析构：本记录析构之后，退出途中仍可能有
- * 互斥量要加锁（别的静态对象的析构函数，或 fork 的子进程里标准流的退出钩子刷新时），而 Apple 上
- * `std::mutex` 的析构不是空操作，对析构过的锁加锁会抛出。
+ * `refresh` 串行化子进程里对过期互斥量的重建。
+ *
+ * 记录平凡析构，退出时不登记析构，整个退出过程中都可用：别的静态对象的析构函数、标准流的退出
+ * 钩子（在 fork 的子进程里刷新时）都可能还要加锁。所以 `refresh` 是自旋锁（`fork_refresh_lock`），
+ * 不是 `std::mutex`——后者在 Apple 与 MSVC 上析构不平凡；早先把它放进 union、给记录写空的
+ * 析构函数，记录仍登记析构，生存期照样在退出时结束。
  *
  * `forking` 是已过 IOv2 的 prepare 回调、尚未到 parent 回调的 `fork()` 数。子进程里 `forking`
  * 是 fork 那一刻的值，不为零，直到子进程回调把代数加一并清零；`forking` 不为零时，靠 `mark`
@@ -47,10 +84,13 @@ namespace IOv2::detail
  * @lang{EN}
  * The process-wide fork record of `copyable_mutex`: `generation` goes up by one in the
  * child of every `fork()`, and `refresh` serializes rebuilding stale mutexes in the child.
- * `refresh` is never destroyed: once this record's destructor has run, a mutex may still be
- * locked during exit (by another static object's destructor, or by a standard stream's exit
- * hook flushing in the child of a fork), and Apple's `std::mutex` has a destructor that does
- * something, after which locking throws.
+ *
+ * The record is trivially destructible, so nothing is registered to destroy it at exit and it
+ * stays usable all through exit: another static object's destructor, or a standard stream's
+ * exit hook flushing in the child of a fork, may still lock. Hence `refresh` is a spin lock
+ * (`fork_refresh_lock`) and not a `std::mutex`, whose destructor is not trivial on Apple and
+ * MSVC. Putting one in a union and giving the record an empty destructor, as was once done,
+ * still has the record registered for destruction, its lifetime ending at exit all the same.
  *
  * `forking` counts the `fork()`s past IOv2's prepare handler and not yet at its parent
  * handler. A child holds `forking` as it was at the fork, nonzero, until the child handler
@@ -72,22 +112,16 @@ namespace IOv2::detail
  */
 struct fork_state
 {
-    constexpr fork_state() noexcept : refresh() {}
-
-    // Leaves refresh alone, see above.
-    ~fork_state() {}
-
-    fork_state(const fork_state&) = delete;
-    fork_state& operator=(const fork_state&) = delete;
-
     std::atomic<unsigned> generation{0};
     std::atomic<unsigned> forking{0};
     std::atomic<long>     forker{0};
-    union { std::mutex    refresh; };
+    fork_refresh_lock     refresh;
     std::atomic<std::atomic<unsigned char>*> mark{nullptr};
     std::atomic<bool>     no_mark{false};
     fork_mark_storage     mark_storage;
 };
+static_assert(std::is_trivially_destructible_v<fork_state>,
+              "otherwise it is registered for destruction at exit, see above");
 
 #if defined(IOV2_SHARED)
 // Defined in iov2_objects.cpp and exported, so every module of the process shares one.
@@ -191,7 +225,7 @@ inline void copyable_mutex_on_fork_parent() noexcept
 /**
  * @lang{ZH}
  * `pthread_atfork` 的子进程回调：此时子进程里只有调用 `fork()` 的那个线程。只加代数、
- * 重建 `refresh`、`forking` 清零、标记写回 1（孙进程靠它认出自己）；各互斥量在下一次加锁时
+ * 放开 `refresh`、`forking` 清零、标记写回 1（孙进程靠它认出自己）；各互斥量在下一次加锁时
  * 自行重建。
  *
  * 比 IOv2 早登记的子进程回调先执行；它们加锁时已由 `copyable_mutex_catch_up_fork` 代做了
@@ -201,7 +235,7 @@ inline void copyable_mutex_on_fork_parent() noexcept
  *
  * @lang{EN}
  * The child handler for `pthread_atfork`, run while the child has only the thread that
- * called `fork()`. It only bumps the generation, rebuilds `refresh`, clears `forking` and
+ * called `fork()`. It only bumps the generation, releases `refresh`, clears `forking` and
  * writes 1 back to the mark (by which a grandchild knows itself); each mutex rebuilds itself
  * on its next lock.
  *
@@ -218,7 +252,7 @@ inline void copyable_mutex_on_fork_child() noexcept
         return;
     state.forking.store(0, std::memory_order_relaxed);
     state.generation.fetch_add(1, std::memory_order_relaxed);
-    std::construct_at(&state.refresh);
+    state.refresh.unlock();   // a thread that did not come along may have held it
     if (auto* mark = state.mark.load(std::memory_order_relaxed))
         mark->store(1, std::memory_order_relaxed);
 }
