@@ -2269,6 +2269,152 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   "内核早于 4.14"，见条目 156、157。
 - 「本清单未覆盖的范围」（七）把哨兵比较 16 个 CASE 的三种 CRT 都列为未跑，条目 135 其实已用 clang-cl 跑过，只剩 cl.exe；已在该项改正。
 
+## 第十一轮（2026-12-19，基于 `4b248fbf`）：`common/`
+
+范围：`include/IOv2/common/` 下 11 个头文件（不含 `platform/` 后端）；A–D 按文件分工，E 以"契约破坏者"视角、F 查 include 与拼写，各看全部
+11 个。确认 13 项（代码 5、约束 2、注释 6）、排版 2 处、存疑 6 项，都已处理（条目 159–169）。没有一项在库的正常用法里造成可见的错误结果；
+条目 159 是形式上的 UB，MSan 下每次退出都报。三个 PR 的 CI（Linux、macOS、Windows 各作业）都通过：PR #654（条目 161、162、164）、
+PR #655（条目 160、163、165–169）、PR #656（条目 159），都已于 2026-12-20 合并。
+
+| 代号 | 分工 | 确认 | 存疑 |
+|---|---|---|---|
+| A | `lru_cache.h`、`prefix_tree.h` | 3 | 2 |
+| B | `copyable_mutex.h`、`copyable_atomic.h`、`sing_temp.h` | 3 | 1 |
+| C | `clocale_wrapper.h`、`iov2_export.h`、`defs.h` | 3 | 1 |
+| D | `stamp_input_iterator.h`、`metafunctions.h`、`iochannel_defs.h` | 2 | 2 |
+| E | 全部，"契约破坏者"视角 | 3 | 0 |
+| F | 全部，include 与拼写 | 1 | 1 |
+
+E-3 与 A-1 是同一问题，合并；B-3 降为排版，协调人另补一处同类。
+
+### 已修复
+
+159. **fork 记录的析构函数非平凡，退出时登记析构；之后的退出钩子加锁，读已结束生存期的原子量**（问题 1，B-1；条目 153 引入）：条目 153 把
+     `std::mutex refresh` 放进匿名 union、给 `fork_state` 写了空析构函数，可空析构仍是用户提供的，记录照样登记析构。共享库模式下
+     `iov2_objects.cpp` 里记录定义在六个标准流的 init 之后，先析构，之后各流的退出钩子 `try_flush` → `try_lock`/`lock` →
+     `refresh_after_fork` 读它；header-only 模式下比记录更早登记的退出函数加锁也一样。字节没被改写，读到的值是对的；但 MSan
+     （`-fsanitize-memory-use-after-dtor`，默认开）下链接共享 libiov2 的程序每次退出都报。
+     - 修法：`refresh` 改为 `fork_refresh_lock`（在 `std::atomic_flag` 上自旋，等待时调 `fork_yield()`）；`fork_state` 只剩带默认成员初始值的
+       成员，去掉构造、析构、拷贝删除与 union，`static_assert` 它平凡析构：平凡析构的静态对象退出时不登记析构。子进程回调把锁放开，不再
+       `construct_at`。`fork_yield()` 是 fork 后端新加的第四个函数（POSIX 上 `sched_yield`，Windows 上是空函数、不会调用），免得
+       `copyable_mutex.h` 引入 `<thread>`。记录的声明与定义（`constinit`，共享库模式下导出）不变。
+     - 没选审查时提的 union 持有者：持有者的析构同样登记，之后经它访问成员形式上仍是 UB，只能事先绑定引用；共享库模式下那个引用要
+       `constinit`，而 Windows 上 dllimport 对象的地址不是常量表达式。也考虑过去掉全局锁、每个互斥量以 CAS 抢重建权：fork 时正在重建的锁，
+       子进程里它的标记没人清，要把代数编进标记，改的是 `copyable_mutex` 的核心，为删一个成员不值。
+     - 代价：自旋不是阻塞。fork 的子进程里，同一处理器上的实时线程（`SCHED_FIFO`）高优先级的等低优先级的持锁者，会永远等下去；已写进文档，
+       不支持。争用只在子进程里几个线程同时首次加同一把过期锁时出现，临界区只有一次 `construct_at`。
+     - 用例：`test_copyable_mutex.cpp` 的 `static_assert`（记录与锁平凡析构）；`CopyableMutex.TheForkRecordsRebuildLockExcludes`（8 线程）；
+       `CopyableMutex.ARebuildLockAnotherThreadHeldAtForkIsReleasedInTheChild`（删掉子进程回调里放开锁的那一行即超时失败）。
+     - 验证：gcc-release、clang ASan/UBSan、TSan 的 `common`、`common.fork_unload`、`common.sing_temp_modules`、`concur`、`concur.streams`
+       通过，Valgrind 下 `CopyableMutex.*` 22 条通过。clang `-fsanitize=memory`：header-only 探针 `.review/tmp/B/p1_msan_exit.cpp`
+       （`constructor(101)` 里 `atexit` 一个加锁函数）与共享库模式的镜像 `.review/tmp/B/shared/mirror_lib.cpp`（析构时 `try_lock` 的对象定义在
+       记录之前，与 `iov2_objects.cpp` 同序）修前都报 `use-of-uninitialized-value`（`refresh_after_fork`，rc=1），修后 rc=0。B 另在真
+       libiov2.so 上用 gdb 数到 16 次这样的读取，header-only 的标准流 0 次。
+     - 条目 153 的 Apple `~mutex` 问题随之不再可能：记录里已没有析构非平凡的成员。
+160. **`stamp_input_iterator<ichannel_iterator>` 的拷贝赋值中途分配失败，目标丢掉已读未回滚的字符**（问题 2，D-2）：拷贝赋值原是
+     `= default`，先换 `m_internal`（指向的通道），再拷 `forward_list` 记录；拷记录时分配失败，目标已指向源通道、只带半份源记录，原通道上的
+     字符永久丢失，连基本保证都没有。库内只用移动赋值，触发不到。改为先拷贝构造临时量、再 `noexcept` 移动赋值，失败时目标原样不动。用例
+     `StampInputIteratorAllocFailure.ACopyAssignmentThatFailsLeavesTheTargetAsItWas`（新文件
+     `test/common/alloc_failure/test_stamp_input_iterator_alloc_failure.cpp`，依次让第 n 次分配失败）。
+     - 修前 `.review/tmp/D/p2_copyassign.cpp` g++、clang++ ASan/UBSan 都是 `bad=2`（D 另在 clang-cl `/MT` + Wine 上相同），修后 `bad=0`。
+     - Valgrind 以自己的 `operator new` 顶替套件替换的那个，注入不起作用；用例在套件的 `operator new` 一次都没被调用时 `GTEST_SKIP`。
+       第一版没有这一步，CI 的 memcheck 作业失败。
+161. **`sing_temp::init()` 判断"是否在 `~T()` 中构造"时读已析构的基类子对象**（问题 3，B-2；条目 155 引入）：`registered_hook()` 经
+     `s_instance` 读 `m_exit_hook`。init 若构造在比 `sing_temp<T>` 更晚析构（更早声明）的基类的析构函数里，`sing_temp<T>` 子对象已经析构，
+     条目 155 引用的 [class.cdtor] 论证不成立。这条路径按契约本就以 abort 结束，错的是走到 abort 的方式。
+     - 修法（与审查时提的"改判 `s_hook_ran`"不同，更简）：有钩子时 `~init()` 以 CAS 循环把计数减 1、遇 1 不减，执行钩子的最后一个 init
+       把计数留在 1，此后不再回到 0。于是"计数为 0 而单例还在"只能是无钩子的单例正在析构，`init()` 只看计数与 `s_instance` 是否为空，
+       不读单例；`s_hook_ran` 删去，`registered_hook()` 只在 `~init()` 里、单例活着时读。钩子里或之后构造的 init 只在计数上来去，不再
+       执行钩子。`@warning` 改为也涵盖各基类的析构函数。
+     - 用例 `SingTemp.AnInitMadeInTheExitHookDoesNotRunItAgain`、`SingTemp.InitsOnManyThreadsRunTheExitHookOnce`（8 线程、2000 轮）、
+       `SingTempDeathTest.AnInitMadeInABaseDestructorEndsTheProcess`。
+     - 修前 `.review/tmp/B/p3_base_dtor.cpp` clang MSan 报 `use-of-uninitialized-value`（`registered_hook` ← `init()`），修后直接 abort
+       （rc=134）、不再报；合法情形 `p3b_legit.cpp` rc=0。gcc-release、clang ASan/UBSan、TSan 的 `common`、`common.sing_temp_modules`、
+       `concur` 通过，TSan 无报告。
+162. **`prefix_tree` 的 `TValue` 只约束 `std::equality_comparable`，成员却要复制赋值**（问题 4，A-1、E-3）：只能移动的值、带 `const` 成员的值、
+     `const int` 都能实例化类，`add`、`max_match` 在头文件深处报错，又没有 `lru_cache::try_put`（条目 148）那样的替代成员。与条目 148
+     同型，这里收紧类约束为 `std::copyable<TValue> && std::equality_comparable<TValue>`，`@tparam TValue` 中英文写明。用例为
+     `test_prefix_tree.cpp` 里以概念探测的 `static_assert`。修前 `.review/tmp/A/p2_tvalue_kinds.cpp` 的 `CASE=1..5` 在 `prefix_tree.h:305`、
+     `:366` 报错。
+163. **`steppable_back` 接受只能移动的迭代器，以它为约束的 `timeio::get`、`get_time` 函数体却按值拷贝迭代器**（问题 5，D-1）：requires
+     探测得到"可调用"，按它选重载后在 `timeio.h` 内因拷贝构造被删除而硬错误。`prefix_tree::max_match` 对只能移动的迭代器确实可用，概念本身
+     不改，中英文 `@note` 写明它不要求可拷贝；`timeio.h` 三处约束与 `io_manip.h` 的 `sread` 补 `std::copyable<TIter>`，`timeio::get` 的
+     `@tparam TIter` 写明可复制。用例：`test_timeio_char.cpp`、`test_io_base_manipulators_time.cpp` 以只能移动、能后退的迭代器探测，都不再
+     接受。修前 `.review/tmp/D/p1_moveonly.cpp -DWITH_TIMEIO` 探测为 1，加 `-DCALL_IT` 在 `timeio.h:2985` 报错。
+     - 测试里的迭代器把 `operator==` 写成成员：写成只在概念探测里用到的隐藏友元，clang 报 `-Wunneeded-internal-declaration`，第一版在
+       CI 上 `-Werror` 失败。
+164. **`copyable_mutex::try_lock()` 没有约束**（问题 6，E-1）：`TMutex` 只满足 BasicLockable 时包装仍自称 Lockable，`std::scoped_lock`
+     多把锁、`std::try_lock` 据此选中后在头文件内硬错误；同文件 `lock_shared` 一族都有 `requires`。加
+     `requires requires (TMutex& m) { m.try_lock(); }`。用例为 `test_copyable_mutex.cpp` 的 `static_assert`：只有 `lock`/`unlock` 的
+     `TMutex` 包出来没有 `try_lock`。维护者定：`lock`/`unlock` 与类模板本身不加约束。
+165. **`prefix_tree::add(TIter, TIter, v)` 注释说按 `static_cast` 转换，代码是复制初始化**（问题 7，A-2）：`std::byte`、只能显式转换的
+     字符单元编译不过；宽字符串插进字节树，用户开 `-Wconversion -Werror` 时在 IOv2 头文件内报错。改为 `static_cast<CharT>(*b++)`。用例
+     `PrefixTree.AddConvertsAForeignValueTypeByStaticCast`（`std::byte` 键插进 `char` 树，另有只能显式转换的字符单元）。修前
+     `.review/tmp/A/p3_add_conv.cpp` 在 `prefix_tree.h:289` 报错。
+     - 用例第一版用 `prefix_tree<unsigned char, int>`：macOS 的 libc++ 弃用 `char_traits<unsigned char>`，`-Werror` 下编译失败，改为 `char` 树。
+166. **`sing_temp.h` 多 include 了 `iov2_export.h`**（问题 9，F-1）：从第一个版本起没用到它的任何名字，共享库模式下的副作用是钉住包含它的
+     模块，注释没说明。删去。用到 `IOV2_API` 等的 6 个头文件都直接包含 `iov2_export.h`，`messages.h`、`objects.h` 经它们间接包含；包含
+     `sing_temp.h` 的 9 个头文件单独编译（加或不加 `IOV2_SHARED`）都通过。只包含 `sing_temp.h` 的模块在共享库模式下不再被钉住。
+
+### 只补文档
+
+167. **注释没写出代码依赖的前提，或与事实不符**（问题 8、10–13 与排版）：
+     - 问题 8：`iov2_export.h` 说 `IOV2_EXPORTS` 只在 Windows 上有意义，实际各平台都以它决定是否定义 `s_module_pin`（`16bc71c9` 加入时
+       没改注释）；照注释给消费者也定义它，模块不再被钉住，卸载插件后缓存悬空。改为：只能在构建库时定义，各平台都是。
+     - 问题 10：`prefix_tree` 类说明写"不是线程安全的"，库内却并发调用同一棵树的 `max_match`（`timeio_details.h` 全进程一份的
+       `s_timezone_tree`，locale 之间共享的 timeio facet 里的树）。改为 thread-compatible：const 成员可并发调用，修改须独占，并写明库内
+       依赖这一点。A 的 `p6_concurrent_match.cpp` TSan 干净。
+     - 问题 11：`clocale_wrapper::ctype_name()` 说交回本类会抛的只有 glibc 上以 `""` 构造一种；以复合名字构造、`LC_CTYPE` 指向没装齐各类别的
+       locale 时也抛（`.review/tmp/C/c1_partial.cpp`）。细化条目 142。
+     - 问题 12：`clocale_user` 守卫期间本线程调 `setlocale`，POSIX 上改的是全局 locale、守卫结束后仍在，Windows 上只改本线程、守卫结束即丢；
+       守卫期间查询的结果也相反（C 在 glibc 与 Wine `/MT` 上实测）。类说明加 `@warning`，两者都写。
+     - 问题 13：子进程里重建锁时 `construct_at` 不先析构旧对象（有意，第一期第 10 项），类说明却说任何 BasicLockable 的 `TMutex` 都可用；
+       拥有堆资源的 `TMutex` 每个子进程泄漏一份（E 手动推进代数模拟，LSan 报 40 字节）。类说明要求 `TMutex` 的析构没有对象之外的副作用。
+     - 排版：`copyable_mutex.h` 一行 151 列（`a7781b05` 漏了重排）、`clocale_wrapper.h` 一行 143 列（`32a71a47`），都已重排。
+
+### 存疑项的处理
+
+168. **只改文档**（存疑 1、2、4、5、6）：
+     - 存疑 1：`lru_cache::get` 复制值时抛出，失败的 `get` 已把该项提到最前。`get` 加 `@note`（不用 `@throw`：Doxygen 要异常类型）；`put` 的
+       `@note` 按抛出的步骤分别写。`.review/tmp/A/p5_get_copy_throws.cpp` 证实。
+     - 存疑 2：`ori_facet_buf` 持锁插入时会驱逐一项，缓存若是被驱逐 conf 的最后一个持有者，conf 就在 `m_mutex` 持有期间析构，它的析构函数
+       再调本缓存即自锁死（`.review/tmp/A/p4_evict_lock.cpp` 超时）。库内唯一的调用方 `locale::init` 放入的 conf 析构都是 `= default`。
+       维护者定：不支持，类说明加 `@warning`。要改代码就得让 `lru_cache::put` 交出被驱逐的值，为不支持的用法改接口不值。
+     - 存疑 4：`shared_ptr_to` 的注释写"指向可转换为 T 的类型"，实际判定的是 `U*` 能否转成 `const T*`（`shared_ptr<int>` 对 `long` 为假，
+       `shared_ptr<const Derived>` 被接受）。库内四个使用者都存 `shared_ptr<const X>`，行为正确；改注释。
+     - 存疑 5：`stamp_input_iterator` 第三特化的副本共用通道、各带一份记录：两个都回滚，字符放回两次；以 `internal()` 建的内层戳后于外层回滚，
+       次序颠倒（`.review/tmp/D/p5_copies.cpp` 剩余输入分别为 `"ababcdef"`、`"cdabef"`）。库内 7 处调用都把返回值赋回原变量，`%EY` 不嵌套
+       （条目 65），都满足。类说明补上这两条。
+     - 存疑 6：`sing_temp` 的计数不发布单例。main 之后首建的单例，别的线程只经计数或 relaxed 标志得知就构造 init，读 `s_instance` 是数据竞争
+       （`.review/tmp/B/p4_publish.cpp` 的 `MODE=1` TSan 报，互斥量交接的 `MODE=0` 干净）。按标准这已在"首建不并发"的 `@warning` 之内，
+       但 `s_init_count` 的说明"原子的，因为 init 可能在任意线程上来去"容易让人以为计数能同步。不改代码：把 `s_instance` 改成原子量，
+       弱内存序下别的线程仍可能读到空指针而 abort，只是把数据竞争换成 abort。`@warning` 写明之后在别的线程上构造 init 须与首建有
+       happens-before，计数的说明写明原子只保证计数正确。
+169. **macOS 上 `clocale_load_mutex()` 的首次构造可能与 fork 重叠**（存疑 3，C-S1，后端）：它是函数内静态量，初始化中途别的线程 fork，
+     子进程里守卫永远停在"初始化中"，之后载入有名字的 locale 即卡死。与条目 151 给 `c_clocale()` 预建的理由相同，它却没有预建：`"C"`、
+     `"POSIX"` 走不加锁的快路径，不碰它，标准流的 locale 为 `"C"`（没设 `LANG` 等，launchd 服务与 GUI 程序常见）时启动不会顺带建好。快路径
+     改为先调一次 `clocale_load_mutex()`（只建、不加锁），启动时 `c_clocale()` 即顺带建好。没法让它常量初始化：`copyable_mutex` 的构造要读
+     fork 代数，不是 `constexpr`。机制在 Linux 上注入 300 ms 延迟演示过（`.review/tmp/C/f1_guard_fork.cpp`，子进程卡死）；改动在
+     `#if defined(__APPLE__)` 里，本机编不到，由 PR 的 macOS CI 编译并跑用例，卡死本身没有在真机上复现。
+
+### 确认无误
+
+- 11 个头文件单独包含（加或不加 `-DIOV2_SHARED`）在 g++、clang++ `-Wall -Wextra -Wpedantic -Wshadow -Werror` 下零警告；没有行尾空白、
+  连续空行、CRLF，都以 `\n` 结尾；include 次序与分组合规；hunspell 与通读没有错拼（E、F、协调人）。
+- `unordered_key` 文档列出的 33 个类型，g++、clang++、`c++23` 与 `gnu++23` 下判定与文档相符（E）。
+- `lru_cache`、`prefix_tree`、`stamp_input_iterator`、`sing_temp` 类注释里的示例原样运行，与注释一致（E）。
+- `c_clocale()` 8 线程共用，TSan、ASan 干净（E）；`IOV2_HAS_CHRONO_TZDB`、`IOV2_NO_UNIQUE_ADDRESS` 在各标准库下的判定与注释一致（C）。
+- `copyable_atomic` 与 `defs.h` 的承诺没有打出新问题（C、E）。
+
+### 与旧条目的出入
+
+- 条目 153 说 fork 记录"永不析构"：只对 `refresh` 成员成立，记录本身仍登记析构，见条目 159。条目 159 之后记录平凡析构，条目 153 的
+  union、空析构函数与子进程里的 `construct_at(&refresh)` 都已删去。
+- 条目 155 说 `~T()` 里经 `s_instance` 读 `m_exit_hook` 合法（[class.cdtor]）：在 `sing_temp<T>` 之后析构的基类里不成立，见条目 161；
+  现在 `init()` 不读单例。
+- 条目 142 所说 `ctype_name()` 交回时会抛的唯一情形不全，见条目 167。
+- 行号漂移（A）：`lru_cache` 压回循环现在在 `:500–508`，`reserve_limit` 在 `:408`。
+
 ## 本清单未覆盖的范围
 
 第五轮（2026-12-09，基于 `fc7edb4a`）结束时写下，第六轮（2026-12-12，基于 `d305b01c`）接手后改写：做完的项已删去，第六轮新产生的
@@ -2288,6 +2434,10 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 第十轮（2026-12-16，基于 `36ca0fa7`，按文件分工，审查员 A–E）新产生的方向放在各段末尾并标「（十）」；本轮对旧项的推进已并入各旧项，
 了结的已删去。确认 6 项都已修（条目 150–155），存疑 9 项都已处理（条目 156–158）。报告与探针已并入第十轮各条目，`issues.md` 与 `.review/`
 已于 2026-12-19 删除，条目里的 `.review/` 路径只是当时的出处。
+
+第十一轮（2026-12-19，基于 `4b248fbf`，A–D 按文件分工，E、F 看全部）新产生的方向放在各段末尾并标「（十一）」；（十）里条目 153 的
+header-only 变体一项随条目 159 了结（记录里已没有析构非平凡的成员），已删去。确认 13 项、存疑 6 项都已处理（条目 159–169）。报告与探针
+已并入第十一轮各条目，条目里的 `.review/` 路径只是当时的出处。
 
 **需真机**
 
@@ -2329,10 +2479,10 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   en-US（新套件另在用户缺省 quc-Latn-GT 下跑过）。其它用户缺省、自定义 locale，以及 Windows 10/11 客户端未测；`UcrtErrno.*` 可原样复用。
 - （八）第八轮 B 的 `p2_inject.cpp`（lru_cache 逐点注入，不依赖 googletest）可与上面 cl.exe 各项同批（`p1b_min.cpp` 在条目 131 之后已编译不过）：
   只剩 cl `/MT`、`/MD`、`/MTd`。clang-cl 的三种 CRT 第十轮已跑（`.review/tmp/A/p2_inject.cpp`，`/MT`、`/MD` 各 1342 点、`/MTd` 1052 点，`bad=0`）。
-- （十）条目 153 的 header-only 变体（比 fork 记录更早构造的静态对象析构时加锁）没有用例。`.review/tmp/B/b1_early.cpp` 修前在两台真 macOS 上
-  都复现，修后只在 libc++ 模拟里跑过，真 macOS 上未跑。
 - （十）条目 158 的上游修复 llvm#229174 合并后，用新版 clang-cl 复跑条目 158 里的程序（本机 xwin + Wine 即可），并看 #233752
   是否随之关闭。跨翻译单元的情形（#233752 所说）本轮未测。
+- （十一）条目 169 的卡死只在 Linux 上以注入延迟演示过，macOS 真机上没有复现；改后只由 CI 编译并跑用例。真机上可照
+  `.review/tmp/C/f1_guard_fork.cpp` 的做法，在 `clocale_load_mutex()` 的首次构造里注入延迟后 fork，比较改前改后子进程是否卡住。
 
 **本机可做、未做**
 
@@ -2381,6 +2531,11 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
 - （十）流级提取的逐位置扫描（`.review/tmp/E/p3_stream.cpp`）没有在 libc++、MSVC STL 上跑；带消毒器的只跑了时间 3 个 locale、数值与货币 1 个。
 - （十）`copyable_mutex` 的内存序只有读码论证，本机只有 x86：可用 GenMC、herd7 一类的工具做模型检查，或在 arm64 上跑 `.review/tmp/B/stress.cpp`。
 - （十）支持下限 GCC 15、Clang 19 本机没有，第十轮全部在 g++ 16.2、clang++ 23.1 上跑；可用容器补。
+- （十一）真库的全量 MSan 构建被未插桩的 libstdc++/glibc 误报淹没（B 试过，约 30 万条），条目 159、161 的证据都来自真头文件的探针与同序的
+  镜像。要在真库上跑 MSan，得连同 MSan 插桩的 libc++ 一起构建。
+- （十一）Windows DLL 的 `DllMain` 与 DLL 卸载时的静态析构持有加载器锁，IOv2 在其中加锁、起帮手线程是否死锁：C 提出，没有展开（与（六）
+  条目 113 的已知限制同根）。
+- （十一）条目 159 的自旋锁在 fork 的子进程里遇实时线程会永远等，只写进了文档，没有用例。
 
 **方法提示**
 
@@ -2439,4 +2594,10 @@ run 48446727399（第一批）、48447167977（问题 5 定形），分支用完
   - mock UCRT（见上）只模拟名字的行为，不模拟 errno，不再用于分配失败注入。
 - （七）只用 gcc 编过不够：clang 23 的 `-Wunused-but-set-global` 等警告在 `-Werror` 下是错误（条目 121 的第一版用例即如此），提交前至少再
   用 clang 或 clang-cl 编一次改到的测试。
+- （十一）给 PR 加用例时，本机只跑 gcc 漏了两处 CI 才发现的错：macOS 的 libc++ 弃用 `char_traits<unsigned char>`，
+  `prefix_tree<unsigned char, …>` 一类在 `-Werror` 下编译失败（条目 165）；CI 的 memcheck 作业在 Valgrind 下跑套件，Valgrind 顶替套件替换的
+  `operator new`，分配失败注入不生效，断言"有失败"的用例要在注入不生效时跳过（条目 160）。加了这类用例的，提交前在本机用 Valgrind 跑一遍
+  改到的套件；只用在概念探测里的隐藏友元另见条目 163。
+- （十一）查退出期的 use-after-dtor：真库的全量 MSan 不可行（见上），用真头文件写 header-only 探针（`constructor(101)` 里 `atexit` 一个
+  加锁函数），共享库模式写与 `iov2_objects.cpp` 同序的镜像 `.so`，都以 clang `-fsanitize=memory` 编译（条目 159）。
 - 审查的中间产物放在不受版本控制的 `.review/`，一轮处理完即并入本笔记并删除；下一轮的探针按各条目与本节的描述重写。
