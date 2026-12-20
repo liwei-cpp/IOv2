@@ -411,6 +411,8 @@ namespace IOv2
      *       库里的算法（`prefix_tree::max_match`、timeio 的 `%EY`）可能连退多步。只保证退一步的
      *       迭代器（如以 `ungetc` 实现 `--` 的）也满足本概念，交给这些算法时，`--` 抛出则调用方
      *       得到这个异常而不是解析失败，`--` 悄悄失败则接着从错误的位置读。
+     * @note 本概念不要求可复制：`prefix_tree::max_match` 对只能移动的迭代器照样可用。会复制
+     *       迭代器的使用者（`timeio::get`、`get_time`）另加 `std::copyable` 约束。
      * @warning 满足本概念**不代表**可以交给 `std::advance` / `std::ranges::advance` 后退。
      *          前者按 C++17 的 `iterator_category` 分派、后者要求 `bidirectional_iterator`
      *          概念，负数实参在两边都是前置条件违反（libstdc++ 开启断言时直接 `abort`）。
@@ -445,6 +447,9 @@ namespace IOv2
      *       satisfies this concept too; handed to those algorithms, a throwing `--` reaches the
      *       caller as that exception instead of a failed parse, and a `--` failing silently
      *       lets the reading go on from the wrong position.
+     * @note This concept does not ask for a copyable iterator: `prefix_tree::max_match` works
+     *       with a move-only one. The users that copy the iterator (`timeio::get`,
+     *       `get_time`) add `std::copyable` to their constraints.
      * @warning Satisfying this concept does **not** mean the iterator may be moved backwards
      *          with `std::advance` / `std::ranges::advance`. The former dispatches on the
      *          C++17 `iterator_category`, the latter requires the `bidirectional_iterator`

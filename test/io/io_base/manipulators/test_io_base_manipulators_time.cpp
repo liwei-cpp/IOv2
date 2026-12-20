@@ -16,6 +16,7 @@
  * std::chrono so that no TZ or DST state can perturb the answer.
  */
 #include <IOv2/common/defs.h>
+#include <IOv2/common/metafunctions.h>
 #include <IOv2/device/mem_device.h>
 #include <IOv2/io/io_base.h>
 #include <IOv2/io/io_manip.h>
@@ -30,9 +31,13 @@
 
 #include <gtest/gtest.h>
 
+#include <concepts>
+#include <cstddef>
 #include <ctime>
+#include <iterator>
 #include <string>
 #include <string_view>
+#include <utility>
 
 using namespace IOv2;
 
@@ -719,4 +724,43 @@ static_assert( !insertable <wchar_t, put_time_t<char>> );
 static_assert( !extractable<wchar_t, get_time_t<char>> );
 static_assert(  insertable <wchar_t, put_time_t<wchar_t>> );
 static_assert(  extractable<wchar_t, get_time_t<wchar_t>> );
+
+// get_time's reading copies the iterator, so it takes only a copyable one, though
+// steppable_back alone admits a move-only iterator that steps back.
+template <bool Copyable>
+struct step_back_iter
+{
+    using value_type       = char;
+    using difference_type  = std::ptrdiff_t;
+    using iterator_concept = std::input_iterator_tag;
+
+    const char* p   = nullptr;
+    const char* end = nullptr;
+
+    step_back_iter(const char* b, const char* e) : p(b), end(e) {}
+    step_back_iter(const step_back_iter&) requires Copyable = default;
+    step_back_iter& operator=(const step_back_iter&) requires Copyable = default;
+    step_back_iter(step_back_iter&&) = default;
+    step_back_iter& operator=(step_back_iter&&) = default;
+
+    char operator*() const { return *p; }
+    step_back_iter& operator++() { ++p; return *this; }
+    void operator++(int) { ++p; }
+    step_back_iter& operator--() { --p; return *this; }
+
+    // A member, not a hidden friend: it is never called, only named by the concept below,
+    // and clang reports a friend never called (-Wunneeded-internal-declaration).
+    bool operator==(std::default_sentinel_t) const { return p == end; }
+};
+static_assert(steppable_back<step_back_iter<false>>);
+static_assert(!std::copyable<step_back_iter<false>>);
+
+template <typename TIter>
+concept get_time_reads_from = requires (TIter it, ios_base<char>& b, const locale<char>& loc,
+                                        const get_time_t<char>& f) {
+    io_traits<char, get_time_t<char>>::sread(std::move(it), std::default_sentinel, b, loc, f);
+};
+
+static_assert( !get_time_reads_from<step_back_iter<false>> );
+static_assert(  get_time_reads_from<step_back_iter<true>> );
 }

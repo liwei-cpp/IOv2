@@ -1613,7 +1613,7 @@ struct io_traits<TChar, get_time_t<TChar>>
      * @endif
      */
     template <typename TIter, std::sentinel_for<TIter> TSent>
-        requires (std::is_same_v<TChar, typename TIter::value_type>
+        requires (std::is_same_v<TChar, typename TIter::value_type> && std::copyable<TIter>
                   && (steppable_back<TIter> || specialization_of<TIter, ichannel_iterator>))
     static TIter sread(TIter s, TSent s_end, ios_base<TChar>&, const locale<TChar>& loc,
                        const get_time_t<TChar>& f)
