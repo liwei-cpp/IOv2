@@ -486,8 +486,18 @@ struct stamp_input_iterator<TIter>
         : m_internal() {}
 
     stamp_input_iterator(const stamp_input_iterator&) = default;
-    stamp_input_iterator& operator=(const stamp_input_iterator&) = default;
     stamp_input_iterator(stamp_input_iterator&&) noexcept = default;
+
+    // Not defaulted: member by member it took the other channel first and then copied the
+    // record, so an allocation failing in the copy left this iterator on the other channel with
+    // part of the other record, and what it had read from its own channel could no longer be
+    // put back. Copied whole first, then moved in without a throw, it is left as it was.
+    stamp_input_iterator& operator=(const stamp_input_iterator& val)
+    {
+        stamp_input_iterator copy(val);
+        *this = std::move(copy);
+        return *this;
+    }
 
     // Not defaulted: a self-move would empty the record, and rollback() would then put nothing
     // back. Self-move changes nothing, as for every IOv2 type with state of its own.
