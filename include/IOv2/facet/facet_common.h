@@ -459,7 +459,7 @@ struct facet_create_pack_tail<facet_create_pack<H, T...>>
  * 检测字符值是否超出 `wchar_t` 的可表示范围。
  *
  * 用于在任何 facet 的 API 边界处保护 C 库的 `*_l` 宽字符函数
- * （`iswctype_l`、`towupper_l`、`towlower_l`、`wctob` 等），因为 C 标准规定，
+ * （`iswctype_l`、`towupper_l`、`towlower_l`、`wcrtomb` 等），因为 C 标准规定，
  * 对不能以 `wchar_t` 表示的输入，这些函数的行为是由实现定义的。
  *
  * 仅对 `CharT == char32_t` 且平台上 `char32_t` 覆盖范围严格大于 `wchar_t` 的情况
@@ -482,7 +482,7 @@ struct facet_create_pack_tail<facet_create_pack<H, T...>>
  * @lang{EN}
  * Returns `true` if `c` has no `wchar_t` representation. Used to guard the
  * C `*_l` wide-character functions (`iswctype_l`, `towupper_l`, `towlower_l`,
- * `wctob`, ...) at any facet's API boundary, since the C standard says
+ * `wcrtomb`, ...) at any facet's API boundary, since the C standard says
  * their behaviour is implementation-defined for inputs that are not
  * representable as a `wchar_t`.
  *

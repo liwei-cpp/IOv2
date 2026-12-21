@@ -55,6 +55,7 @@
 #include <IOv2/common/clocale_wrapper.h>
 #include <IOv2/common/defs.h>
 #include <IOv2/common/metafunctions.h>
+#include <IOv2/cvt/platform/crt_backend.h>
 #include <IOv2/facet/facet_common.h>
 #include <IOv2/facet/platform/ctype_backend.h>
 
@@ -623,13 +624,17 @@ public:
 
     /**
      * @lang{ZH}
-     * 将宽字符 `wc` 窄化为 `char`，通过 `wctob` 实现。
+     * 将宽字符 `wc` 窄化为 `char`：从初始状态 `wcrtomb` 恰好得到一个字节时取那个字节。
      *
-     * 对超出 `wchar_t` 表示范围的值，返回 `std::nullopt`。对 `wctob` 返回 `EOF`
-     * 的值（无对应单字节表示），同样返回 `std::nullopt`。
+     * 对超出 `wchar_t` 表示范围的值，返回 `std::nullopt`。无法编码、或编码不止一个字节的
+     * 值，同样返回 `std::nullopt`。
      *
-     * @note `wctob` 没有 `_l` 变体，读取的是调用线程当前激活的 locale。因此本函数
-     * 在调用 `wctob` 期间通过 `clocale_user` 临时将线程 locale 切换为 `m_inter_locale`
+     * 不用 `wctob`：UCRT 的 `wctob` 按带符号的 `char` 返回字节，映射到 0xFF 的字符
+     * （1252 的 ÿ、1251 的 я）得到 -1，与 `EOF` 无从区分。`wcrtomb` 分开给出字节数与字节，
+     * 其余字符上与 `wctob` 的结果相同。
+     *
+     * @note `wcrtomb` 没有 `_l` 变体，读取的是调用线程当前激活的 locale。因此本函数
+     * 在调用期间通过 `clocale_user` 临时将线程 locale 切换为 `m_inter_locale`
      * 并在作用域结束时恢复。
      *
      * **可见副作用**：在此函数执行窗口内，调用线程的 locale 为 `m_inter_locale`，而非
@@ -640,14 +645,20 @@ public:
      * @endif
      *
      * @lang{EN}
-     * Narrows wide character `wc` to `char` via `wctob`.
+     * Narrows wide character `wc` to `char`: the byte, when `wcrtomb` from the initial
+     * state gives exactly one.
      *
      * Returns `std::nullopt` for values outside the `wchar_t` representable range,
-     * and for values for which `wctob` returns `EOF` (no single-byte representation).
+     * and for values that cannot be encoded or take more than one byte.
      *
-     * @note `wctob` has no `_l` variant — it reads whatever locale is currently active
+     * Not `wctob`: the UCRT's returns the byte as a signed `char`, so a character that
+     * maps to 0xFF (ÿ under 1252, я under 1251) gets -1, which cannot be told from `EOF`.
+     * `wcrtomb` reports the count and the byte apart, and agrees with `wctob` on every
+     * other character.
+     *
+     * @note `wcrtomb` has no `_l` variant — it reads whatever locale is currently active
      * on the calling thread. Therefore this function temporarily installs
-     * `m_inter_locale` via `clocale_user` for the duration of the `wctob` call and
+     * `m_inter_locale` via `clocale_user` for the duration of the call and
      * restores the previous locale on scope exit.
      *
      * **Visible side effect**: for the window of this call, the calling thread's locale
@@ -673,9 +684,10 @@ public:
     {
         if (out_of_wchar_range(wc)) return std::nullopt;
         clocale_user guard(m_inter_locale);
-        const int c = wctob(wc);
-        if (c == EOF) return std::nullopt;
-        else return static_cast<char>(c);
+        std::array<char, MB_LEN_MAX> buf{};
+        std::mbstate_t state{};
+        if (detail::crt_wcrtomb(buf, static_cast<wchar_t>(wc), state) != 1) return std::nullopt;
+        return buf[0];
     }
 
 private:
