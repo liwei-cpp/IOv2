@@ -583,8 +583,112 @@ namespace
         }).join();
         return res;
     }
+
+    // The string NLS gives for item of the locale named nls, in ASCII; empty if it gives none or
+    // one with other characters.
+    std::string nls_ascii(const wchar_t* nls, LCTYPE item)
+    {
+        wchar_t text[128] = {};
+        if (GetLocaleInfoEx(nls, item, text, 128) <= 1)
+            return {};
+        std::string res;
+        for (const wchar_t* p = text; *p != L'\0'; ++p)
+        {
+            if (*p >= 0x80)
+                return {};
+            res += static_cast<char>(*p);
+        }
+        return res;
+    }
+
+    // Every locale the system has, by the names a program would give: its BCP-47 name, and for a
+    // specific locale that with ".utf8" and the abbreviated "LLL_CCC".
+    BOOL CALLBACK add_system_locale(LPWSTR nls, DWORD /*flags*/, LPARAM names)
+    {
+        auto& res = *reinterpret_cast<std::vector<std::string>*>(names);   // NOLINT(performance-no-int-to-ptr)
+        const std::string bcp47 = nls_ascii(nls, LOCALE_SNAME);
+        if (bcp47.empty())
+            return TRUE;
+        res.push_back(bcp47);
+        if (bcp47.find('-') == std::string::npos)
+            return TRUE;
+        res.push_back(bcp47 + ".utf8");
+        const std::string language = nls_ascii(nls, LOCALE_SABBREVLANGNAME);
+        const std::string country = nls_ascii(nls, LOCALE_SABBREVCTRYNAME);
+        if (!language.empty() && !country.empty())
+            res.push_back(language + '_' + country);
+        return TRUE;
+    }
 }
 #endif
+
+// A locale is built without switching a thread: _wcreate_locale, what the wrapper keeps read
+// from the UCRT's own data. Every locale the system has, by every name add_system_locale gives,
+// builds, if it does, the very locale a fresh thread setlocale sets to the name is in; one that
+// clocale_user switches another thread to; and one whose ctype_name() builds its LC_CTYPE
+// again, in another thread.
+TEST(ClocaleWrapperWindows, EverySystemLocaleIsTheOneSetlocaleGives)
+{
+#if IOV2_TEST_WINDOWS
+    std::vector<std::string> names;
+    ASSERT_TRUE(EnumSystemLocalesEx(add_system_locale, LOCALE_ALL, reinterpret_cast<LPARAM>(&names), nullptr));
+    std::size_t built = 0;
+    std::vector<std::string> wrong;
+    for (const std::string& name : names)
+    {
+        std::optional<clocale_wrapper> loc;
+        try
+        {
+            loc.emplace(name);
+        }
+        catch (const io_error&)
+        {
+            continue;   // a locale no name gives back in every thread, refused as before
+        }
+        ++built;
+        const detail::clocale_handle h = loc->handle();
+        bool same = false, switched = false, ctype_again = false;
+        std::thread([&] {
+            _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+            // What the thread last parsed counts (see clocale_settle): parsed afresh. Set wide:
+            // the narrow setlocale returns null when the name it reads back does not narrow
+            // ("ZZZ_GTM" reads back as "Qʼeqchiʼ_Guatemala.936", with U+02BC), the locale set.
+            _wsetlocale(LC_ALL, L"en-US");
+            _wsetlocale(LC_ALL, L"C");
+            const std::wstring wide(name.begin(), name.end());   // ASCII
+            same = _wsetlocale(LC_ALL, wide.c_str()) != nullptr && detail::clocale_is(h->id, LC_ALL);
+        }).join();
+        std::thread([&] {
+            try
+            {
+                const clocale_user user(*loc);
+                switched = detail::clocale_is(h->id, LC_ALL);
+            }
+            catch (const std::exception&)
+            {
+            }
+        }).join();
+        std::thread([&] {
+            try
+            {
+                const clocale_wrapper ctype(loc->ctype_name());
+                ctype_again = ctype.handle()->ctype_bcp47 == h->ctype_bcp47 && ctype.handle()->ctype_cp == h->ctype_cp;
+            }
+            catch (const std::exception&)
+            {
+            }
+        }).join();
+        if (!same || !switched || !ctype_again)
+            wrong.push_back(name + (same ? "" : " not-setlocale's") + (switched ? "" : " not-switched") +
+                            (ctype_again ? "" : " ctype_name=" + loc->ctype_name()));
+    }
+    EXPECT_GT(built, names.size() / 2) << built << " of " << names.size() << " built";
+    EXPECT_TRUE(wrong.empty()) << wrong.size() << " wrong, the first: " << wrong.front();
+    std::printf("[          ] %zu names, %zu built\n", names.size(), built);
+#else
+    GTEST_SKIP() << "the CRT's locale names";
+#endif
+}
 
 // The CRT does not know "POSIX", so neither does the wrapper.
 TEST(ClocaleWrapperWindows, PosixIsNotAName)
@@ -1164,8 +1268,8 @@ TEST(ClocaleWrapperWindows, APerThreadLocaleReadBackUnderANameOnlyItsThreadTakes
 #endif
 }
 
-// Resolving a name goes through setlocale, in per-thread mode; the thread's locale and
-// mode are as they were afterwards.
+// A locale is built by _wcreate_locale, which switches no thread: the thread's locale and mode
+// are as they were afterwards.
 TEST(ClocaleWrapperWindows, ConstructionLeavesTheThreadLocaleAlone)
 {
 #if IOV2_TEST_WINDOWS

@@ -51,6 +51,11 @@
   （`"LC_COLLATE=…;LC_CTYPE=…;…"`），否则抛 `io_error`，与 glibc 一致。与 CRT 一样，以 `LC_` 打头的
   名字才算复合名字，末尾可以有一个 `;`。此前 CRT 只要有一个类别认得就接受，缺的和不认得的类别沿用
   调用线程原来的 locale：`"LC_CTYPE=C"` 的结果随调用线程而变，含不认得类别的名字悄悄得到别的 locale。
+- Windows 上，`clocale_wrapper` 读 UCRT 未公开的内部数据 `__crt_locale_data`（Windows SDK 10.0.10240 到
+  10.0.26100 的 UCRT 源码里布局相同），每个进程第一次构造时核对一次，不符时构造抛 `io_error`。Wine 自带的
+  `ucrtbase.dll` 布局不同：以动态 CRT（`/MD`）在 Wine 下运行的程序，构造有名字的 locale 与解析用户缺省
+  locale 都抛 `io_error`；静态链接 UCRT（`/MT`）的程序不受影响。共享库模式下 `clocale_wrapper` 的内部
+  结构随之改变，已在上面「共享库模式不兼容」一条之列。
 - header-only 模式下，Linux（glibc）上包含 `copyable_mutex.h`（几乎所有流头文件都会间接包含）的模块
   载入后不可卸载，与 macOS 和共享库模式相同：`dlclose` 之后它仍留在内存里，再以同一路径 `dlopen`
   得到的仍是这一份，要载入新版本须换一个文件名。原因见「修复」里 Linux 插件卸载一条。为此 Linux 上
@@ -94,6 +99,12 @@
   （`__stdio_common_vsprintf`、`_strtod_l` 等）。真机上每个值的开销：全局模式从约 0.8 µs 降到 0.2 µs；
   per-thread 模式从约 13 µs 降到 0.2 µs，也不再在线程第一次遇到时起临时线程确认它能否切回。构造、拷贝
   `clocale_wrapper("C")` 同样不再切换或起线程，持有加载器锁时也可进行。
+- Windows 上，构造 `clocale_wrapper` 与解析用户缺省 locale（标准流的初始 locale）不再切换线程，也不再起
+  线程：改在调用线程上用 `_wcreate_locale` 构造，名字、代码页等从 UCRT 的内部数据读出。此前调用线程处于
+  per-thread 模式时，构造要先起一个线程确认它的 locale 恢复得了，持有加载器锁时（`DllMain`、DLL 的静态
+  初始化与析构，如 `FreeLibrary` 期间）因此死锁；现在构造不论线程模式都可以在那里进行。复制不再调用 CRT，
+  副本与原对象共用同一个建好后不再改变的 locale。`clocale_user` 仍要切换调用线程，per-thread 模式下仍可能
+  起线程，标准流在 DLL 静态初始化时进的守卫因此仍会死锁，留待后续修复。
 - 输入还没到末尾、却已没有字符可读时，`operator>>` 不再丢掉刚读完的值而流仍显示成功。这样的输入有：以移位序列结尾的状态
   依赖编码文本（如 IOv2 自己写出的 ISO-2022-JP 文件）、打开后变短的文件、要读一次才知道到了末尾的自定义设备。
   `ignore(n)` 在这样的末尾也不再多算一个字符，而是置 `eofbit`。为此，`ichannel_iterator` 与末尾比较时会预读一个字符，
@@ -303,8 +314,9 @@
 - Windows 上，复合名字里某个类别的名字长达 131 个字符以上、而 CRT 单独设置这个类别时接受它（如
   `"English_United States.1252,"` 之后接任意长的修饰符），`clocale_wrapper` 照常构造，不再由 CRT 当作
   无效参数而终止进程。`LC_ALL` 等环境变量是这样的名字时，包含 IOv2 标准流的程序都会在解析初始 locale
-  时退出。现在复合名字逐个类别设置，不再交给 CRT 解析复合名字的那段代码。顺带，末尾一个类别的名字为空
-  时（`…;LC_TIME=`）与其它位置一样取用户缺省，此前抛 `io_error`。
+  时退出。现在交给 CRT 的复合名字里，每个类别的名字都先去掉修饰符；去掉之后仍达到 131 个字符的（Windows
+  自己的名字没有一段超过 38 个字符）抛 `io_error`。顺带，末尾一个类别的名字为空时（`…;LC_TIME=`）与其它
+  位置一样取用户缺省，此前抛 `io_error`。
 - macOS 上，`"C"` 与 `"POSIX"` 的 `ctype_name()`（以及宽字符标准流的 `code()`）不再随别处建另一个而
   改变，并发时也不再报出 `"COSIX"`、`"P"` 这样写坏的名字。Apple 的 libc 里两者共用一个 `LC_CTYPE`
   组件，每次 `newlocale` 另一个都改写组件里的名字，`querylocale` 报的就是它：持有的 `"C"` 在别处建过
@@ -873,6 +885,14 @@ have no release line of their own.
   known, leaving the missing and unknown ones as the calling thread had them: what
   `"LC_CTYPE=C"` gave depended on the calling thread, and a name with an unknown category
   quietly got another locale.
+- On Windows, `clocale_wrapper` reads the UCRT's undocumented internal `__crt_locale_data` (laid
+  out the same in the UCRT sources of every Windows SDK from 10.0.10240 to 10.0.26100), checked
+  once per process at the first construction, which throws `io_error` if it does not match.
+  Wine's own `ucrtbase.dll` lays it out otherwise: a program running under Wine with the dynamic
+  CRT (`/MD`) throws `io_error` building a named locale or resolving the user's default one; one
+  linking the UCRT statically (`/MT`) does not. In shared mode the internal structure behind
+  `clocale_wrapper` changes along with it, among the incompatibilities the shared-mode entry
+  above lists.
 - In header-only mode, on Linux (glibc), a module that includes `copyable_mutex.h` (nearly every
   stream header does, indirectly) cannot be unloaded once loaded, as on macOS and in shared
   mode: it stays in memory after `dlclose`, and a `dlopen` of the same path gives the same one
@@ -939,6 +959,16 @@ have no release line of their own.
   meets it, to make sure it can be switched back. Constructing and copying
   `clocale_wrapper("C")` no longer switch a thread or start one either, so they can be done under
   the loader lock.
+- On Windows, building a `clocale_wrapper` and resolving the user's default locale (the standard
+  streams' initial locale) no longer switch a thread or start one: a locale is built on the
+  calling thread by `_wcreate_locale`, its names and code pages read from the UCRT's internal
+  data. Where the calling thread was in per-thread mode, construction used to start a thread
+  first to make sure its locale could be put back, which deadlocked under the loader lock (in
+  `DllMain`, or a DLL's static initialization and destruction, as during `FreeLibrary`); it can
+  now be done there whatever the thread's mode. A copy no longer calls the CRT and shares the
+  locale, which never changes once built. `clocale_user` still switches the calling thread and
+  may still start a thread in per-thread mode, so the guards the standard streams enter during
+  a DLL's static initialization still deadlock there; that is left for later.
 - Where the input is not at its end but has no character left, `operator>>` no longer drops the
   value it has just read while the stream still reports success. Such input is text in a
   state-dependent encoding that ends in a shift sequence (an ISO-2022-JP file IOv2 itself wrote,
@@ -1264,10 +1294,11 @@ have no release line of their own.
   though the CRT takes it for that category alone (`"English_United States.1252,"` followed by a
   modifier of any length, say), builds a `clocale_wrapper`, where the CRT used to take it for an
   invalid parameter and end the process. With such a name in `LC_ALL` or the like, a program
-  including IOv2's standard streams exited while resolving the initial locales. A composite name
-  is now set a category at a time and no longer handed to the CRT's code that parses composite
-  names. Along with it, an empty name for the last category (`...;LC_TIME=`) means the user's
-  default, as it does elsewhere in the name; it used to throw `io_error`.
+  including IOv2's standard streams exited while resolving the initial locales. Each category's
+  name in the composite name handed to the CRT now has its modifier taken off first; one still
+  131 characters or more without it (no part of a name Windows has is longer than 38) throws
+  `io_error`. Along with it, an empty name for the last category (`...;LC_TIME=`) means the
+  user's default, as it does elsewhere in the name; it used to throw `io_error`.
 - On macOS, `ctype_name()` of `"C"` and `"POSIX"` (and the wide standard streams' `code()`) no
   longer changes when the other one is built elsewhere, nor comes back as a half-written name
   such as `"COSIX"` or `"P"` under concurrency. In Apple's libc the two share one `LC_CTYPE`
