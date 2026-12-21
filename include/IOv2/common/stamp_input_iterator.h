@@ -323,7 +323,7 @@ struct stamp_input_iterator<TIter>
         // By the C++20 concept this specialization is constrained on: std::advance goes by
         // iterator_category, which a view iterator returning by value reports as input.
         // In pieces the difference_type can hold, as the count may be wider (stamp_steps_t).
-        constexpr auto most = static_cast<steps_type>(std::numeric_limits<difference_type>::max());
+        constexpr auto most = static_cast<steps_type>((std::numeric_limits<difference_type>::max)());
         while (m_pos > 0)
         {
             const steps_type n = m_pos < most ? m_pos : most;
