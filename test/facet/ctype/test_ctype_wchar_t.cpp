@@ -561,3 +561,31 @@ TEST(CtypeWchar, CodePageLocalesMapCaseByUnicode)
     GTEST_SKIP() << "code-page locale names such as English_United States.1252 are the UCRT's";
 #endif
 }
+
+// The UCRT's wctob returns the byte as a signed char, so the character that maps
+// to 0xFF came back as -1, which is EOF, and narrow said it had no byte.  U+00FF
+// goes through the cached table, я past it; their neighbours narrowed already.
+TEST(CtypeWchar, CodePageLocalesNarrowToByteFF)
+{
+#if IOV2_TEST_WINDOWS
+    auto latin = conf_for("English_United States.1252");
+    const ctype<wchar_t> latin_obj(latin);
+    EXPECT_EQ(latin->narrow(L'ÿ'), '\xFF');
+    EXPECT_EQ(latin_obj.narrow(L'ÿ'), '\xFF');
+    EXPECT_EQ(latin_obj.narrow(L'þ'), '\xFE');
+    EXPECT_EQ(latin_obj.narrow(L'€'), '\x80');
+
+    auto cyrillic = conf_for("ru-RU");
+    const ctype<wchar_t> cyrillic_obj(cyrillic);
+    EXPECT_EQ(cyrillic->narrow(L'я'), '\xFF');
+    EXPECT_EQ(cyrillic_obj.narrow(L'я'), '\xFF');
+    EXPECT_EQ(cyrillic_obj.narrow(L'ю'), '\xFE');
+
+    // A character that takes two bytes has no single byte to narrow to.
+    const ctype<wchar_t> gbk_obj(conf_for(".936"));
+    EXPECT_EQ(gbk_obj.narrow(L'A'), 'A');
+    EXPECT_EQ(gbk_obj.narrow(L'你'), std::nullopt);
+#else
+    GTEST_SKIP() << "code-page locale names such as English_United States.1252 are the UCRT's";
+#endif
+}

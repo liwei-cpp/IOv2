@@ -79,6 +79,9 @@
 
 #### 修复
 
+- Windows 上，`ctype<wchar_t>` 的 `narrow` 不再把映射到字节 0xFF 的字符当作没有单字节表示，例如 1252 的
+  ÿ、1251 的 я（俄语常用字母）。UCRT 的 `wctob` 把字节当带符号的 `char` 返回，0xFF 得到 -1，与 `EOF` 相同；
+  现在改用 `wcrtomb`，结果恰为一个字节时取那个字节，其余字符的结果不变。glibc 与 macOS 不受影响。
 - glibc 上，多个线程同时首次使用不同的 locale 时，`numeric` 与 `monetary` 不再可能取到别的线程那个 locale 的标点与
   货币格式，或读到已卸下的 locale 数据而崩溃。取错的数据此前还会留在缓存里，此后用这个 locale 的流都写错、读错。
   原因是 glibc 的 `localeconv()` 把结果写进全进程共用的缓冲区；现在改为经 `nl_langinfo` 读取，取到的数据与
@@ -902,6 +905,11 @@ have no release line of their own.
 
 #### Fixed
 
+- On Windows, `ctype<wchar_t>::narrow` no longer takes the character that maps to byte 0xFF
+  for one without a single-byte form: ÿ under 1252, я (a common Russian letter) under 1251.
+  The UCRT's `wctob` returns the byte as a signed `char`, so 0xFF came back as -1, which is
+  `EOF`; `narrow` now goes through `wcrtomb` and takes the byte when there is exactly one,
+  every other character narrowing as before. glibc and macOS were not affected.
 - On glibc, when several threads use different locales for the first time at once, `numeric`
   and `monetary` can no longer get the punctuation and currency format of another thread's
   locale, or crash reading locale data already unloaded. The wrong data used to stay in the
