@@ -67,7 +67,8 @@ namespace
         static const char* const ops[] = {"Construct", "Copy", "Guard", "NativeName"};
         std::string name = ops[static_cast<int>(info.param.what)];
         name += info.param.per_thread ? "PerThread" : "Global";
-        name += std::string(info.param.target) == "en-US" ? "Bcp47" : "CrtName";
+        const std::string target = info.param.target;
+        name += target == "en-US" ? "Bcp47" : target == "C" ? "C" : "CrtName";
         return name;
     }
 
@@ -338,7 +339,14 @@ INSTANTIATE_TEST_SUITE_P(, ClocaleCrtAllocFailure,
                                          sweep_case{"English_United States.1252", false, op::guard},
                                          sweep_case{"English_United States.1252", true, op::construct},
                                          sweep_case{"English_United States.1252", true, op::copy},
-                                         sweep_case{"English_United States.1252", true, op::guard}),
+                                         sweep_case{"English_United States.1252", true, op::guard},
+                                         // "C" is built without the CRT's parser (clocale_create_c).
+                                         sweep_case{"C", false, op::construct},
+                                         sweep_case{"C", false, op::copy},
+                                         sweep_case{"C", false, op::guard},
+                                         sweep_case{"C", true, op::construct},
+                                         sweep_case{"C", true, op::copy},
+                                         sweep_case{"C", true, op::guard}),
                          case_name);
 
 // The threads the library starts for a calling thread in per-thread mode (to ask whether it can

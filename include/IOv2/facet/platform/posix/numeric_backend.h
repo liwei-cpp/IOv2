@@ -39,11 +39,17 @@
 
 #pragma once
 
+#include <IOv2/common/clocale_wrapper.h>
+
 #include <clocale>
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <langinfo.h>
 #include <optional>
 #include <string>
+#include <type_traits>
 
 namespace IOv2::detail
 {
@@ -117,4 +123,41 @@ inline numeric_raw_punct numeric_read_punct()
     res.falsename = numeric_bool_name(nl_langinfo(numeric_nostr));
     return res;
 }
+
+// The "C"-locale snprintf and strto* numeric formats and parses floating-point values with,
+// whatever the calling thread's locale: here the plain functions, the thread switched to "C"
+// for the lifetime of the object (one uselocale each way). Constructing one builds
+// c_clocale() on first use and throws what that or the switch throws.
+class numeric_c_ops
+{
+public:
+    numeric_c_ops() : m_guard(c_clocale()) {}
+
+    // C99's snprintf: the length needed when size is too small, negative on an error.
+    template <typename... TArgs>
+    int print(char* buf, std::size_t size, const char* fmt, TArgs... args) const noexcept
+    {
+        // Unqualified: with _FORTIFY_SOURCE, glibc may define snprintf as a macro (under clang),
+        // which std::snprintf would not survive.
+        return snprintf(buf, size, fmt, args...);
+    }
+
+    // strtof, strtod or strtold, as T is float, double or long double.
+    template <typename T>
+    T parse(const char* s, char** end) const noexcept
+    {
+        if constexpr (std::is_same_v<T, float>)
+            return std::strtof(s, end);
+        else if constexpr (std::is_same_v<T, double>)
+            return std::strtod(s, end);
+        else
+        {
+            static_assert(std::is_same_v<T, long double>);
+            return std::strtold(s, end);
+        }
+    }
+
+private:
+    clocale_user m_guard;
+};
 }

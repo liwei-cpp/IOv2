@@ -90,6 +90,10 @@
   `newlocale` 不加锁地使用静态数据，IOv2 现在逐个载入有名字的 locale；程序别处直接调用 `newlocale`、`setlocale` 或
   构造有名字的 `std::locale` 仍须避免与之同时进行。共享库模式下 `libiov2` 为此多导出 `detail::clocale_load_mutex()`。
 - 浮点数的输出与输入不再每次构造一个 `"C"` locale，改用各线程共用的一个；Windows 上省去的开销尤其大。
+- Windows 上，浮点数的输出与输入不再切换调用线程的 locale，改为把 `"C"` 的 `_locale_t` 直接交给 UCRT
+  （`__stdio_common_vsprintf`、`_strtod_l` 等）。真机上每个值的开销：全局模式从约 0.8 µs 降到 0.2 µs；
+  per-thread 模式从约 13 µs 降到 0.2 µs，也不再在线程第一次遇到时起临时线程确认它能否切回。构造、拷贝
+  `clocale_wrapper("C")` 同样不再切换或起线程，持有加载器锁时也可进行。
 - 输入还没到末尾、却已没有字符可读时，`operator>>` 不再丢掉刚读完的值而流仍显示成功。这样的输入有：以移位序列结尾的状态
   依赖编码文本（如 IOv2 自己写出的 ISO-2022-JP 文件）、打开后变短的文件、要读一次才知道到了末尾的自定义设备。
   `ignore(n)` 在这样的末尾也不再多算一个字符，而是置 `eofbit`。为此，`ichannel_iterator` 与末尾比较时会预读一个字符，
@@ -928,6 +932,13 @@ have no release line of their own.
   shared mode `libiov2` exports `detail::clocale_load_mutex()` for it.
 - Writing and reading a floating-point number no longer constructs a `"C"` locale each time but
   uses one all threads share, which saves the most on Windows.
+- On Windows, writing and reading a floating-point number no longer switches the calling thread's
+  locale: the `"C"` `_locale_t` goes to the UCRT itself (`__stdio_common_vsprintf`, `_strtod_l` and
+  the like). On real machines each value costs 0.2 µs, down from about 0.8 µs in global mode and
+  about 13 µs in per-thread mode, where no thread is started any more, the first time a thread
+  meets it, to make sure it can be switched back. Constructing and copying
+  `clocale_wrapper("C")` no longer switch a thread or start one either, so they can be done under
+  the loader lock.
 - Where the input is not at its end but has no character left, `operator>>` no longer drops the
   value it has just read while the stream still reports success. Such input is text in a
   state-dependent encoding that ends in a shift sequence (an ISO-2022-JP file IOv2 itself wrote,

@@ -862,13 +862,14 @@ private:
         std::vector<char> vec_cs(cs_size);
 
         {
-            clocale_user guard(detail::c_clocale());
+            // snprintf in the "C" locale: on POSIX under a guard, on Windows with a _locale_t.
+            const detail::numeric_c_ops c_ops;
 
             auto do_snprintf = [&](char* buf, std::size_t size) {
                 if (fltfield == (ios_defs::fixed | ios_defs::scientific))
-                    return snprintf(buf, size, fbuf.data(), v);
+                    return c_ops.print(buf, size, fbuf.data(), v);
                 else
-                    return snprintf(buf, size, fbuf.data(), static_cast<int>(prec), v);
+                    return c_ops.print(buf, size, fbuf.data(), static_cast<int>(prec), v);
             };
 
             // snprintf returns int. Trap negative (encoding error) before
@@ -2157,14 +2158,9 @@ private:
         char* parse_end = nullptr;
 
         {
-            clocale_user guard(detail::c_clocale());
-
-            if constexpr (std::is_same_v<TCarrier, float>)
-                parsed = strtof(s, &parse_end);
-            else if constexpr (std::is_same_v<TCarrier, double>)
-                parsed = strtod(s, &parse_end);
-            else
-                parsed = strtold(s, &parse_end);
+            // strtof/strtod/strtold in the "C" locale: on POSIX under a guard, on Windows with a _locale_t.
+            const detail::numeric_c_ops c_ops;
+            parsed = c_ops.parse<TCarrier>(s, &parse_end);
         }
 
         // Decide the semantic result before committing it to the caller. A malformed
