@@ -17,14 +17,28 @@
 
 #include <compare>
 #include <concepts>
+#include <cstddef>
 #include <forward_list>
 #include <iterator>
+#include <limits>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 
 namespace IOv2
 {
+namespace detail
+{
+// The steps a stamp_input_iterator has taken, counted in a type no narrower than ptrdiff_t.
+// std::weakly_incrementable lets a difference_type be any signed integer type, signed char
+// included; counted in that, 128 steps forward would wrap to a negative count, and the rollback
+// would step forward instead of back. A difference_type at least as wide (an integer-class type
+// among them) is kept.
+template <typename TDiff>
+using stamp_steps_t = std::conditional_t<std::is_integral_v<TDiff> && (sizeof(TDiff) < sizeof(std::ptrdiff_t)),
+                                         std::ptrdiff_t, TDiff>;
+}
+
 /**
  * @lang{ZH}
  * 可以回滚到起始位置的输入迭代器包装。主模板只有声明：下面三个特化分别对应双向迭代器、单趟但能
@@ -308,8 +322,20 @@ struct stamp_input_iterator<TIter>
     {
         // By the C++20 concept this specialization is constrained on: std::advance goes by
         // iterator_category, which a view iterator returning by value reports as input.
-        if (m_pos) std::ranges::advance(m_internal, -m_pos);
-        m_pos = 0;
+        // In pieces the difference_type can hold, as the count may be wider (stamp_steps_t).
+        constexpr auto most = static_cast<steps_type>(std::numeric_limits<difference_type>::max());
+        while (m_pos > 0)
+        {
+            const steps_type n = m_pos < most ? m_pos : most;
+            std::ranges::advance(m_internal, static_cast<difference_type>(-n));
+            m_pos -= n;
+        }
+        while (m_pos < 0)
+        {
+            const steps_type n = -m_pos < most ? -m_pos : most;
+            std::ranges::advance(m_internal, static_cast<difference_type>(n));
+            m_pos += n;
+        }
     }
 
     /**
@@ -327,8 +353,10 @@ struct stamp_input_iterator<TIter>
      */
     [[nodiscard]] TIter internal() const { return m_internal; }
 private:
-    TIter           m_internal;
-    difference_type m_pos;
+    using steps_type = detail::stamp_steps_t<difference_type>;
+
+    TIter      m_internal;
+    steps_type m_pos;
 };
 
 /**
@@ -429,8 +457,8 @@ struct stamp_input_iterator<TIter>
      */
     [[nodiscard]] TIter internal() const { return m_internal; }
 private:
-    TIter           m_internal;
-    difference_type m_pos = 0;
+    TIter                                   m_internal;
+    detail::stamp_steps_t<difference_type>  m_pos = 0;
 };
 
 /**

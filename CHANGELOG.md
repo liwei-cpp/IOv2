@@ -122,6 +122,10 @@
     `std::lower_bound` 等按类别分派的算法因此编译不过。
   - 移动构造与移动赋值的 `noexcept` 随被包装迭代器的移动而定。此前无条件 `noexcept`，被包装迭代器的
     移动抛出时进程终止，`std::vector` 等也会误以为移动不抛。
+- `stamp_input_iterator` 包装双向或单趟可后退的迭代器时，前进的步数改用不窄于 `std::ptrdiff_t` 的类型计数。
+  此前以被包装迭代器的 `difference_type` 计数，而 `std::weakly_incrementable` 允许它是 `signed char`
+  一类的窄类型：净前进 128 步就回绕成负数，`rollback()` 不退反进，输入不够长时越界；`difference_type`
+  为 `int` 时越过 `INT_MAX` 步是有符号溢出。双向特化的 `rollback()` 按 `difference_type` 容得下的长度分段后退。
 - Capacity ≤ 65536 的 `lru_cache` 一律在第一次插入时预留哈希桶，此后不再扩容。此前只在判断键的哈希或比较
   可能抛出时才预留，判断要猜 MSVC STL 扩容时实际求值的表达式（哈希结果按 `static_cast<size_t>` 直接初始化，
   `==` 经 `std::equal_to` 按 `return a == b;` 复制初始化成 `bool`），几次都猜漏：哈希返回能转换成 `size_t`
@@ -973,6 +977,13 @@ have no release line of their own.
   - the move constructor and move assignment are `noexcept` as far as the wrapped iterator's
     moves are. They were `noexcept` regardless, so a throwing move of the wrapped iterator
     ended the process, and `std::vector` and the like took the move for safe.
+- `stamp_input_iterator` wrapping a bidirectional or a single-pass, step-back iterator counts
+  the steps taken in a type no narrower than `std::ptrdiff_t`. It counted them in the wrapped
+  iterator's `difference_type`, which `std::weakly_incrementable` lets be as narrow as
+  `signed char`: 128 net steps forward wrapped to a negative count, `rollback()` stepped
+  forward instead of back, and past a short input out of range; with an `int`
+  `difference_type`, going past `INT_MAX` steps was a signed overflow. The bidirectional
+  specialization's `rollback()` steps back in pieces the `difference_type` can hold.
 - An `lru_cache` of Capacity up to 65536 reserves its buckets on its first insert, whatever its
   key, and its map never grows after. It reserved only when the key's hash or `==` was judged
   able to throw, and judging meant predicting the expressions the MSVC STL evaluates as the map

@@ -704,6 +704,69 @@ TEST(StampInputIterator, RollbackStepsBackASinglePassIterator)
     EXPECT_EQ(*m, 'b');
 }
 
+namespace
+{
+    // Iterators whose difference_type is signed char, which std::weakly_incrementable allows.
+    // The steps were counted in it: 128 forward wrapped to -128, and the rollback stepped forward.
+    struct narrow_bidi_iter
+    {
+        using value_type        = char;
+        using difference_type   = signed char;
+        using iterator_category = std::bidirectional_iterator_tag;
+        using reference         = const char&;
+        using pointer           = const char*;
+
+        const char* p = nullptr;
+
+        const char& operator*() const { return *p; }
+        narrow_bidi_iter& operator++() { ++p; return *this; }
+        narrow_bidi_iter operator++(int) { narrow_bidi_iter tmp = *this; ++p; return tmp; }
+        narrow_bidi_iter& operator--() { --p; return *this; }
+        narrow_bidi_iter operator--(int) { narrow_bidi_iter tmp = *this; --p; return tmp; }
+        bool operator==(const narrow_bidi_iter&) const = default;
+    };
+    static_assert(std::bidirectional_iterator<narrow_bidi_iter>);
+
+    struct narrow_step_back_iter
+    {
+        using value_type       = char;
+        using difference_type  = signed char;
+        using iterator_concept = std::input_iterator_tag;
+
+        const char* p = nullptr;
+
+        char operator*() const { return *p; }
+        narrow_step_back_iter& operator++() { ++p; return *this; }
+        void operator++(int) { ++p; }
+        narrow_step_back_iter& operator--() { --p; return *this; }
+    };
+    static_assert(IOv2::steppable_back<narrow_step_back_iter>);
+    static_assert(!std::bidirectional_iterator<narrow_step_back_iter>);
+}
+
+TEST(StampInputIterator, RollbackCountsPastANarrowDifferenceType)
+{
+    const std::string str(600, 'x');
+    const char* const mid = str.data() + 300;
+
+    const auto check = [&]<typename TIter>(std::type_identity<TIter>) {
+        for (const int steps : {127, 128, 200, 255, 256, 290})
+        {
+            IOv2::stamp_input_iterator fwd(TIter{mid});
+            for (int i = 0; i < steps; ++i) ++fwd;
+            fwd.rollback();
+            EXPECT_EQ(fwd.internal().p, mid) << steps << " steps forward";
+
+            IOv2::stamp_input_iterator back(TIter{mid});
+            for (int i = 0; i < steps; ++i) --back;
+            back.rollback();
+            EXPECT_EQ(back.internal().p, mid) << steps << " steps back";
+        }
+    };
+    check(std::type_identity<narrow_bidi_iter>{});
+    check(std::type_identity<narrow_step_back_iter>{});
+}
+
 TEST(StampInputIterator, IchannelRollbackAndInternal)
 {
     IOv2::mem_device dev("abc");
