@@ -86,6 +86,10 @@ namespace
     class ClocaleCrtAllocFailureHelper : public testing::TestWithParam<sweep_case>
     {
     };
+
+    class ClocaleCrtAllocFailureNoThread : public testing::TestWithParam<sweep_case>
+    {
+    };
 }
 
 #if IOV2_TEST_WINDOWS
@@ -315,7 +319,9 @@ TEST_P(ClocaleCrtAllocFailure, OneOrTwoAllocationsOfTheCallingThreadFail)
             EXPECT_EQ(both.broken, "") << "allocations " << first << " and " << second << " failing";
         }
     }
-    EXPECT_GT(points, 0) << "no allocation reached";
+    // A copy shares the locale: what it may allocate is the wrapper's own copy of the name.
+    if (c.what != op::copy)
+        EXPECT_GT(points, 0) << "no allocation reached";
     std::printf("[          ] %ld allocations, %ld runs\n", points, runs);
 #elif IOV2_TEST_WINDOWS
     GTEST_SKIP() << "MSVC STL's iterator debugging: a noexcept constructor allocates on the way, "
@@ -349,8 +355,40 @@ INSTANTIATE_TEST_SUITE_P(, ClocaleCrtAllocFailure,
                                          sweep_case{"C", true, op::guard}),
                          case_name);
 
-// The threads the library starts for a calling thread in per-thread mode (to ask whether it can
-// be put back, or to do the work on): every allocation of theirs alone, a process each. The CRT
+// Construction, copying and resolving the native name start no thread, whatever mode the calling
+// thread is in: nothing is allocated on another thread while they run (a thread the library
+// started would allocate its CRT data), and the first such allocation failing changes nothing.
+// So they can be done under the loader lock.
+TEST_P(ClocaleCrtAllocFailureNoThread, TheLibraryStartsNoThread)
+{
+#if SWEEPS_RUN
+    REQUIRE_INJECTION();
+    const sweep_case c = GetParam();
+    const clocale_wrapper w(c.target);
+    const outcome o = run(c, w, "", heap::counted::other_threads, 1, 0, false);
+    EXPECT_EQ(o.failures, 0) << "an allocation on another thread";
+    EXPECT_EQ(o.broken, "");
+#elif IOV2_TEST_WINDOWS
+    GTEST_SKIP() << "MSVC STL's iterator debugging: a noexcept constructor allocates on the way, "
+                    "and a failure there ends the process";
+#else
+    GTEST_SKIP() << "the UCRT";
+#endif
+}
+
+INSTANTIATE_TEST_SUITE_P(, ClocaleCrtAllocFailureNoThread,
+                         testing::Values(sweep_case{"en-US", false, op::construct},
+                                         sweep_case{"en-US", false, op::copy},
+                                         sweep_case{"en-US", false, op::native_name},
+                                         sweep_case{"en-US", true, op::construct},
+                                         sweep_case{"en-US", true, op::copy},
+                                         sweep_case{"en-US", true, op::native_name},
+                                         sweep_case{"English_United States.1252", true, op::construct},
+                                         sweep_case{"English_United States.1252", true, op::copy}),
+                         case_name);
+
+// The threads the library starts for a guard on a calling thread in per-thread mode (to ask
+// whether it can be put back): every allocation of theirs alone, a process each. The CRT
 // ends the process when a new thread's own data or its first exception's cannot be allocated;
 // such a run is counted and let be, a broken promise exits with 1.
 TEST_P(ClocaleCrtAllocFailureHelper, OneAllocationOfTheLibrarysThreadsFails)
@@ -398,10 +436,8 @@ TEST_P(ClocaleCrtAllocFailureHelper, OneAllocationOfTheLibrarysThreadsFails)
 }
 
 INSTANTIATE_TEST_SUITE_P(, ClocaleCrtAllocFailureHelper,
-                         testing::Values(sweep_case{"en-US", true, op::construct},
-                                         sweep_case{"en-US", true, op::copy},
-                                         sweep_case{"en-US", true, op::guard},
-                                         sweep_case{"English_United States.1252", true, op::construct}),
+                         testing::Values(sweep_case{"en-US", true, op::guard},
+                                         sweep_case{"English_United States.1252", true, op::guard}),
                          case_name);
 
 // What the backend goes by: the UCRT sets errno to ENOMEM when an allocation fails, whatever

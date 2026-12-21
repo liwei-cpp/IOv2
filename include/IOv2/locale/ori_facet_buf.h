@@ -465,8 +465,7 @@ private:
      *
      * 仅在单例构造期（静态初始化、`main` 之前、单线程）被调用，此时不存在其它线程，
      * 也没有 `setenv` 写者，因此经 `detail::get_env` 读环境变量 by-construction 无竞争。
-     * Windows 上取缺省 locale 要调 `setlocale`，但在 per-thread 模式下进行、随即恢复，进程级
-     * 全局 locale 不受影响。
+     * Windows 上取缺省 locale 用的是 `_wcreate_locale`，不改任何线程的 locale，也不起线程。
      * @endif
      *
      * @lang{EN}
@@ -497,8 +496,8 @@ private:
      * Called only during singleton construction (static-init, before `main`,
      * single-threaded); no other thread and no `setenv` writer exists yet, so these
      * environment reads through `detail::get_env` are race-free by construction. On
-     * Windows reading the default calls `setlocale`, but in per-thread mode and undone at
-     * once, so the process-wide global locale is untouched.
+     * Windows the default is read through `_wcreate_locale`, which changes no thread's
+     * locale and starts no thread.
      * @endif
      */
     static std::string resolve_locale(int category, const char* category_var)

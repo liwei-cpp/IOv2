@@ -66,12 +66,10 @@ struct clocale_wrapper
      *       因此抛 `io_error`。CRT 内部分配失败也会只设上一部分，或让名字设对而某个类别的数据缺失；
      *       UCRT 此时把 errno 设成 `ENOMEM`，据此一律抛 `std::bad_alloc`，不会得到不完整的 locale。
      *       分配失败若发生在 Windows NLS 函数内部（不经 UCRT 的堆）则查不出来。
-     * @note Windows 上构造要临时切换一个线程的 locale（per-thread 模式，见 `clocale_user`），用完
-     *       恢复。调用线程在全局模式时切换的是它自己，恢复后回到全局模式、跟随全局 locale。已在
-     *       per-thread 模式时，它的 locale 未必恢复得了（见下一条），先起一个线程确认（每线程记住
-     *       最近几个答案）；不能按原来的名字原样恢复时不动它，改在临时起的线程上做。所以已在 per-thread 模式的线程
-     *       不要在持有加载器锁时（`DllMain`、DLL 的静态初始化）构造：起线程并等它结束会死锁。CRT
-     *       内部分配失败或起不了线程时抛 `std::bad_alloc`。
+     * @note Windows 上构造在调用线程上用 `_wcreate_locale` 完成，不改任何线程的 locale，也不起
+     *       线程，所以持有加载器锁时（`DllMain`、DLL 的静态初始化与析构）也可以构造，调用线程处于
+     *       哪种 locale 模式都一样。构造读 UCRT 未公开的内部数据，其布局与 IOv2 所知的不符时（如
+     *       Wine 自带的 `ucrtbase.dll`）抛 `io_error`。CRT 内部分配失败时抛 `std::bad_alloc`。
      * @note Windows 上 CRT 按线程记着上一次解析的名字，再交进同一个名字或它的读回名时不重新解析。
      *       于是有的 locale，CRT 读回的名字只在刚解析过它的线程里收得回（如以 `"English_SHN"` 构造，
      *       读回 `"English_St Helena, Ascension, Tristan da Cunha.1252"`，逗号被当作修饰符的起点），
@@ -133,17 +131,13 @@ struct clocale_wrapper
      *       UCRT then sets errno to `ENOMEM`, by which such a call throws `std::bad_alloc`, never
      *       giving an incomplete locale. One failing inside the Windows NLS functions (not on the
      *       UCRT's heap) goes untold.
-     * @note On Windows construction switches a thread's locale for a moment (in per-thread
-     *       mode, see `clocale_user`) and puts it back. A calling thread in global mode is the
-     *       one switched, and back in global mode it follows the global locale. For one in
-     *       per-thread mode already, whose locale might not be put back (see the next note), a
-     *       thread is started to make sure (the last few answers kept per thread); if it cannot
-     *       be put back as it was, name and all, the calling thread is left alone and the work
-     *       done on a thread started for it.
-     *       So a thread in per-thread mode should not construct while holding the loader lock
-     *       (in `DllMain`, or a DLL's static initialization): starting a thread and waiting for
-     *       it deadlocks there. An allocation failing inside the CRT, or a thread that cannot be
-     *       started, throws `std::bad_alloc`.
+     * @note On Windows a locale is built on the calling thread by `_wcreate_locale`, which
+     *       changes no thread's locale and starts no thread, so it can be built under the loader
+     *       lock too (in `DllMain`, or a DLL's static initialization and destruction), whatever
+     *       locale mode the calling thread is in. Construction reads the UCRT's undocumented
+     *       internal data, and throws `io_error` where its layout is not the one IOv2 knows (as
+     *       with Wine's own `ucrtbase.dll`). An allocation failing inside the CRT throws
+     *       `std::bad_alloc`.
      * @note On Windows the CRT remembers, per thread, the last name it parsed, and takes that name
      *       or the one it read back for it again without parsing. So for some locales the name
      *       the CRT reads back is taken back only in the thread that has just parsed it (built
@@ -206,22 +200,19 @@ struct clocale_wrapper
 
     /**
      * @lang{ZH}
-     * 复制出一个独立的 locale，名字随之复制。
+     * 复制出一个 locale，名字随之复制。
      * @throws io_error 复制 locale 失败。
-     * @throws std::bad_alloc Windows 上 CRT 内部分配失败，或起不了线程。
-     * @note Windows 上复制与构造一样临时切换一个线程的 locale，CRT 内部分配失败时抛
-     *       `std::bad_alloc`，不会得到缺类别的副本；切换哪个线程、如何恢复与构造函数的注记相同。
+     * @throws std::bad_alloc 复制名字时内存不足。
+     * @note Windows 上副本与原对象共用同一个建好后不再改变的 locale（计数加一），不切换线程，
+     *       也不调用 CRT。
      * @endif
      *
      * @lang{EN}
-     * Copies into an independent locale, the name copied along.
+     * Copies the locale, the name copied along.
      * @throws io_error Copying the locale fails.
-     * @throws std::bad_alloc On Windows, when an allocation fails inside the CRT or a thread
-     *         cannot be started.
-     * @note On Windows a copy switches a thread's locale for a moment as construction does; an
-     *       allocation failing inside the CRT throws `std::bad_alloc` rather than giving a copy
-     *       with a category missing, and which thread is switched and how it is put back are as
-     *       in the constructor's note.
+     * @throws std::bad_alloc Memory runs out copying the name.
+     * @note On Windows the copy shares the locale, which never changes once built, counted once
+     *       more: no thread is switched, and the CRT is not called.
      * @endif
      */
     clocale_wrapper(const clocale_wrapper& val)
