@@ -15,6 +15,10 @@
  * Windows 没有布尔名称的来源：NLS 没有这一项，系统自带的 `icu.dll` 数据里也没有（探针在
  * Windows Server 2022 的 ICU 64 与 2025 的 ICU 72 上都确认过），故布尔名称总为空，由配置类
  * 回退到 `"true"`/`"false"`，与 MSVC STL 相同。
+ *
+ * 浮点数按 `"C"` locale 的格式化与解析（`numeric_c_ops`）不切换线程：UCRT 的
+ * `__stdio_common_vsprintf` 与 `_strtod_l` 等直接收 `"C"` 的 `_locale_t`。调用线程的 locale
+ * 不受影响，也就不必起线程去确认它能否被放回，持有加载器锁时同样可用。
  * @endif
  * @lang{EN}
  * Windows (UCRT) backend of the `numeric` facet: `localeconv()`, read under the thread locale
@@ -30,14 +34,26 @@
  * system's `icu.dll` (the probe checked ICU 64 on Windows Server 2022 and ICU 72 on 2025), so
  * they are always empty and the configuration classes fall back to `"true"`/`"false"`, as the
  * MSVC STL does.
+ *
+ * Floating-point values are formatted and parsed in the `"C"` locale (`numeric_c_ops`) without
+ * switching the thread: the UCRT's `__stdio_common_vsprintf`, `_strtod_l` and the like take the
+ * `"C"` `_locale_t` itself. The calling thread's locale is left alone, so no thread is started
+ * to make sure it can be put back, and this works under the loader lock too.
  * @endif
  */
 
 #pragma once
 
+#include <IOv2/common/clocale_wrapper.h>
+
 #include <clocale>
+#include <cstdarg>
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <optional>
 #include <string>
+#include <type_traits>
 
 namespace IOv2::detail
 {
@@ -74,4 +90,51 @@ inline numeric_raw_punct numeric_read_punct()
     res.wthousands_sep = lc->_W_thousands_sep ? lc->_W_thousands_sep : L"";
     return res;
 }
+
+// The "C"-locale snprintf and strto* numeric formats and parses floating-point values with,
+// whatever the calling thread's locale: here the UCRT's forms that take a _locale_t, the
+// thread untouched. Constructing one builds c_clocale() on first use and throws what that
+// throws, as the POSIX one does.
+class numeric_c_ops
+{
+public:
+    numeric_c_ops() : m_loc(c_clocale().handle()->loc) {}
+
+    // C99's snprintf: the length needed when size is too small, -1 on an encoding error.
+    template <typename... TArgs>
+    int print(char* buf, std::size_t size, const char* fmt, TArgs... args) const noexcept
+    {
+        return print_in(m_loc, buf, size, fmt, args...);
+    }
+
+    // strtof, strtod or strtold, as T is float, double or long double.
+    template <typename T>
+    T parse(const char* s, char** end) const noexcept
+    {
+        if constexpr (std::is_same_v<T, float>)
+            return _strtof_l(s, end, m_loc);
+        else if constexpr (std::is_same_v<T, double>)
+            return _strtod_l(s, end, m_loc);
+        else
+        {
+            static_assert(std::is_same_v<T, long double>);
+            return _strtold_l(s, end, m_loc);
+        }
+    }
+
+private:
+    // What the UCRT's own inline snprintf does, with a locale where it passes none. A C variadic
+    // function, as __stdio_common_vsprintf takes a va_list.
+    static int print_in(_locale_t loc, char* buf, std::size_t size, const char* fmt, ...) noexcept   // NOLINT(cppcoreguidelines-pro-type-vararg,modernize-avoid-variadic-functions)
+    {
+        va_list ap;   // NOLINT(cppcoreguidelines-pro-type-vararg,cppcoreguidelines-init-variables)
+        va_start(ap, fmt);   // NOLINT(cppcoreguidelines-pro-type-vararg,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
+        const int res = __stdio_common_vsprintf(_CRT_INTERNAL_LOCAL_PRINTF_OPTIONS | _CRT_INTERNAL_PRINTF_STANDARD_SNPRINTF_BEHAVIOR,
+                                                buf, size, fmt, loc, ap);
+        va_end(ap);   // NOLINT(cppcoreguidelines-pro-type-vararg,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
+        return res < 0 ? -1 : res;
+    }
+
+    _locale_t m_loc;   // c_clocale()'s, never freed
+};
 }

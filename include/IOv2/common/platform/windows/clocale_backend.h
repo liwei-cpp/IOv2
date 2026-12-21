@@ -931,8 +931,33 @@ inline std::string clocale_pick_ctype_name(const clocale_ctype_spellings& spelli
 // fails to allocate (clocale_crt_set), and when it does so putting back a thread it switched.
 inline clocale_handle clocale_create_wide(const std::wstring& wide);
 
+// The "C" locale, built without the CRT's parser and without the calling thread: the one locale
+// _wcreate_locale gives the same in every thread, with the fields clocale_create_wide gives it in
+// any thread (no NLS name, code page 0, every name "C"). No thread is switched or started, so it
+// can be built, or copied, under the loader lock, whatever mode the calling thread is in.
+// std::bad_alloc if the CRT fails to allocate.
+inline clocale_handle clocale_create_c()
+{
+    windows_clocale_ptr res(std::make_unique<windows_clocale>().release());
+    res->all_name      = L"C";
+    res->all_read_back = L"C";
+    res->ctype_name    = "C";
+    res->loc           = _wcreate_locale(LC_ALL, L"C");
+    if (res->loc == nullptr)
+        throw std::bad_alloc();   // "C" is never refused
+    return res.release();
+}
+
+// Whether loc is the "C" locale, as clocale_create_c builds it.
+inline bool clocale_is_c(const windows_clocale& loc) noexcept
+{
+    return loc.all_name == L"C" && loc.all_read_back == L"C" && loc.id == clocale_identity{};
+}
+
 inline clocale_handle clocale_create(const char* name)
 {
+    if (std::string_view(name) == "C")
+        return clocale_create_c();
     const std::optional<std::wstring> wide = clocale_widen_name(name);
     if (!wide)
         return nullptr;
@@ -1034,6 +1059,8 @@ inline clocale_handle clocale_duplicate_here(clocale_handle loc);
 
 inline clocale_handle clocale_duplicate(clocale_handle loc)
 {
+    if (clocale_is_c(*loc))   // no thread switched: see clocale_create_c
+        return clocale_create_c();
     return clocale_run_untouched([loc] { return clocale_duplicate_here(loc); });
 }
 
