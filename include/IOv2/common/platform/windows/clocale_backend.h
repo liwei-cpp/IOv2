@@ -109,9 +109,9 @@
  * back: newer Windows spells quc's English name `Kʼicheʼ` (U+02BC), and the narrow name becomes
  * `"K'iche'_Guatemala.1252"`, which reads back as no locale. The narrow `_create_locale` also
  * rejects names longer than 130 characters, which a composite name with two or three categories
- * apart already is. A composite name (`"LC_COLLATE=...;
- * LC_CTYPE=..."`, told by its `LC_` at the start as the CRT tells it, a single `;` allowed at
- * the end) has to give each of the five categories once, each a name the CRT knows, or it is
+ * apart already is. A composite name (`"LC_COLLATE=...;LC_CTYPE=..."`, told by its `LC_` at
+ * the start as the CRT tells it, a single `;` allowed at the end) has to give each of the five
+ * categories once, each a name the CRT knows, or it is
  * rejected: `setlocale` itself takes one as soon as a single category is known, and leaves
  * the missing and unknown ones as the thread had them. The CRT is handed a composite name put
  * together again in the order of `clocale_categories`; one where a category's name has 131
