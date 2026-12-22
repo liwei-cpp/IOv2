@@ -41,18 +41,6 @@ namespace IOv2
 {
 template <typename CharT> class monetary;
 
-namespace detail
-{
-// The monetary data of the locale called name, copied out with the thread switched to it.
-// The conversions the configurations make afterwards switch the thread's locale themselves.
-inline monetary_raw_punct monetary_snapshot(const std::string& name)
-{
-    clocale_wrapper loc(name);
-    clocale_user    guard(loc);
-    return monetary_read_punct();
-}
-}
-
 /**
  * @lang{ZH}
  * @brief `monetary` facet 的基类，提供 POSIX `lconv` 到货币格式 pattern 的转换工具。
@@ -476,7 +464,7 @@ public:
         }
         else
         {
-            const detail::monetary_raw_punct raw = detail::monetary_snapshot(name);
+            const detail::monetary_raw_punct raw = detail::monetary_read_punct(clocale_wrapper(name));
             if (s_monetary_unavailable(raw))
             {
                 init_c_defaults();
@@ -821,7 +809,7 @@ public:
         else
         {
             using base = base_ft<monetary>;
-            const detail::monetary_raw_punct raw = detail::monetary_snapshot(name);
+            const detail::monetary_raw_punct raw = detail::monetary_read_punct(clocale_wrapper(name));
             if (base::s_monetary_unavailable(raw))
             {
                 init_c_defaults();

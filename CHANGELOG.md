@@ -104,11 +104,16 @@
   per-thread 模式时，构造要先起一个线程确认它的 locale 恢复得了，持有加载器锁时（`DllMain`、DLL 的静态
   初始化与析构，如 `FreeLibrary` 期间）因此死锁；现在构造不论线程模式都可以在那里进行。复制不再调用 CRT，
   副本与原对象共用同一个建好后不再改变的 locale。`clocale_user` 仍要切换调用线程，per-thread 模式下仍可能
-  起线程，标准流在 DLL 静态初始化时进的守卫因此仍会死锁，留待后续修复。
+  起线程。
 - Windows 上，`code_cvt` 的多字节转换与宽字符 `ctype` 的 `widen` 表、`narrow` 不再切换调用线程的 locale，
   改为把 locale 直接交给 UCRT 的 `_mbtowc_l`、`_isleadbyte_l`、`_wctomb_s_l`；真机上逐个比对过全部已安装
   代码页的全部输入，结果与切换线程时相同。真机上 per-thread 模式下每次 `narrow` 从约 115 µs 降到约 15 ns，
   也不再在线程第一次遇到时起临时线程确认它能否切回。
+- Windows 上，`numeric` 与 `monetary` 读取 locale 的标点与货币格式时不再切换调用线程的 locale，改为从 locale
+  自己的 UCRT 内部数据读出 `localeconv()` 在切换后的线程上给出的同一份 `lconv`；`timeio` 本来就经 NLS 按名字
+  读取，现在调用处也不再切换线程。包含标准流的 DLL 因此在宿主线程处于 per-thread 模式、与它共用动态 CRT
+  （`/MD`）时也能载入、卸载：此前标准流在 DLL 静态初始化时进的守卫要起线程确认能否切回，在加载器锁下等它，
+  `LoadLibrary`、`FreeLibrary` 都不再返回。
 - Windows 上，以双字节代码页（如 932、936）的 locale 读入时，`code_cvt` 不再读到输入末尾之外。UCRT 的
   `mbrtowc` 遇到前导字节时按 `strlen` 计算输入长度，而交给它的数据不以 NUL 结尾，于是一直读到内存里某处
   的零字节为止：数据之后紧接着不可读的内存页时进程崩溃。现在至多读一个字符的两个字节。
@@ -974,8 +979,7 @@ have no release line of their own.
   `DllMain`, or a DLL's static initialization and destruction, as during `FreeLibrary`); it can
   now be done there whatever the thread's mode. A copy no longer calls the CRT and shares the
   locale, which never changes once built. `clocale_user` still switches the calling thread and
-  may still start a thread in per-thread mode, so the guards the standard streams enter during
-  a DLL's static initialization still deadlock there; that is left for later.
+  may still start a thread in per-thread mode.
 - On Windows, `code_cvt`'s multibyte conversion and the wide `ctype`'s `widen` table and
   `narrow` no longer switch the calling thread's locale: the locale is handed straight to the
   UCRT's `_mbtowc_l`, `_isleadbyte_l` and `_wctomb_s_l`, which on a real Windows give the same
@@ -983,6 +987,15 @@ have no release line of their own.
   Windows a `narrow` in per-thread mode takes about 15 ns instead of about 115 µs, and no
   longer starts a thread, the first time a thread meets it, to make sure it can be switched
   back.
+- On Windows, `numeric` and `monetary` no longer switch the calling thread's locale to read a
+  locale's punctuation and currency format: they read, from the locale's own UCRT internal
+  data, the very `lconv` that `localeconv()` gives on a thread switched to it. `timeio` read
+  through NLS by name already, and its call site no longer switches the thread either. A DLL
+  that includes the standard streams therefore loads and unloads even where the host's thread
+  is in per-thread mode and shares its dynamic CRT (`/MD`): the guards the standard streams
+  entered during the DLL's static initialization started a thread to make sure they could
+  switch back and waited for it under the loader lock, so neither `LoadLibrary` nor
+  `FreeLibrary` returned.
 - On Windows, `code_cvt` reading in a locale with a double-byte code page (932 or 936, say) no
   longer reads past the end of its input. At a lead byte the UCRT's `mbrtowc` takes `strlen` of
   the input for its length, and what it was handed is not null-terminated, so it read on to

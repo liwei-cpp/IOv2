@@ -315,6 +315,29 @@ if(NOT WIN32)
       ${IOV2_TEST_PLUGIN_DEFS})
 endif()
 
+# A DLL holding only the standard streams, loaded and unloaded by a host of its own, which the
+# suite starts with the thread in each locale mode: setting the streams up under the loader
+# lock must not wait on a thread. Windows only; the host links no IOv2.
+if(WIN32)
+  add_library(test_plugin_loader_lock MODULE
+      "${CMAKE_CURRENT_SOURCE_DIR}/io/objects/loader_lock/plugins/test_plugin_loader_lock.cpp")
+  target_link_libraries(test_plugin_loader_lock PRIVATE iov2_test_subject iov2_test_options)
+  target_include_directories(test_plugin_loader_lock PRIVATE
+      ${IOV2_TEST_SUBJECT_INCLUDE_DIRS} "${CMAKE_CURRENT_SOURCE_DIR}")
+  set_target_properties(test_plugin_loader_lock PROPERTIES
+      LIBRARY_OUTPUT_DIRECTORY "${IOV2_TEST_BIN_DIR}")
+  add_executable(test_loader_lock_host
+      "${CMAKE_CURRENT_SOURCE_DIR}/io/objects/loader_lock/helpers/test_loader_lock_host.cpp")
+  target_link_libraries(test_loader_lock_host PRIVATE iov2_test_options)
+  target_include_directories(test_loader_lock_host PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  set_target_properties(test_loader_lock_host PROPERTIES
+      RUNTIME_OUTPUT_DIRECTORY "${IOV2_TEST_BIN_DIR}")
+  add_dependencies(test_io_objects_loader_lock test_plugin_loader_lock test_loader_lock_host)
+  target_compile_definitions(test_io_objects_loader_lock PRIVATE
+      IOV2_TEST_LOADER_LOCK_PLUGIN="$<TARGET_FILE:test_plugin_loader_lock>"
+      IOV2_TEST_LOADER_LOCK_HOST="$<TARGET_FILE:test_loader_lock_host>")
+endif()
+
 # A singleton of the user's own whose constructor, registering the exit hook, is in a shared
 # library that keeps its statics to itself: -fvisibility-ms-compat as iov2_export.h advises,
 # and on Windows a DLL, which always does. The suite links it as a user's program would.

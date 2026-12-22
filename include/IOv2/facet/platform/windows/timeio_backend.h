@@ -42,7 +42,7 @@
 
 #pragma once
 
-#include <IOv2/common/platform/clocale_backend.h>
+#include <IOv2/common/clocale_wrapper.h>
 #include <IOv2/facet/platform/windows/nls_api.h>
 
 #include <array>
@@ -247,9 +247,11 @@ inline std::vector<std::string> timeio_read_alt_digits()
     return {};
 }
 
-// The date and time data of loc's LC_TIME, through NLS by its BCP-47 name.
-inline timeio_raw_data timeio_read_data(clocale_handle loc)
+// The date and time data of loc's LC_TIME, through NLS by its BCP-47 name: no thread's locale
+// is involved.
+inline timeio_raw_data timeio_read_data(const clocale_wrapper& wrapper)
 {
+    const clocale_handle loc = wrapper.handle();
     const std::wstring& bcp47 = loc->time_bcp47;
     timeio_raw_wide w;
     for (std::size_t i = 0; i < w.day.size(); ++i)

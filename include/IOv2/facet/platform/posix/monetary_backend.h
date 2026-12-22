@@ -4,17 +4,17 @@
 /**
  * @file monetary_backend.h
  * @lang{ZH}
- * `monetary` facet 的 POSIX 后端：在 `clocale_user` 切换后的线程 locale 下读 C 库的数据，macOS 上
- * 经 `localeconv()`，glibc 上经 `nl_langinfo`，原因见 `numeric_backend.h`。
+ * `monetary` facet 的 POSIX 后端：读取期间把调用线程切到目标 locale（`clocale_user`），读 C 库的
+ * 数据，macOS 上经 `localeconv()`，glibc 上经 `nl_langinfo`，原因见 `numeric_backend.h`。
  *
  * POSIX 的 `lconv` 带 C99 的国际格式标志（`int_p_cs_precedes` 等），原样读出。macOS 的这些
  * 标志与国内格式的相同（探针看过的 locale 全是如此），于是那里国际格式的布局与国内格式一样，
  * 例如 en_US 的国际格式没有空格：`USD1,234.56`，而 glibc 是 `USD 1,234.56`。
  * @endif
  * @lang{EN}
- * POSIX backend of the `monetary` facet: the C library's data, read under the thread locale a
- * `clocale_user` switched to, from `localeconv()` on macOS and from `nl_langinfo` on glibc,
- * for the reason given in `numeric_backend.h`.
+ * POSIX backend of the `monetary` facet: the C library's data, read with the calling thread
+ * switched to the locale meanwhile (`clocale_user`), from `localeconv()` on macOS and from
+ * `nl_langinfo` on glibc, for the reason given in `numeric_backend.h`.
  *
  * POSIX's `lconv` carries C99's international format flags (`int_p_cs_precedes` and the
  * rest), which are read as they are. macOS sets them to the national ones (in every
@@ -24,6 +24,8 @@
  */
 
 #pragma once
+
+#include <IOv2/common/clocale_wrapper.h>
 
 #include <climits>
 #include <clocale>
@@ -73,9 +75,10 @@ struct monetary_raw_punct
                                 wmon_thousands_sep, wpositive_sign, wnegative_sign;
 };
 
-// The monetary data of the calling thread's current locale. Call it under a clocale_user.
-inline monetary_raw_punct monetary_read_punct()
+// The monetary data of loc, read with the calling thread switched to it meanwhile.
+inline monetary_raw_punct monetary_read_punct(const clocale_wrapper& loc)
 {
+    const clocale_user guard(loc);
     monetary_raw_punct res;
 #if defined(__GLIBC__)
     // Not localeconv(), whose lconv other threads write to; see numeric_backend.h. As
@@ -107,7 +110,7 @@ inline monetary_raw_punct monetary_read_punct()
                    .sign_posn = num(__INT_N_SIGN_POSN)};
 #else
     const auto str = [](const char* s) { return s ? std::string(s) : std::string(); };
-    const lconv* lc = std::localeconv();
+    const lconv* lc = std::localeconv(); // NOLINT(bugprone-unsafe-functions): the thread is on loc
     res.int_curr_symbol   = str(lc->int_curr_symbol);
     res.currency_symbol   = str(lc->currency_symbol);
     res.mon_decimal_point = str(lc->mon_decimal_point);

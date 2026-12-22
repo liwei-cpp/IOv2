@@ -1131,8 +1131,8 @@ TEntry timeio_era_from_raw(const timeio_raw_era& raw, TConv conv)
  * 缩写、AM/PM 字符串及格式、替代数字，以及纪元（era）条目。
  *
  * 当 locale 名称为 `"C"` 或 `"POSIX"` 时，使用硬编码的英语默认值；
- * 其他 locale 名称经平台后端（`detail::timeio_read_data`）在切换到该 locale 的线程上读出
- * C 库的原样数据，再由本类补上空缺项的回退值、规范化格式串与纪元方向。
+ * 其他 locale 名称经平台后端（`detail::timeio_read_data`）读出 C 库的原样数据，再由本类补上
+ * 空缺项的回退值、规范化格式串与纪元方向。
  * @endif
  *
  * @lang{EN}
@@ -1146,7 +1146,7 @@ TEntry timeio_era_from_raw(const timeio_raw_era& raw, TConv conv)
  *
  * When the locale name is `"C"` or `"POSIX"`, hard-coded English defaults are used.
  * For other locales the platform backend (`detail::timeio_read_data`) reads the C library's
- * data as it is, on a thread switched to that locale, and this class fills in the fallbacks
+ * data as it is, and this class fills in the fallbacks
  * for missing items and normalizes the formats and the era directions.
  * @endif
  */
@@ -1181,12 +1181,7 @@ public:
             return;
         }
 
-        // Copied out with the thread switched to the locale; the backend may need loc itself.
-        const detail::timeio_raw_data raw = [&name] {
-            clocale_wrapper loc(name);
-            clocale_user    guard(loc);
-            return detail::timeio_read_data(loc.handle());
-        }();
+        const detail::timeio_raw_data raw = detail::timeio_read_data(clocale_wrapper(name));
         const auto same = [](const std::string& src) { return src; };
         take_text(detail::timeio_text_from<char>(raw, same));
         for (std::size_t i = 0; i < raw.alt_digits.size() && i < m_alt_digits.size(); ++i)
@@ -1500,12 +1495,7 @@ public:
                 return detail::to_u32string<CharT>(src.c_str(), name);
         };
 
-        // Copied out with the thread switched to the locale; the backend may need loc itself.
-        const detail::timeio_raw_data raw = [&name] {
-            clocale_wrapper loc(name);
-            clocale_user    guard(loc);
-            return detail::timeio_read_data(loc.handle());
-        }();
+        const detail::timeio_raw_data raw = detail::timeio_read_data(clocale_wrapper(name));
         if (raw.wide)
         {
             const auto same = [](const std::wstring& src) {

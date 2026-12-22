@@ -1459,7 +1459,7 @@ TEST(MonetaryChar, ReadingTheDataLeavesTheSharedLconvAlone)
             shared = std::localeconv();
         }
         const lconv           before = *shared;
-        const detail::monetary_raw_punct got = detail::monetary_read_punct();
+        const detail::monetary_raw_punct got = detail::monetary_read_punct(loc);
 
         EXPECT_EQ(shared->int_curr_symbol, before.int_curr_symbol);
         EXPECT_EQ(shared->currency_symbol, before.currency_symbol);
