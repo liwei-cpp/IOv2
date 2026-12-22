@@ -2413,7 +2413,199 @@ E-3 与 A-1 是同一问题，合并；B-3 降为排版，协调人另补一处�
 - 条目 155 说 `~T()` 里经 `s_instance` 读 `m_exit_hook` 合法（[class.cdtor]）：在 `sing_temp<T>` 之后析构的基类里不成立，见条目 161；
   现在 `init()` 不读单例。
 - 条目 142 所说 `ctype_name()` 交回时会抛的唯一情形不全，见条目 167。
-- 行号漂移（A）：`lru_cache` 压回循环现在在 `:500–508`，`reserve_limit` 在 `:408`。
+- 行号漂移（A）：`lru_cache` 压回循环现在在 `:500–508`，`reserve_limit` 在 `:408`。（第十二轮更正：那段循环在 `prefix_tree.h`，见第十二轮
+  「与旧条目的出入」。）
+
+## 第十二轮（2026-12-20，基于 `447c936a`）：`common/`
+
+范围：`include/IOv2/common/` 下 11 个头文件，顺调用链看 `platform/` 后端；A–D 按文件分工，范围互不重叠，四人用了不同类型的 agent。
+上一轮之后的修复提交 `ed61cffe`、`9dab5b90`、`4ed13b32`、`c02ed878`、`b1301095`、`6e6a11d2`、`c0dd1481`、`d8956883`、`4e8fbcd4` 都逐行
+核对、跑了探针，没有发现修复引入的问题。确认 5 项（C-1、C-2、C-3、D-1，以及协调人在 Windows clocale 重构的 PR 0 差分探针里查到的 C-4），
+存疑 4 项都已在真机上定案（并入 C-1、C-2，或升为 C-3，或确认无误）。全部已修（条目 170–176），PR #658–#664 都已于 2026-12-21 至 12-22 合并。
+
+| 代号 | 分工 | 确认 | 存疑 |
+|---|---|---|---|
+| A | `lru_cache.h`、`prefix_tree.h` | 0 | 0 |
+| B | `copyable_mutex.h`、`copyable_atomic.h`、`sing_temp.h`（含 fork 后端） | 0 | 0 |
+| C | `clocale_wrapper.h`、`iov2_export.h`、`defs.h`（含 clocale/env 后端） | 3（含由存疑升级的 C-3） | 4，都已定案 |
+| D | `stamp_input_iterator.h`、`metafunctions.h`、`iochannel_defs.h` | 1（由存疑 D-S1 升级） | 0 |
+
+C 的三项与 C-4 的修法，是把 Windows clocale 后端改成不切换、也不起任何线程（条目 175）：维护者定删除公开类 `clocale_user`；locale 在调用
+线程上以 `_wcreate_locale` 构造，名字、代码页等读 UCRT 未公开的内部数据 `__crt_locale_data`（方案 2）；布局自检不符时抛 `io_error`，
+不设后备。
+
+### 已修复
+
+170. **`stamp_input_iterator` 的步数 `m_pos` 用被包装迭代器的 `difference_type` 计数，差值类型很窄时回绕，回滚方向随之反了**（D-1，原存疑
+     D-S1）：`std::weakly_incrementable` 允许 `difference_type` 是 `signed char` 一类，净前进 128 步后 `++m_pos` 回绕成负数，`rollback()` 改为
+     继续往前走；`int` 时越过 `INT_MAX` 是有符号溢出（不现实，但同一根因）。两个特化（steppable_back、双向）都有。`.review/tmp/D/p5_edges.cpp`
+     (b)：前进 128–290 步后回滚都落在偏移 256，正确应为 0。
+     - 修法（PR #658，`163f0d45`）：内部计数改用 `detail::stamp_steps_t`，只在内建整数类型比 `ptrdiff_t` 窄时换成 `ptrdiff_t`，否则沿用原类型
+       （`iota_view<long long>` 一类的差值是比 `ptrdiff_t` 更宽的整数类类型，无条件改反而变窄）。双向特化的 `ranges::advance(m_internal, -m_pos)`
+       改为分段前进。对外的 `difference_type` 不变。
+     - 用例 `RollbackCountsPastANarrowDifferenceType`，两个特化各测一次，在旧头文件下失败。
+     - 第一版写了 `std::numeric_limits<…>::max()`，CI 的 windows.h-first 检查失败（`<windows.h>` 的 `max` 宏），补提交 `bffe3d4a` 改成
+       `(std::numeric_limits<…>::max)()`。此后推送改了公开头文件的分支前，本机先用 clang-cl `/Zs` 先包含 `<windows.h>` 复现这一步。
+171. **Windows：`ctype<wchar_t>::narrow` 把映射到字节 0xFF 的字符当成"无法窄化"**（C-4，`facet/` 里，不在 C 的原始范围）：UCRT 的 `wctob`
+     把结果当带符号的 `char` 返回，字节 0xFF 得 -1，与 `EOF` 相同；其它高位字节经 `static_cast<char>` 恰好还原，只有 0xFF 出错。几乎所有单字节
+     代码页都有这个字符（1252 的 ÿ、1251 的 я；真机 151 个可用 locale 与代码页里 141 个）。glibc、macOS 按标准返回 `unsigned char` 的值，
+     不受影响。真机 run 50715328335（windows-2022/2025，`/MD`、`/MT` 一致）：`wctob` 对 1252 的 U+00FF、1251 的 U+044F 返回 -1，`wcrtomb_s`
+     给出单字节 0xFF。
+     - 修法（PR #659，`410f8569`）：不看 `wctob` 的返回值，改用 `wcrtomb_s`，结果恰为 1 个字节时取它。用例 `CtypeWchar.CodePageLocalesNarrowToByteFF`。
+     - 条目 175 之后经 `detail::clocale_ops::wctob`（`_wctomb_s_l`），写法相同。
+172. **Windows：处于 per-thread 模式的线程 `LoadLibrary`/`FreeLibrary` 一个含标准流对象的 DLL 会死锁；`clocale_user` 同样**（C-1，含原存疑
+     C-S1）：后端在调用线程处于 per-thread 模式时，起帮手线程确认它的 locale 放得回（`clocale_can_put_back` → `clocale_on_own_thread`），持有
+     加载器锁时 `join` 即死锁。条目 113 把这写成构造函数的已知限制，只列了"自己在 `DllMain` 或静态初始化里构造"，下面四种落在契约之外：
+     - (a) header-only 的 DLL 只要包含 `<IOv2/io/objects/objects.h>`，CRT 就在 `DLL_PROCESS_ATTACH` 里构造标准流，经 `c_clocale()` 与数值、货币
+       facet 的守卫走到后端；DLL 作者没写构造代码，也管不了宿主线程的模式。
+     - (b) `clocale_user` 在 per-thread 模式下同样起线程，文档没有加载器锁的警告。
+     - (c) `FreeLibrary` 时的静态析构、`DLL_PROCESS_DETACH` 也持锁，注释没有列出。
+     - (d) 共享库模式：插件链接 `iov2.lib`，`LoadLibrary` 插件时连带载入 `iov2.dll`，其静态初始化（`src/iov2_objects.cpp`）构造标准流，同 (a)。
+     - 证据：Wine 11 矩阵（`.review/tmp/C/dll/`）与真机（probe/r12-doubts，run 50709298137，windows-2022、windows-2025，cl.exe，与 Wine 逐格一致）：
+       `/MD`、宿主 per-thread 时，只含标准流的插件载入即挂住，`FreeLibrary` 时 mode 1–8 全部挂住；`/MT` 只有 DLL 自己进入 per-thread 模式的
+       mode 7、8 在卸载时挂住；共享库 `s1_plugin.dll` 在 `pt=1`、`pt=2` 时挂住。微软推荐的线程安全用法正是 per-thread locale，这类插件宿主常见。
+     - 修法：PR #660（"C" 的格式化与解析经 `_l` 函数，不进守卫）、PR #661（构造在调用线程上以 `_wcreate_locale` 完成，不切换、不起线程，修 (c)
+       里的构造）、PR #663（numeric、monetary 读 locale 自己的 `lconv`，标准流的初始化不再进守卫，修 (a)(d)）、PR #664（删 `clocale_user`，修 (b)）。
+       维护者没选报告给的"只改文档""让 `"C"` 免检""检测加载器锁""推迟标准流的 locale 构造"。
+     - 用例：新套件 `io.objects.loader_lock`（`test/io/objects/loader_lock/`，只在 Windows）：宿主在全局模式、per-thread 模式加 `Japanese_Japan.932`、
+       单纯 per-thread 模式下载入并可选卸载只含标准流的 DLL，60 秒未结束算挂住；只有 `/MD` 会挂，所以在 windows-msvc 各配置里有效。
+     - 真机对照（探针分支 `probe/pr4-loader-lock`，run 51132286258、51132135087，windows-2022、windows-2025，均已删除）：main 当时的头文件在 `/MD`、
+       `/MDd` 下 per-thread 两种模式载入与卸载都挂住，PR 4 全部正常，全局模式两者都正常。Wine 上 `/MD` 的 DLL 一载入就 abort（内置 msvcp140 缺
+       `__std_tzdb_get_sys_info`），本机验证不了挂住。
+173. **链接 `threadlocale.obj` 后，`_configthreadlocale(0)` 报全局模式，线程却各有各的 locale；构造、复制、守卫之后调用线程的 C locale 被
+     改掉**（C-2，含原存疑 C-S3）：`threadlocale.obj` 是微软"Link options"文档列出的链接选项，CRT 启动时以 `_configthreadlocale(-1)` 让每个
+     线程用自己的 locale（新线程从 `"C"` 起），模式却一直报 2，`_configthreadlocale(2)` 也回不到跟随全局。后端认定"报 2 即跟随全局"，不保存
+     名字、恢复时只改模式，线程停在后端最后设的 locale 上，之后 `printf`、`strtod` 等都按它运行，没有异常可查；库内每次数值格式化都会走到。
+     其它取值（`_ENABLE/_DISABLE_PER_THREAD_LOCALE_GLOBAL`、`_NEW`）在 UCRT 里是无效参数，造不成这种状态（`.review/tmp/C/glob/g2.cpp`）。
+     - 证据：`.review/tmp/C/glob/g1.cpp` 以 `/MT` 在 Wine 下（静态链入的是真 UCRT 代码）与真机 `/MD`、`/MT` 逐行相同：主线程设
+       `German_Germany.1252`，构造 `"Japanese_Japan.932"` 的 wrapper 后读回 `LC_COLLATE=C;LC_CTYPE=Japanese_Japan.932;…`，守卫与复制之后都
+       停在那里；链接 `threadlocale.obj` 与显式 `_configthreadlocale(-1)` 一样。Wine 自己的 ucrtbase（`/MD`）不实现 `-1`，看不出问题。
+     - 修法：PR #664，库不再切换任何线程，报告给的"不论旧模式都记名字""判出 `-1` 状态""文档写明不支持"都不再需要。
+     - 用例：新套件 `common.threadlocale`（`test/common/threadlocale/`，Windows 上链接 `threadlocale.obj`，别处跳过）：先确认 CRT 处在上述状态
+       （模式报 2、新线程从 `"C"` 起），再在 `German_Germany.1252` 的线程上构造、复制 wrapper，读 numeric、monetary、timeio 的数据，在 `"C"`
+       下格式化浮点数，经 `clocale_ops` 转换 932 的字符，每步之后线程 locale 都不变。
+174. **header-only DLL 被 `FreeLibrary` 时，其它仍在运行的线程里的 `thread_local answer_list` 不再析构，每个线程每次卸载泄漏一份**（C-3，
+     原存疑 C-S4）：`clocale_can_put_back` 在 per-thread 线程上首次问询时构造 `static thread_local answer_list`（`std::vector`，每项一个名字与
+     五个 `std::wstring` 的标识）。MSVC 把它的析构登记在本模块的线程退出回调里，`DLL_PROCESS_DETACH` 只析构调用 `FreeLibrary` 的那个线程的
+     一份，别的线程之后退出时模块已不在。插件反复载入卸载时泄漏随"卸载次数 × 碰过它的存活线程数"增长；不崩溃。
+     - 证据：真机 `.review/tmp/C/real/s4_host.cpp` + `s4_plugin.cpp`（`/MDd`，`_CrtMemCheckpoint`，200 轮）：先让线程退出再卸载为 0；先卸载再
+       让线程退出 `leaked_blocks=1800 leaked_bytes=83200`，每轮 9 块、416 字节。
+     - 修法：PR #664，问询与缓存随切换机制一起删除。
+175. **Windows clocale 后端改为不切换、不起任何线程**（条目 172–174 的共同修法，连同条目 171 的写法；PR #660–#664）：
+     - 构造（PR #661）：调用线程上 `_wcreate_locale`，各类别的 NLS 名、代码页、读回的名字从 `_locale_t` 的 `__crt_locale_data` 读出（镜像为
+       `clocale_ucrt_data`；Windows SDK 10.0.10240 到 10.0.26100 的 UCRT 源码里布局相同）。每进程第一次构造时在 `"C"`、`"en-US"` 上自检一次
+       （PR #663 起连同两者的 `lconv`；不查 `"C"` 的 `frac_digits`：程序里只要有一个目标文件以无符号 `char` 编译，UCRT 就把它设成 255 而不是
+       `CHAR_MAX`，第一版因此在 Wine 上自检失败），不符即抛 `io_error`，不设后备。Wine 自带的 `ucrtbase.dll` 布局不同：以 `/MD` 在 Wine 下运行的
+       程序构造有名字的 locale 都抛，`/MT` 不受影响。复制不再调用 CRT，以引用计数共用建好后不变的 locale。
+     - 名字规则不变：每次解析前先让 CRT 忘掉调用线程上次解析的名字（`clocale_forget_parsed`，解析一次 `"en-US"`），CRT 拒绝的类别即拒绝整个
+       名字；复合名字按 `clocale_categories` 的次序重新拼好、去掉修饰符再交给 CRT，仍有 131 个字符以上的值即拒绝（CRT 的解析器会终止进程）。
+       名字一律用宽字符（quc 的 `Kʼicheʼ` 窄化后读不回）。分配失败只经 `clocale_crt_create` 看 errno，一律抛 `std::bad_alloc`（条目 130 的做法）。
+     - 转换（PR #662）：`code_cvt` 与宽字符 `ctype` 经 `detail::clocale_ops`，Windows 上把 locale 交给 `_mbtowc_l`、`_isleadbyte_l`、`_wctomb_s_l`。
+       PR 0 真机差分（run 50715328335）：全部 140 个已装代码页的全部一、二字节输入与全部宽字符，结果都与切换线程时相同；用例
+       `CodeCvtCrtOps.TheLocaleFunctionsAreTheThreadLocaleOnes` 在 Windows CI 上对照新起的 per-thread 线程重复这一比对。per-thread 模式下每次
+       `narrow` 从约 115 µs 降到约 15 ns。
+     - 数值（PR #660、#663）：`"C"` 下的浮点格式化与解析经 `__stdio_common_vsprintf`（C99 `snprintf` 语义）与 `_strto*_l`（真机 282 例与线程
+       locale 版相同；每个值约 0.8 µs（全局）、13 µs（per-thread）降到 0.2 µs）。numeric、monetary 的标点读 `__crt_locale_data::lconv_data`
+       （`clocale_lconv`），即切换后 `localeconv()` 给的那一份；timeio 本就经 NLS 按名字读。后端读取函数改为接受 `clocale_wrapper`，
+       `numeric_snapshot`、`monetary_snapshot` 删去。
+     - 删除（PR #664）：公开类 `clocale_user`（源代码不兼容，不经弃用期；替代为 POSIX 的 `uselocale(wrapper.handle())`、Windows 的
+       `_configthreadlocale` 与 `setlocale`），以及 `clocale_saved`、`clocale_enter_thread_mode`、`clocale_put_back*`、`clocale_restore`、
+       `clocale_switch_to`、`clocale_on_own_thread`、`clocale_can_put_back`、`clocale_crt_set`、`clocale_forget` 与 `windows_clocale` 的
+       `all_name`、`all_read_back`、`id`（共享库模式下布局再次改变）。POSIX 后端的五处改用库内部的 `detail::posix_locale_scope`（`uselocale`）。
+     - 构造时不再为切换准备 LC_ALL 名字（协调人在 PR 5 里定，PR 说明中写明）：那个名字只供切换，去掉后构造少三次 `_wcreate_locale`，也不再
+       因找不到"任何线程都切得回"的名字而拒绝 locale。仍保留 `ctype_name()` 的那一步：候选依次为读回名、调用方给的名字、`clocale_bcp47_name`、
+       缩写，须在任何线程里构造得回同一个 `LC_CTYPE`，否则 `io_error`。
+     - clang-tidy（两个作业共用的 `bugprone-unsafe-functions.CustomFunctions`）：PR #662 禁线程 locale 的多字节函数，PR #663 禁 `localeconv`，
+       PR #664 禁 `setlocale`、`_wsetlocale`、`_configthreadlocale`；POSIX 后端在 scope 下的调用 NOLINT。
+     - 用例改动：`EverySystemLocaleIsTheOneSetlocaleGives` 逐个核对全部系统 locale（BCP-47 名、`.utf8`、缩写）与新线程上 `setlocale` 的结果；
+       `ClocaleCrtAllocFailureNoThread.TheLibraryStartsNoThread` 查构造、复制、解析原生名不在别的线程上分配；守卫的用例与帮手线程的分配失败
+       套件随 PR #664 删去，分配失败扫描改查"调用线程不变、在别的线程上复制得到同一个 locale"。
+176. **重构途中另外查到的两个 Windows 问题**（PR #662）：
+     - `code_cvt` 以双字节代码页（932、936 等）读入时读到输入末尾之外：UCRT 的 `mbrtowc` 遇到前导字节按 `strlen(s)` 算输入长度，`in_helper`
+       交给它的数据不以 NUL 结尾，一直读到内存里某处的零字节，数据之后紧接着不可读页时崩溃。`clocale_ops` 至多读一个字符的两个字节；用例
+       `CodeCvtCrtOps.ACharacterAtTheEndOfTheInputIsReadNoFurther`（旧头文件崩溃）。前导字节后跟无效尾字节时先把 `*wc` 置 U+0000：UCRT 不管
+       `MultiByteToWideChar` 留下什么都返回 2，真 Windows 上留下的是缺省字符，Wine 上什么也不留，`in_helper` 会把两个字节当移位序列放过。
+     - GB18030（54936）与 ISCII（57002–57011）：`_wcreate_locale` 接受它们，Windows 却拒绝 UCRT 交给 `MultiByteToWideChar`/`WideCharToMultiByte`
+       的标志，这样的 locale 里连 `'A'` 也转换不了。PR #661 之前是碰巧被拒（`setlocale` 设上之后窄化不了它报出的名字，返回空），由上面的
+       差分用例在 Windows CI 上查出（参照线程的 `setlocale` 返回空）。现在构造时把 `L'A'` 经 `_wctomb_s_l` 转出再经 `_mbtowc_l` 转回，回不来
+       即拒绝（不比较字节 0x41：EBCDIC 里那不是 `'A'`）。用例 `ACodePageTheCrtConvertsNothingInIsRefused`，Windows 确实能转换时（Wine）跳过。
+
+### 存疑项的处理
+
+177. **C 的四项存疑都在真机上定案**（probe/r12-doubts，run 50709298137，windows-2022、windows-2025，cl.exe，每次运行套 20 秒超时、C-S4 为
+     300 秒；源码、驱动与结果当时存在 `.review/tmp/C/real/`）：
+     - C-S1，共享库模式下动态载入 `iov2.dll`：成立，per-thread 线程载入时挂住，并入条目 172 作 (d)。
+     - C-S2，进程退出（不 `FreeLibrary`、从 `main` 返回）时在 DLL 析构里起帮手线程：不会死锁。到了 DLL 的静态析构与 `DLL_PROCESS_DETACH`
+       里，原处于 per-thread 模式的宿主线程 `_configthreadlocale(0)` 报全局模式，就地完成、不起线程；DLL 自己在退出期进入 per-thread 模式时
+       `std::thread` 失败、换成 `std::bad_alloc` 抛出，构造函数的注释已写明。条目 175 之后已无帮手线程。
+     - C-S3，C-2 在 `/MD` 下：成立，与 `/MT` 逐行相同，并入条目 173 的证据。
+     - C-S4，卸载 DLL 时 `thread_local` 缓存泄漏：成立，升为条目 174。
+
+### 确认无误
+
+- A：`lru_cache` 大容量扩容时分配失败（（八）待办）：`.review/tmp/A/p2_big_rehash.cpp`，`<long,long,100003>`、`<string,long,70001>`（都大于
+  `reserve_limit`，映射不预留、多次 rehash），每次 put 逐点注入，失败后查 bucket_count 不变、未满时原样、已满时原样或恰好少了 LRU 项，rehash
+  失败时全量交叉检查链表与映射。g++/libstdc++、clang++/libstdc++、clang++/libc++ 23.1.6，clang-cl `/MT`、`/MD`（Wine）都 `bad=0`；把 `catch`
+  里的 `erase` 删掉即段错误。仓库里仍没有用例（见「本清单未覆盖的范围」）。
+- A：`lru_cache` 逐点注入（第八轮 `p2_inject` 的重写，`.review/tmp/A/p1_inject.cpp`）：9 种实例、容量 1–5、4 个种子 × 1500 次随机操作，含两种
+  值别名与移动往返，与参考模型比对，失败后只接受注释允许的状态。Linux 三种配置 `points=44049 bad=0`，clang-cl `/MT`、`/MD` 也是 0；两个突变
+  都被查出。边界容量 1 与 `SIZE_MAX` 正确（后者不预留，避开条目 68 的 2^64 转换）。
+- A：`prefix_tree` 向量构造的上界恰在边界（`bool` 2/3、`signed char` 128/129、`unsigned char` 256/257、`char16_t` 65536/65537）按预期，中途抛出时
+  LSan 无泄漏；条目 165（`static_cast`）、条目 162（`std::copyable`）逐行核对。`std::byte` 能作 `add` 的外来值类型、不能作 `max_match` 的输入，
+  只是编译期不对称。（七）`-ffast-math` 一项成立，细化：g++ 在 -O0 下就折叠 `!(key == key)`，clang 只在开优化时折叠；fast-math 下 NaN 的 `==`
+  本身不可预期，被驱逐时不一定走到 `erase(end())`。仍属调用方违约。
+- B：条目 159 的修复：`.review/tmp/B/msan_exit.cpp`（header-only，含 `FORK=1` 的子进程变体）与共享库镜像 `msan_lib.cpp` + `msan_main.cpp`，修前
+  三种情况都在 `copyable_mutex.h:460` 报未初始化读，修后干净。
+- B：`copyable_mutex` 的内存序（（十）待办）关闭，两种独立证据都做了变异对照：TSan（`.review/tmp/B/tsan_order.cpp`）真头文件 0 报告，把
+  `:503`/`:523` 或自旋锁 `:52`/`:55` 改成 relaxed 即报 49–85 条 race；GenMC v0.20（`.review/tmp/B/genmc/m1_rebuild.c`、`m2_parent.c`）在 RC11、
+  IMM、ARMv8 下全部 `No errors`，把 `:193`/`:277` 改成 relaxed 6 种组合全部断言失败，只改 `:282` 仅在"一个线程建标记页失败、另一个成功"时于
+  RC11 下失败，与 `:279–281` 的注释一致。
+- B：`fork_refresh_lock` 子进程回调放锁的时机、比 IOv2 早登记的回调加锁时的次序都正确，acquire 与 release 都必需，常量初始化与平凡析构在两种
+  模式下成立，父进程从不取这把锁。跨 fork 的多线程重建压力（`.review/tmp/B/stress.cpp`：父进程 3 线程 × 4 种 `TMutex`，fork 200 轮，子进程
+  6 线程同时重建，重建中再 fork 孙进程）clang ASan、无消毒器版各 5×200 轮 0 失败、0 卡死；g++ ASan 版偶发卡死，是 GCC 16 libasan 的问题。
+- B：自旋锁遇实时线程（（十一）待办）实际跑出（`.review/tmp/B/rt_spin.cpp`，经 rtkit 拿 `SCHED_RR`）：自旋版 322 ms 后被 `RLIMIT_RTTIME` 杀掉，
+  持锁的低优先级线程一直没再跑；阻塞对照 153 ms 结束。文档已写明不支持，不列为问题。条目 164、161 逐行核对；`copyable_atomic.h` 没有改动。
+- D：用户设备"末尾要读一次才知道"（（十）待办，限 stamp）：`.review/tmp/D/p1_lazy_eof.cpp`，两种设备 × 分块大小 × 是否缓冲 × 每个停止位置共
+  17220 例，比较、`saw_eof` 的置位与撤回、`--`、回滚都正确；在末尾解引用或自增抛 `eof_error`、之后回滚抛 `cvt_error`，类注释已写成契约。
+- D：`%EY` 经 stamp 两个单趟特化回滚，逐前缀与双向参照一致（`p2_era_scan.cpp`，`runs=6180 bad=0`，不回退的突变 `bad=180`）。流级逐位置扫描
+  （（十）待办，只覆盖经过 stamp 的 `%E` 路径）：libstdc++ 与 libc++ 23.1.6（含 `_LIBCPP_HARDENING_MODE_DEBUG`）p3（6 个纪元 locale，4880 例）、
+  p4（rigged 纪元，1020 例）`bad=0`；MSVC STL（clang-cl + Wine）p1、p2、p4 的 `/MT`、`/MTd` 与 p1 的 `/MD` `bad=0`。
+- D：`rollback()` 抛出后再调一次可接着压回（`:572–585` 的承诺，此前无人实测）：`p6_rollback_retry.cpp` libstdc++ `throws=36 bad=0`、libc++
+  `throws=26 bad=0`，"先出记录再压回"的突变 `bad=18`。条目 160 的拷贝赋值（自赋值、跨通道）、条目 163 的 `std::copyable` 约束（`TSent == TIter`
+  经 `%EY` 递归也能编译、停点正确）、ichannel 特化 `++` 的步骤顺序都核对过；三个头文件单独包含在 `-Werror` 下零警告。
+- C：条目 169 的修法在 Linux 镜像上实测有效（`.review/tmp/C/f169/probe.cpp`：`__APPLE__` 分支换成探针宏，`clocale_load_mutex()` 首次构造时注入
+  300 ms 延迟后 fork；g++、clang++ ASan/UBSan 下改后 PASS、改前 HANG）。不建 `"C"` 的变体改前改后都挂住，是注释写明的前提。
+- C：当时的 Windows 后端（条目 175 之前）的多点分配失败在真 UCRT 上做了宽度内穷举（`.review/tmp/C/p3/p3_exhaust.cpp`，首点全量）：`/MT` 用例 0
+  宽度 30 约 26 万次、用例 0–3 宽度 12 约 14 万次、用例 4–13 宽度 6 约 16 万次，`/MD` 用例 0–13 宽度 4 约 1.9 万次，全部 `bad=0`。错误路径的
+  内存安全在 Linux 上用 mock UCRT 原样编译仓库的 Windows 后端（`.review/tmp/C/mock/`，模拟 errno 与三种失败形状，另替换 `operator new`）：
+  1454 次运行在 ASan/UBSan/LSan 下干净，帮手线程 32 次 `bad=0`；只覆盖 IOv2 一侧。条目 175 之后后端已不调 `_wsetlocale`，这两项的对象已不存在，
+  分配失败由仓库用例 `test/common/crt_alloc_failure/` 承担。
+- C：加载器锁下的全局模式线程，在 DllMain attach/detach、DLL 静态构造与析构里构造、复制 wrapper、建守卫，全部正常（Wine，`/MD`、`/MT`）。复合名字
+  交给 CRT 解析器的只会是 CRT 自己读回的名字，NLS 名字上限 85，远小于会终止进程的 131（读码与推理）。`77bee910` 的注释改动与代码一致；
+  `defs.h`、`env_backend.h` 没有改动。
+
+### 与旧条目的出入
+
+- 条目 113 的切换机制（LC_ALL 名字的 settle、按名字切回、帮手线程确认放得回）随条目 175 全部删除；它写下的已知限制"per-thread 线程第一次遇到
+  某个 locale 要起线程，持有加载器锁时会死锁"不再存在，构造函数的注记改为持有加载器锁时也可以构造。仍成立的只有"同一线程刚解析过的名字
+  总能往返"这一 UCRT 行为：`ctype_name()` 的候选仍要先 `clocale_forget_parsed` 再核对。
+- 条目 122 的 `clocale_settle`（以 `"en-US"` 冲缓存、凭 `clocale_is` 认定）已改为只为 `LC_CTYPE` 核对候选，用 `_wcreate_locale` 与内部数据，
+  不再切换线程；`clocale_is`、`clocale_identify` 已删除。
+- 条目 130 的 errno 判别仍是做法，但只剩 `_wcreate_locale` 一处（`clocale_crt_create`），`clocale_crt_set` 与 `_wsetlocale` 的调用都已删除。
+- 条目 154 的 `thread_local` 缓存与 `answers_gone` 标志随条目 174 删除。
+- 条目 167 问题 12（`clocale_user` 守卫期间调 `setlocale` 的 `@warning`）随 `clocale_user` 删除。
+- 第十一轮「与旧条目的出入」末项"`lru_cache` 压回循环 `:500–508`"有两处不对：那段循环在 `prefix_tree.h`，第十二轮时在 `:507–515`；
+  `reserve_limit` 当时在 `lru_cache.h:416`。（A）
+- 条目 156 引用的 `lru_cache.h:236`，第十二轮时在 `:240`。（A）
+- 第八、九轮记录的行号漂移（B）：`sing_temp.h:256–265`、`:236–244` 现对应 `:258–265`；`get()` 原记 `:295`，现在 `:319`；
+  `posix/fork_backend.h:152–155`、`:184–188` 现为 `:269–270`（代码）与 `:222–224`（注释）。
+- 第七轮记录的 stamp ichannel 特化行号漂移（D）：成员哨兵比较 `:547` 现在 `:566`；`default_sentinel_t` 构造 `:485` 现在 `:494`。
+- （十）一项的 `.review/tmp/B/stress.cpp`，条目 159 的 `p1_msan_exit.cpp`、`shared/mirror_lib.cpp`，条目 169 与（十一）的
+  `.review/tmp/C/f1_guard_fork.cpp` 都已随旧的 `.review/` 删除；第十二轮重写为 `stress.cpp`、`msan_exit.cpp`、`msan_lib.cpp`、`msan_main.cpp`、
+  `tmp/C/f169/probe.cpp`。（B、C）
+- 条目 75、77、86 等提到的 `clocale_readable_ctype_name` 已不存在，对应逻辑是 `clocale_pick_ctype_name` 与 `clocale_ctype_spellings_of`。（C）
+- （十一）把 DllMain 一项写成"加锁、起帮手线程是否死锁"：Windows 后端从不加锁（`clocale_load_mutex` 只在 macOS 分支），当时只有起帮手线程
+  一途；条目 175 之后连这一途也没有了。（C）
 
 ## 本清单未覆盖的范围
 
@@ -2439,6 +2631,11 @@ E-3 与 A-1 是同一问题，合并；B-3 降为排版，协调人另补一处�
 header-only 变体一项随条目 159 了结（记录里已没有析构非平凡的成员），已删去。确认 13 项、存疑 6 项都已处理（条目 159–169）。报告与探针
 已并入第十一轮各条目，条目里的 `.review/` 路径只是当时的出处。
 
+第十二轮（2026-12-20，基于 `447c936a`，A–D 按文件分工）新产生的方向放在各段末尾并标「（十二）」。本轮做完的旧项已删去：（十）`copyable_mutex`
+内存序、（十）三点分配失败、（八）大缓存扩容分配失败的探针、（十一）自旋锁遇实时线程、（十一）DllMain（结论为条目 172）、（六）条目 113 的
+加载器锁限制（条目 175 之后不存在）；只做了一部分的（十）`deof()`、（十）流级扫描已在原项里注明。确认 5 项、存疑 4 项都已处理（条目 170–177）。
+报告与探针已并入第十二轮各条目，条目里的 `.review/` 路径只是当时的出处。
+
 **需真机**
 
 - 条目 93 的白名单语法：第六轮真机 `grammar6`（六类 × 每类 5 万）已无问题；UCRT 终止的确切机制没有源码定不下来，修法已不依赖它。
@@ -2446,7 +2643,10 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
   `probe/fixpoint` 探针回答，`realmachine-r6/J/sthelena.cpp` 不再需要。自定义 locale（`Register-LocaleFromLdml`，英文名含 `,`、`.` 或语言名
   为空）作触发源仍未在真机上造过；条目 113 的修法不依赖名字形状，预期同样处理。
 - （六）条目 113 依赖 UCRT 未公开的行为：每线程只记一个名字、设另一个有名字的 locale 即冲掉。只在 Server 2022、2025（`windows-2022`、
-  `windows-latest`）与 Wine 11 上验证；将来 UCRT 改了，最多退回条目 113 之前的表现。Windows 10/11 客户端、更早的 UCRT 未查。
+  `windows-latest`）与 Wine 11 上验证；将来 UCRT 改了，最多退回条目 113 之前的表现。Windows 10/11 客户端、更早的 UCRT 未查。（十二）条目 175
+  之后只剩 `ctype_name()` 的候选核对（`clocale_forget_parsed`）依赖它。
+- （十二）条目 175 读 UCRT 未公开的 `__crt_locale_data`：布局依据 SDK 10.0.10240 到 10.0.26100 的 UCRT 源码，CI 只在 windows-2022、windows-2025
+  上跑；Windows 10/11 客户端、更早或将来的 UCRT 未查。布局变了时每进程第一次构造即抛 `io_error`（自检），不会读错数据。
 - 条目 95 的标记页：arm64 4K 页内核已在第六轮真机核实；x86_64 的 fedora、alpine 容器各配置已在第七轮照下面的描述重写探针跑过（条目 129）；
   16K/64K 页内核仍缺机器（Ampere/Graviton 的 64K 内核、Asahi 16K）。探针用仓库真头文件，再写时照此：
   - `mark_probe.cpp`：打印 `fork_mark_storage` 的 `/proc/self/maps` 行；另一线程持锁时 fork 三轮，早登记（构造函数优先级 101）的子进程
@@ -2483,6 +2683,14 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
   是否随之关闭。跨翻译单元的情形（#233752 所说）本轮未测。
 - （十一）条目 169 的卡死只在 Linux 上以注入延迟演示过，macOS 真机上没有复现；改后只由 CI 编译并跑用例。真机上可照
   `.review/tmp/C/f1_guard_fork.cpp` 的做法，在 `clocale_load_mutex()` 的首次构造里注入延迟后 fork，比较改前改后子进程是否卡住。
+  （十二）Linux 镜像已按当前代码复跑（`.review/tmp/C/f169/probe.cpp`：改后 PASS、改前 HANG），只差 macOS 真机。
+- （十二）C-1 矩阵、C-2 的 `/MD`、存疑 C-S1–C-S4 已在 windows-2022、windows-2025 上用 cl.exe 跑过，结果见条目 172–174、177（探针分支
+  `probe/r12-doubts`，run 50709298137）。未查：Windows 10/11 客户端、更早的 UCRT。
+- （十二）A 的 `p1_inject.cpp`、`p2_big_rehash.cpp` 未在 cl.exe 上跑。探针用"显式实例化绕过访问检查"读私有成员，cl.exe 是否接受未验证。
+- （十二）D 的 `p2_era_scan.cpp`、`p4_stream_rigged.cpp` 的 `/MD` 版未跑：Wine 内置 `msvcp140_atomic_wait.dll` 缺 `__std_tzdb_get_sys_info`。
+- （十二）arm64 真机跑 `copyable_mutex` 的 `stress.cpp`，可作补充，已不是唯一证据。
+  - 内存序已由 TSan 与 GenMC（RC11/IMM/ARMv8）的变异对照关闭。
+  - qemu-user 在 x86 宿主上无意义：TSO 宿主只会出现 TSO 允许的重排。
 
 **本机可做、未做**
 
@@ -2497,8 +2705,6 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
   ```
 - （六）K-1（条目 110，已改为钉住）：glibc 上游对"atfork 回调执行期间 `dlclose` 不等待"的修复是主干 `52a103e2`（2.36；BZ #24595、#27054），
   第十轮经 GitHub 镜像 `bminor/glibc` 查到，回补见下面（七）一项。第七轮已在容器里测 2.31、2.35、2.36（条目 129）。"接受 `MADV_WIPEONFORK` 却不清零"的沙箱仍未找到实例（gVisor 主干返回 EINVAL，Firecracker、Kata、WSL1 未查）。
-- （六）条目 113 的已知限制，属设计取舍，未做：per-thread 线程第一次遇到某个 locale 要起线程，持有加载器锁时会死锁（无公开 API 可检测，
-  只写进文档）。
 - （七）上面 libc++ 作业的命令有两处错：`cmake -S .` 配出的是库工程、没有测试目标，应为 `-S test`；「方法提示」里的 libc++ 封装整树构建时
   撞上 `-Werror`，要加 `-Wno-unused-command-line-argument`。第七轮 Q 照改后的做法在本机整树构建，`ctest -L common` 4/4 通过。
 - （七）glibc 2.34、2.35 稳定分支对 BZ#27054 一类修复（fork 执行回调时不再持有登记表的锁）的回补：第十轮查到，`52a103e2` 回补进
@@ -2508,34 +2714,40 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
   不在四类内）；`sing_temp` 在 Windows DLL + header-only 多模块下的行为（`iov2_export.h` 的 @warning 已把它排除在契约外）。
 - （七）Wine 自带的 builtin `ucrtbase.dll`（`/MD`）有 LC_ALL 读回名簿记错误与 EBCDIC 乱码，`ALongCompositeNameBuilds`、
   `AnEbcdicCodePageIsNamedInAscii` 等 5 条用例在其下失败或退出，属环境问题；将来若在 Wine `/MD` 下跑 CI，需排除这几条。
-- （八）clocale Windows 后端的多点分配失败：条目 130 的用例覆盖任意两点、间隔 30 以内，三点及以上没扫。`clocale_can_put_back` 缓存的
-  `stand_in` 只会把工作挪到新线程，判为无害，未列为问题。
+- （八）clocale Windows 后端的多点分配失败：条目 130 的用例覆盖任意两点、间隔 30 以内，三点及以上没扫。（十二）条目 175 之前的后端已在
+  真 UCRT 上做过宽度内穷举（第十二轮「确认无误」）；之后的后端没有再穷举三点。
 - （八）`lru_cache` 的"大缓存扩容时分配失败"在仓库里没有用例（`alloc_failure/test_lru_cache_alloc_failure.cpp` 只用容量 4；eb3b0dc9 删去的
-  `ALargeCacheStaysConsistentWhenARehashThrows` 等原先覆盖），第八轮只由探针跑过；是否补用例待维护者定。
+  `ALargeCacheStaysConsistentWhenARehashThrows` 等原先覆盖）；第八、十二轮由探针跑过，无问题。是否补用例待维护者定，改写
+  `.review/tmp/A/p2_big_rehash.cpp` 时注意条目 160 的 Valgrind 跳过条件。
 - （八）本机没有 gold：条目 95 标记页探针的 `-fuse-ld=gold` 一组第八轮未跑（第七轮在容器里跑过）。
 - （八）`test/common/crt_alloc_failure/`（条目 130）在 debug 预设下因迭代器调试只跑 errno 两项，ASan 下只跑不注入的一项，这两种构建
   里 clocale 后端的分配失败路径没有覆盖。导入表注入（改写 `HeapAlloc`/`HeapReAlloc` 的导入项，`/MD` 时连 `ucrtbase.dll` 的一起改）比顶替
   `_malloc_base` 更贴近实际：失败时 UCRT 自己的 `_malloc_base` 照常设 errno。今后 Windows 上的分配失败注入都用这种做法（见「方法提示」）。
 - （八）vcruntime 在线程第一次抛 C++ 异常时才分配该线程的异常处理数据，这次分配失败即结束进程（Wine 上实测：新线程不预热即在 (1, 2)
-  处终止，退出码 9）。后端在帮手线程里抛 `bad_alloc` 时会碰上它（构造、拷贝一向如此；改后 `clocale_can_put_back` 也会）。若要消除，
-  帮手线程内改用返回状态码而不抛异常。另外，Wine 上帮手线程的第一次分配失败也会结束进程（退出码 9），这一点改什么都避免不了；真 Windows 上没有这个现象。
+  处终止，退出码 9）。后端在帮手线程里抛 `bad_alloc` 时会碰上它。另外，Wine 上帮手线程的第一次分配失败也会结束进程（退出码 9）；真 Windows
+  上没有这个现象。（十二）条目 175 之后后端不再起帮手线程，这只与探针自己起的线程有关（见「方法提示」的预热）。
 - （八）逐进程注入扫描（`sweep.sh` 一类）不要用 `$(...)` 读 Wine 的输出：Wine 中途拉起的后台服务会继承管道，脚本就永远等下去。
   改为把输出写进临时文件。
 - （十）条目 151 的 `char8_t` 数值用例没有在 macOS 真机探针里跑（Homebrew 的 googletest 缺 `PrintU8StringTo`，链接不上），由 PR 的 CI 覆盖。
 - （十）条目 152 的交互输入只在 Linux 管道上对照过，真终端、Windows、macOS 未测；"打开后变短的文件"只有探针（`.review/tmp/E/p4b_more.cpp`），没有用例。
 - （十）用户自定义设备与转换器的 `deof()`/`is_eof()` 能否"末尾要读一次才知道"，`device_concepts.h`、`cvt_concepts.h` 都没有写明。条目 152 之后
-  提取与 `ignore` 已容得下，直接调用 `is_eof()` 的其它地方（如 `code_cvt`、`newline_cvt` 切换到写）没有查。
+  提取与 `ignore` 已容得下，直接调用 `is_eof()` 的其它地方（如 `code_cvt`、`newline_cvt` 切换到写）没有查。（十二）与 stamp 的配合已查，
+  无问题（第十二轮「确认无误」）；文档与其它调用处仍如上。
 - （十）zh_HK.big5hkscs 的字节 `88 62` 一次解出两个码位，`code_cvt` 交出第一个后报 cvtfailbit（`.review/tmp/E/p7_hkscs.cpp`；裸 `mbrtowc` 第二次返回 0 并写出
   U+0304）。只看到现象，归 `cvt/` 的审查。
-- （十）clocale 三点及以上的分配失败已抽样（`/MT` 16685 次、`/MD` 5363 次，`bad=0`），没有穷举；帮手线程里的只抽样 110 组。
 - （十）流级提取的逐位置扫描（`.review/tmp/E/p3_stream.cpp`）没有在 libc++、MSVC STL 上跑；带消毒器的只跑了时间 3 个 locale、数值与货币 1 个。
-- （十）`copyable_mutex` 的内存序只有读码论证，本机只有 x86：可用 GenMC、herd7 一类的工具做模型检查，或在 arm64 上跑 `.review/tmp/B/stress.cpp`。
+  （十二）经过 stamp 的 `%E` 路径已在 libc++、MSVC STL 上跑过（第十二轮「确认无误」）；数值与货币提取不经 stamp，仍没跑。
 - （十）支持下限 GCC 15、Clang 19 本机没有，第十轮全部在 g++ 16.2、clang++ 23.1 上跑；可用容器补。
 - （十一）真库的全量 MSan 构建被未插桩的 libstdc++/glibc 误报淹没（B 试过，约 30 万条），条目 159、161 的证据都来自真头文件的探针与同序的
   镜像。要在真库上跑 MSan，得连同 MSan 插桩的 libc++ 一起构建。
-- （十一）Windows DLL 的 `DllMain` 与 DLL 卸载时的静态析构持有加载器锁，IOv2 在其中加锁、起帮手线程是否死锁：C 提出，没有展开（与（六）
-  条目 113 的已知限制同根）。
-- （十一）条目 159 的自旋锁在 fork 的子进程里遇实时线程会永远等，只写进了文档，没有用例。
+- （十二）构建 `iov2.dll` 本身不需要 zlib、Botan（只有测试需要）：`cmake -S . -DIOV2_BUILD_SHARED=ON` 加 cl + Ninja 即可。审查员 C 以为要 `/MD` 版依赖，所以没在本机构建；真机探针在 runner 上现场构建。
+- （十二）Windows 后端在 ASan 下的分配失败路径只在 Linux mock 上跑过，而且是条目 175 之前的后端；clang-cl `/fsanitize=address` 要 Windows 版
+  compiler-rt，本机没有。CI 的 windows-msvc-asan 作业跑 `crt_alloc_failure` 时只跑不注入的一项（见上面（八））。
+- （十二）`test/common/threadlocale/` 只覆盖构造、复制、读 facet 数据、`"C"` 下格式化与 `clocale_ops` 转换；流与完整 facet 的
+  `threadlocale.obj` 变体没有。条目 175 之后库不切换线程，预期同样不受影响。
+- （十二）B 的 GenMC 模型（`.review/tmp/B/genmc/`）没有覆盖"子进程里比 IOv2 早登记的回调 fork 或加锁"这条单线程路径。
+  - 以后改 `catch_up_fork` 或 prepare 的写序，可在 `m2_parent.c` 上加线程复跑：`podman run --rm -v $PWD:/w:Z docker.io/genmc/genmc genmc --rc11 -- /w/m2_parent.c`。
+- （十二）GCC 16 的 libasan：多线程进程 fork 出的子进程再起线程、线程退出时，会卡在分配器区域锁上（`AsanThread::Destroy → … → Semaphore::Wait`）。与 IOv2 无关，可报上游。
 
 **方法提示**
 
@@ -2587,11 +2799,11 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
   （`/MT` 宽度 30 约 11 分钟，调试时用 `IOV2_TEST_CRT_ALLOC_WIDTH=3`，约 1.5 分钟）。另写探针时照它的做法：
   - 改写导入表里的 `HeapAlloc`/`HeapReAlloc`（`/MD` 时连 `ucrtbase.dll` 的），不要顶替 `_malloc_base`：后者绕开了 UCRT 设 errno 的代码。
     先自检注入下 `malloc` 返回空且 errno 为 `ENOMEM`。
-  - 每个注入点用一个新线程，先在里面 `throw`/`catch` 一次预热（vcruntime 第一次抛异常时分配每线程数据，失败即结束进程）。只让库自己的
-    帮手线程失败的情形，每点一个进程。
-  - 名字至少取 `en-US`、某类别为 `en-US` 的复合名、`English_United States.1252`、`""`；调用线程的自身 locale 至少取能按原名恢复的
-    （`Japanese_Japan.932`）与恢复不了的（Wine 上的 `ZZZ_MMR`）。
-  - mock UCRT（见上）只模拟名字的行为，不模拟 errno，不再用于分配失败注入。
+  - 每个注入点用一个新线程，先在里面 `throw`/`catch` 一次预热（vcruntime 第一次抛异常时分配每线程数据，失败即结束进程）。
+  - 名字至少取 `en-US`、某类别为 `en-US` 的复合名、`English_United States.1252`、`""`、`"C"`；调用线程分全局与 per-thread 两种模式。
+    （十二）条目 175 之后不再有帮手线程与"按原名恢复"，判定改为调用线程的 locale 不变、结果在别的线程上复制得到同一个 locale。
+  - mock UCRT（见上）原先只模拟名字的行为；第十二轮 C 重写的 `mockcrt.h` 模拟了 errno，在 ASan 下查 IOv2 一侧的错误路径，结论只限
+    IOv2 一侧。它模拟的是 `_wsetlocale`，条目 175 之后的后端要改模拟 `_wcreate_locale` 与 `__crt_locale_data` 才能再用。
 - （七）只用 gcc 编过不够：clang 23 的 `-Wunused-but-set-global` 等警告在 `-Werror` 下是错误（条目 121 的第一版用例即如此），提交前至少再
   用 clang 或 clang-cl 编一次改到的测试。
 - （十一）给 PR 加用例时，本机只跑 gcc 漏了两处 CI 才发现的错：macOS 的 libc++ 弃用 `char_traits<unsigned char>`，
@@ -2600,4 +2812,23 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
   改到的套件；只用在概念探测里的隐藏友元另见条目 163。
 - （十一）查退出期的 use-after-dtor：真库的全量 MSan 不可行（见上），用真头文件写 header-only 探针（`constructor(101)` 里 `atexit` 一个
   加锁函数），共享库模式写与 `iov2_objects.cpp` 同序的镜像 `.so`，都以 clang `-fsanitize=memory` 编译（条目 159）。
+- （十二）多线程 fork 的压力探针不要用 g++ 的 ASan 判断卡死（见上面 libasan 一项），改用 clang 的运行时或无消毒器版。
+- （十二）`dnf download` libc++ 时加 `--arch=x86_64`，否则 i686 包一起下来，解包时报文件冲突的警告。
+- （十二）验证内存序：
+  - GenMC 有现成镜像 `docker.io/genmc/genmc`（podman 可用），把同步抽成 C 模型，用 `--rc11`、`--imm`、`--arm8` 穷举。
+  - TSan 要能看见重建，可让 `TMutex` 的构造函数写一个普通字段、`lock()` 读它。
+  - 两者都要做削弱内存序的变异对照（第十二轮 B）。
+- （十二）实时优先级：本机没有 `CAP_SYS_NICE` 时，可经 rtkit 的 D-Bus `MakeThreadRealtimeWithPID` 拿到 `SCHED_RR`。rtkit 强制的 200 ms `RLIMIT_RTTIME` 正好当看门狗（`.review/tmp/B/rt_spin.cpp`）。
+- （十二）推送改了公开头文件的分支前，本机复现 CI 的两步：
+  - windows.h-first：写一个先 `#include <windows.h>`（不定义 `NOMINMAX`）、再包含全部公开头文件的 .cpp，跑
+    `clang-cl --target=x86_64-pc-windows-msvc /winsysroot ~/.cache/xwin /std:c++latest /permissive- /Zc:__cplusplus /utf-8 /EHsc /Zs`（条目 170）。
+  - Doxygen：CI 用 1.14.0（`DOXYGEN_VERSION`），本机 1.18.0 规则不同，本机过了 CI 照样可能失败。到 doxygen 的 GitHub Releases 下
+    `doxygen-1.14.0.linux.bin.tar.gz` 解包即可用，照 CI 把 `WARN_AS_ERROR = FAIL_ON_WARNINGS` 接在 `Doxyfile.en`、`Doxyfile.zh` 后跑。1.14 的两个坑
+    （PR #664 时各踩一次）：反引号代码段不能跨行；代码段里有单引号（`` `"K'iche'_…"` ``）时在单引号处提前结束、之后的 `_` 被当成强调，要写成
+    双反引号。反过来，1.18 会把 `\ref` 后紧跟的全角括号读进名字（`io_manip.h` 两处），升级 CI 的 doxygen 前要先改这些。
+- （十二）本机 clang-tidy 是 23，CI 是 22：23 新增的 `bugprone-signed-bitwise`、`bugprone-unsafe-to-allow-exceptions` 在 main 上就有上千条，本机
+  判断有无新问题要与 main 的头文件（`git archive origin/main include`）逐条比对，不能看是否为零。配置从 `ci.yml` 的 `IOV2_TIDY_CONFIG` 转成
+  `--config-file`，免得 shell 引号出错。
+- （十二）条目 175 之后，以 `/MD` 在 Wine 下运行的程序构造有名字的 locale 都抛 `io_error`（Wine 的 ucrtbase 布局不同）。本机 Windows 构建用
+  `/MT`、`/MTd`；涉及 `/MD` 的现象（如条目 172 的挂住）只能上 CI 或真机。
 - 审查的中间产物放在不受版本控制的 `.review/`，一轮处理完即并入本笔记并删除；下一轮的探针按各条目与本节的描述重写。
