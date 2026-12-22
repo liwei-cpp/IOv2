@@ -36,7 +36,7 @@
  *
  * 名字一律用宽字符的。窄名字要经代码页转换，NLS 名字里代码页表示不了的字符会换成形近的字符，交回去
  * CRT 就不认了：较新的 Windows 把 quc 的英文名写作 `Kʼicheʼ`（U+02BC），窄名字成了读不回的
- * `"K'iche'_Guatemala.1252"`。窄的 `_create_locale` 还拒绝长于 130 个字符的名字，两三个类别不同的
+ * ``"K'iche'_Guatemala.1252"``。窄的 `_create_locale` 还拒绝长于 130 个字符的名字，两三个类别不同的
  * 复合名字就超过了。复合名字（`"LC_COLLATE=…;LC_CTYPE=…"`）须五个类别
  * 各给一次、每个都是 CRT 认得的名字，否则拒绝：`setlocale` 自己只要有一个类别认得就接受，缺的
  * 和不认得的类别沿用线程原来的 locale。交给 CRT 的是按 `clocale_categories` 顺序重新拼成的复合
@@ -107,7 +107,7 @@
  * Names are used wide throughout. A narrow name goes through a code page, which swaps any
  * character of the NLS name it cannot represent for a look-alike the CRT then does not take
  * back: newer Windows spells quc's English name `Kʼicheʼ` (U+02BC), and the narrow name becomes
- * `"K'iche'_Guatemala.1252"`, which reads back as no locale. The narrow `_create_locale` also
+ * ``"K'iche'_Guatemala.1252"``, which reads back as no locale. The narrow `_create_locale` also
  * rejects names longer than 130 characters, which a composite name with two or three categories
  * apart already is. A composite name (`"LC_COLLATE=...;LC_CTYPE=..."`, told by its `LC_` at
  * the start as the CRT tells it, a single `;` allowed at the end) has to give each of the five
