@@ -179,7 +179,7 @@ inline bool clocale_ctype_is_utf8(clocale_handle loc) noexcept
     const auto decodes = [](const char* bytes, std::size_t size, wchar_t code_point) {
         std::mbstate_t state{};
         wchar_t wc = 0;
-        return std::mbrtowc(&wc, bytes, size, &state) == size && wc == code_point;
+        return std::mbrtowc(&wc, bytes, size, &state) == size && wc == code_point; // NOLINT(bugprone-unsafe-functions): under the uselocale below
     };
     const locale_t old = uselocale(loc);
     const bool utf8 = decodes("\xC3\xA9", 2, 0xE9) && decodes("\xE4\xB8\xAD", 3, 0x4E2D)

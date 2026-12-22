@@ -4,12 +4,12 @@
 /**
  * @file crt_backend.h
  * @lang{ZH}
- * 转换器所用 C 运行库函数的平台后端选择入口。各后端在 `IOv2::detail` 中提供同名的
- * `crt_wcrtomb`。
+ * 转换器与 `ctype` 所用 C 运行库函数的平台后端选择入口。各后端在 `IOv2::detail` 中提供同名的
+ * `clocale_ops`。
  * @endif
  * @lang{EN}
- * Platform-selection entry point for the C runtime functions the converters use. Each
- * backend provides, in `IOv2::detail`, the same names: `crt_wcrtomb`.
+ * Platform-selection entry point for the C runtime functions the converters and `ctype` use.
+ * Each backend provides, in `IOv2::detail`, the same names: `clocale_ops`.
  * @endif
  */
 

@@ -463,9 +463,9 @@ public:
         , m_inter_locale(name)
     {
         {
-            clocale_user guard(m_inter_locale);
+            const detail::clocale_ops ops(m_inter_locale);
             for (std::size_t j = 0; j < std::size(m_widen); ++j)
-                m_widen[j] = btowc(static_cast<int>(j));
+                m_widen[j] = ops.btowc(static_cast<int>(j));
         }
 
         auto wctype_wrapper = [&](const char* category)
@@ -633,11 +633,12 @@ public:
      * （1252 的 ÿ、1251 的 я）得到 -1，与 `EOF` 无从区分。`wcrtomb` 分开给出字节数与字节，
      * 其余字符上与 `wctob` 的结果相同。
      *
-     * @note `wcrtomb` 没有 `_l` 变体，读取的是调用线程当前激活的 locale。因此本函数
-     * 在调用期间通过 `clocale_user` 临时将线程 locale 切换为 `m_inter_locale`
+     * @note Windows 上把 locale 直接交给 UCRT 的 `_wctomb_s_l`，不切换线程。POSIX 的
+     * `wcrtomb` 没有 `_l` 变体，读取的是调用线程当前激活的 locale。因此本函数在 POSIX 上
+     * 于调用期间临时将线程 locale 切换为 `m_inter_locale`（`detail::clocale_ops`），
      * 并在作用域结束时恢复。
      *
-     * **可见副作用**：在此函数执行窗口内，调用线程的 locale 为 `m_inter_locale`，而非
+     * **可见副作用**（POSIX）：在此函数执行窗口内，调用线程的 locale 为 `m_inter_locale`，而非
      * 进入时的外部 locale。此期间若有任何代码执行 locale 敏感的 IO（如 `std::ostream`
      * 数字格式化、`std::format`、第三方 locale 感知代码），将观察到 `m_inter_locale`
      * 而非线程原有 locale。派生类重写本函数时应保持其为纯计算操作，避免在重写内部触发
@@ -656,12 +657,13 @@ public:
      * `wcrtomb` reports the count and the byte apart, and agrees with `wctob` on every
      * other character.
      *
-     * @note `wcrtomb` has no `_l` variant — it reads whatever locale is currently active
-     * on the calling thread. Therefore this function temporarily installs
-     * `m_inter_locale` via `clocale_user` for the duration of the call and
+     * @note On Windows the locale is handed straight to the UCRT's `_wctomb_s_l`, with no
+     * thread switched. POSIX's `wcrtomb` has no `_l` variant — it reads whatever locale is
+     * currently active on the calling thread. Therefore on POSIX this function temporarily
+     * installs `m_inter_locale` (`detail::clocale_ops`) for the duration of the call and
      * restores the previous locale on scope exit.
      *
-     * **Visible side effect**: for the window of this call, the calling thread's locale
+     * **Visible side effect** (POSIX): for the window of this call, the calling thread's locale
      * is `m_inter_locale`, not whatever it was on entry. Anything reached during this
      * call — in particular, a callback dispatched through a user-derived override of
      * this function — that performs locale-sensitive I/O (`std::ostream` numeric
@@ -683,10 +685,10 @@ public:
     [[nodiscard]] virtual std::optional<char> narrow(CharT wc) const
     {
         if (out_of_wchar_range(wc)) return std::nullopt;
-        clocale_user guard(m_inter_locale);
+        const detail::clocale_ops ops(m_inter_locale);
         std::array<char, MB_LEN_MAX> buf{};
         std::mbstate_t state{};
-        if (detail::crt_wcrtomb(buf, static_cast<wchar_t>(wc), state) != 1) return std::nullopt;
+        if (ops.wcrtomb(buf, static_cast<wchar_t>(wc), state) != 1) return std::nullopt;
         return buf[0];
     }
 
