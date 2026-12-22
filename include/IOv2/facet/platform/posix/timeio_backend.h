@@ -4,7 +4,8 @@
 /**
  * @file timeio_backend.h
  * @lang{ZH}
- * `timeio` facet 的 POSIX 后端：在 `clocale_user` 切换后的线程 locale 下读 `nl_langinfo`。
+ * `timeio` facet 的 POSIX 后端：读取期间把调用线程切到目标 locale（`clocale_user`），读
+ * `nl_langinfo`。
  *
  * 星期与月份名、AM/PM 以及 `D_T_FMT` 等格式串各 POSIX 系统都有。纪元与替代数字只在 glibc 上
  * 有数据：glibc 把纪元表存成自己的二进制布局（经 `_NL_TIME_ERA_*` 读取），替代数字存成 NUL
@@ -16,8 +17,8 @@
  * 规范化，以及纪元方向怎样规范化，都由配置类决定。
  * @endif
  * @lang{EN}
- * POSIX backend of the `timeio` facet: `nl_langinfo`, read under the thread locale a
- * `clocale_user` switched to.
+ * POSIX backend of the `timeio` facet: `nl_langinfo`, read with the calling thread switched to
+ * the locale meanwhile (`clocale_user`).
  *
  * Weekday and month names, AM/PM and the formats such as `D_T_FMT` exist on every POSIX
  * system. Eras and alternative digits have data on glibc alone: glibc keeps its era table in a
@@ -38,7 +39,7 @@
 // First: on glibc it brings in <features.h>, which defines __GLIBC__.
 #include <langinfo.h>
 
-#include <IOv2/common/platform/clocale_backend.h>
+#include <IOv2/common/clocale_wrapper.h>
 
 #include <array>
 #include <cstddef>
@@ -296,10 +297,11 @@ inline std::vector<std::string> timeio_read_alt_digits()
     return res;
 }
 
-// The date and time data of the calling thread's current locale. Call it under a clocale_user
-// for loc: nl_langinfo reads the thread's locale, so loc itself goes unused here.
-inline timeio_raw_data timeio_read_data(clocale_handle /*loc*/)
+// The date and time data of loc, read with the calling thread switched to it meanwhile:
+// nl_langinfo reads the thread's locale.
+inline timeio_raw_data timeio_read_data(const clocale_wrapper& loc)
 {
+    const clocale_user guard(loc);
     static constexpr std::array<nl_item, 7> day_items =
         {DAY_1, DAY_2, DAY_3, DAY_4, DAY_5, DAY_6, DAY_7};
     static constexpr std::array<nl_item, 7> abbr_day_items =

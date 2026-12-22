@@ -4,9 +4,9 @@
 /**
  * @file numeric_backend.h
  * @lang{ZH}
- * `numeric` facet 的 POSIX 后端：在 `clocale_user` 切换后的线程 locale 下读 C 库的数据。布尔名称
- * 经 `nl_langinfo(YESSTR/NOSTR)` 读；标点在 macOS 上经 `localeconv()` 读，glibc 上也经
- * `nl_langinfo`：glibc 的 `localeconv()` 把结果写进全进程共用的一个 `lconv`，别的线程（不限于
+ * `numeric` facet 的 POSIX 后端：读取期间把调用线程切到目标 locale（`clocale_user`），读 C 库的
+ * 数据。布尔名称经 `nl_langinfo(YESSTR/NOSTR)` 读；标点在 macOS 上经 `localeconv()` 读，glibc
+ * 上也经 `nl_langinfo`：glibc 的 `localeconv()` 把结果写进全进程共用的一个 `lconv`，别的线程（不限于
  * IOv2 的）同时调用就会换掉它的内容，线程 locale 隔离不了。macOS 的 `lconv` 每个 locale 各有一份。
  *
  * 布尔名称取自 `YESSTR`/`NOSTR`，这是 IOv2 自己的扩展：libstdc++、libc++ 与 MSVC STL 都固定
@@ -18,10 +18,11 @@
  * 故那里缺数据的 locale 得到的是 `"yes"`/`"no"`，而不是空串。
  * @endif
  * @lang{EN}
- * POSIX backend of the `numeric` facet: the C library's data, read under the thread locale a
- * `clocale_user` switched to. The boolean names come from `nl_langinfo(YESSTR/NOSTR)`; the
- * punctuation from `localeconv()` on macOS, and from `nl_langinfo` too on glibc, whose
- * `localeconv()` writes its result to one `lconv` the whole process shares: a call made by
+ * POSIX backend of the `numeric` facet: the C library's data, read with the calling thread
+ * switched to the locale meanwhile (`clocale_user`). The boolean names come from
+ * `nl_langinfo(YESSTR/NOSTR)`; the punctuation from `localeconv()` on macOS, and from
+ * `nl_langinfo` too on glibc, whose `localeconv()` writes its result to one `lconv` the whole
+ * process shares: a call made by
  * another thread meanwhile, IOv2's or not, replaces what is in it, and a thread locale is no
  * protection. macOS keeps an `lconv` for each locale.
  *
@@ -101,9 +102,10 @@ inline std::string numeric_bool_name(const char* s)
 #endif
 }
 
-// The punctuation of the calling thread's current locale. Call it under a clocale_user.
-inline numeric_raw_punct numeric_read_punct()
+// The punctuation of loc, read with the calling thread switched to it meanwhile.
+inline numeric_raw_punct numeric_read_punct(const clocale_wrapper& loc)
 {
+    const clocale_user guard(loc);
     numeric_raw_punct res;
 #if defined(__GLIBC__)
     // Not localeconv(), whose lconv other threads write to; see the top of the file.
@@ -114,7 +116,7 @@ inline numeric_raw_punct numeric_read_punct()
     if (res.grouping.starts_with('\177') || res.grouping.starts_with('\377'))
         res.grouping.clear();
 #else
-    const lconv* lc = std::localeconv();
+    const lconv* lc = std::localeconv(); // NOLINT(bugprone-unsafe-functions): the thread is on loc
     if (lc->decimal_point) res.decimal_point = lc->decimal_point;
     if (lc->thousands_sep) res.thousands_sep = lc->thousands_sep;
     if (lc->grouping)      res.grouping      = lc->grouping;

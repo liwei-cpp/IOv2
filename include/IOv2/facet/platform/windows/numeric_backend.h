@@ -4,8 +4,8 @@
 /**
  * @file numeric_backend.h
  * @lang{ZH}
- * `numeric` facet 的 Windows（UCRT）后端：在 `clocale_user` 切换后的线程 locale 下读
- * `localeconv()`。
+ * `numeric` facet 的 Windows（UCRT）后端：读 locale 自己的 `lconv`，即切换到它的线程从
+ * `localeconv()` 读到的那一份（UCRT 的 `localeconv` 返回的就是它），不切换线程。
  *
  * UCRT 的 `lconv` 除窄字段外还有 `_W_decimal_point`、`_W_thousands_sep`，取自 NLS 的
  * `LOCALE_SDECIMAL`/`LOCALE_STHOUSAND`，宽字符配置直接用它们。窄字段按该 locale 的代码页
@@ -21,8 +21,9 @@
  * 不受影响，也就不必起线程去确认它能否被放回，持有加载器锁时同样可用。
  * @endif
  * @lang{EN}
- * Windows (UCRT) backend of the `numeric` facet: `localeconv()`, read under the thread locale
- * a `clocale_user` switched to.
+ * Windows (UCRT) backend of the `numeric` facet: the locale's own `lconv`, the one a thread
+ * switched to it reads from `localeconv()` (the UCRT's `localeconv` returns just that), read
+ * without switching a thread.
  *
  * The UCRT's `lconv` has, besides the narrow fields, `_W_decimal_point` and `_W_thousands_sep`,
  * taken from NLS's `LOCALE_SDECIMAL`/`LOCALE_STHOUSAND`, and the wide configurations use them
@@ -78,11 +79,12 @@ struct numeric_raw_punct
     std::optional<std::wstring> wthousands_sep;
 };
 
-// The punctuation of the calling thread's current locale. Call it under a clocale_user.
-inline numeric_raw_punct numeric_read_punct()
+// The punctuation of loc: its lconv, what localeconv() gives a thread switched to it, read
+// without switching one.
+inline numeric_raw_punct numeric_read_punct(const clocale_wrapper& loc)
 {
     numeric_raw_punct res;
-    const lconv* lc = std::localeconv();
+    const lconv* lc = &clocale_lconv(loc.handle());
     if (lc->decimal_point) res.decimal_point = lc->decimal_point;
     if (lc->thousands_sep) res.thousands_sep = lc->thousands_sep;
     if (lc->grouping)      res.grouping      = lc->grouping;

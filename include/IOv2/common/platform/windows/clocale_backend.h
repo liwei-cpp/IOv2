@@ -688,10 +688,30 @@ inline bool clocale_layout_ok()
             res = res && is(de.lc_category.at(cat).wlocale, L"en-US") && is(de.locale_name.at(cat), L"en-US")
                   && is(dc.lc_category.at(cat).wlocale, L"C") && dc.locale_name.at(cat) == nullptr;
         }
-        return res && de.lconv_data != nullptr && de.lconv_data->decimal_point != nullptr
-               && std::string_view(de.lconv_data->decimal_point) == ".";
+        // The lconv localeconv() returns for a thread in each (the UCRT's localeconv is
+        // locale_info->lconv): numeric and monetary read it, narrow and wide.
+        const auto narrow_is = [](const char* s, std::string_view expected) {
+            return s != nullptr && std::string_view(s) == expected;
+        };
+        const lconv* le = de.lconv_data;
+        const lconv* lc = dc.lconv_data;
+        return res && le != nullptr && lc != nullptr
+               && narrow_is(le->decimal_point, ".") && narrow_is(le->thousands_sep, ",")
+               && narrow_is(le->currency_symbol, "$")
+               && is(le->_W_decimal_point, L".") && is(le->_W_currency_symbol, L"$")
+               && le->frac_digits == 2 && le->p_cs_precedes == 1
+               // Not "C"'s frac_digits: CHAR_MAX, or 255 where any object in the program was
+               // built with char unsigned (the UCRT's lconv_unsigned_char_initialization).
+               && narrow_is(lc->decimal_point, ".") && narrow_is(lc->currency_symbol, "");
     }();
     return ok;
+}
+
+// The lconv a thread whose locale is loc's reads from localeconv(): loc's own, which lives and
+// stays the same as long as loc does.
+inline const lconv& clocale_lconv(clocale_handle loc) noexcept
+{
+    return *clocale_data_of(loc->loc).lconv_data;
 }
 
 // clocale_layout_ok, or io_error: what this backend reads of a locale would be wrong.

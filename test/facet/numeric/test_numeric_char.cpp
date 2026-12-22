@@ -1632,7 +1632,7 @@ TEST(NumericChar, ReadingThePunctuationLeavesTheSharedLconvAlone)
             shared = std::localeconv();
         }
         const lconv             before = *shared;
-        const detail::numeric_raw_punct got = detail::numeric_read_punct();
+        const detail::numeric_raw_punct got = detail::numeric_read_punct(loc);
 
         EXPECT_EQ(shared->decimal_point, before.decimal_point);
         EXPECT_EQ(shared->thousands_sep, before.thousands_sep);

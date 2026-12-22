@@ -37,18 +37,6 @@ namespace IOv2
 template <typename CharT> class numeric_conf;
 template <typename CharT> class numeric;
 
-namespace detail
-{
-// The punctuation of the locale called name, copied out with the thread switched to it. The
-// conversions the configurations make afterwards switch the thread's locale themselves.
-inline numeric_raw_punct numeric_snapshot(const std::string& name)
-{
-    clocale_wrapper loc(name);
-    clocale_user    guard(loc);
-    return numeric_read_punct();
-}
-}
-
 /**
  * @lang{ZH}
  * @brief `numeric<char>` facet 的配置类。
@@ -111,7 +99,7 @@ public:
             return;
         }
 
-        const detail::numeric_raw_punct raw = detail::numeric_snapshot(name);
+        const detail::numeric_raw_punct raw = detail::numeric_read_punct(clocale_wrapper(name));
 
         // The separators are kept as the C library spells them, in the locale's narrow
         // encoding, however many bytes that takes (U+202F is three in UTF-8).
@@ -305,7 +293,7 @@ public:
             return;
         }
 
-        const detail::numeric_raw_punct raw = detail::numeric_snapshot(name);
+        const detail::numeric_raw_punct raw = detail::numeric_read_punct(clocale_wrapper(name));
 
         // A separator the C library gives in wide form is taken as it is; otherwise the
         // narrow one is converted whole.

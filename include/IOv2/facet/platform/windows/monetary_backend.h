@@ -4,8 +4,8 @@
 /**
  * @file monetary_backend.h
  * @lang{ZH}
- * `monetary` facet 的 Windows（UCRT）后端：在 `clocale_user` 切换后的线程 locale 下读
- * `localeconv()`。
+ * `monetary` facet 的 Windows（UCRT）后端：读 locale 自己的 `lconv`，即切换到它的线程从
+ * `localeconv()` 读到的那一份（UCRT 的 `localeconv` 返回的就是它），不切换线程。
  *
  * - UCRT 的 `lconv` 没有 C99 的国际格式标志（`int_p_cs_precedes` 等），这里以国内格式的标志
  *   顶替，与 libc++ 在 Windows 上的做法相同；国际格式的小数位数仍取 `int_frac_digits`。
@@ -19,8 +19,9 @@
  *   装不下的字符已被近似（`French_France.1252` 的窄千位分隔符是 `0xA0`）。
  * @endif
  * @lang{EN}
- * Windows (UCRT) backend of the `monetary` facet: `localeconv()`, read under the thread
- * locale a `clocale_user` switched to.
+ * Windows (UCRT) backend of the `monetary` facet: the locale's own `lconv`, the one a thread
+ * switched to it reads from `localeconv()` (the UCRT's `localeconv` returns just that), read
+ * without switching a thread.
  *
  * - The UCRT's `lconv` has none of C99's international format flags (`int_p_cs_precedes`
  *   and the rest); the national flags stand in for them, as in libc++ on Windows, while
@@ -39,6 +40,8 @@
  */
 
 #pragma once
+
+#include <IOv2/common/clocale_wrapper.h>
 
 #include <climits>
 #include <clocale>
@@ -87,12 +90,13 @@ struct monetary_raw_punct
                                 wmon_thousands_sep, wpositive_sign, wnegative_sign;
 };
 
-// The monetary data of the calling thread's current locale. Call it under a clocale_user.
-inline monetary_raw_punct monetary_read_punct()
+// The monetary data of loc: its lconv, what localeconv() gives a thread switched to it, read
+// without switching one.
+inline monetary_raw_punct monetary_read_punct(const clocale_wrapper& loc)
 {
     const auto str  = [](const char* s) { return s ? std::string(s) : std::string(); };
     const auto wstr = [](const wchar_t* s) { return s ? std::wstring(s) : std::wstring(); };
-    const lconv* lc = std::localeconv();
+    const lconv* lc = &clocale_lconv(loc.handle());
     monetary_raw_punct res;
     res.int_curr_symbol    = str(lc->int_curr_symbol);
     res.currency_symbol    = str(lc->currency_symbol);
