@@ -63,7 +63,9 @@ struct clocale_wrapper
      *       glibc 接受重复的类别（以后一个为准）与末尾的多个 `;`，Windows 后端两者都拒绝。
      * @note Windows 上简单名字也要五个类别都设上。CRT 只要有一个类别接受就报成功，不接受的类别沿用
      *       调用线程原来的 locale：LC_CTYPE 不接受 10001、50220 等代码页而其余类别接受，`".10001"`
-     *       因此抛 `io_error`。CRT 内部分配失败也会只设上一部分，或让名字设对而某个类别的数据缺失；
+     *       因此抛 `io_error`。LC_CTYPE 为 GB18030（54936）或 ISCII（57002–57011）时也抛：CRT 接受
+     *       这些代码页，在其中却连 `'A'` 也转换不了（Windows 拒绝 UCRT 交给转换函数的标志）。
+     *       CRT 内部分配失败也会只设上一部分，或让名字设对而某个类别的数据缺失；
      *       UCRT 此时把 errno 设成 `ENOMEM`，据此一律抛 `std::bad_alloc`，不会得到不完整的 locale。
      *       分配失败若发生在 Windows NLS 函数内部（不经 UCRT 的堆）则查不出来。
      * @note Windows 上构造在调用线程上用 `_wcreate_locale` 完成，不改任何线程的 locale，也不起
@@ -126,7 +128,10 @@ struct clocale_wrapper
      * @note On Windows a simple name has to set all five categories too. The CRT reports success
      *       as soon as one category takes it, leaving those that do not as the calling thread
      *       had them: LC_CTYPE refuses code pages such as 10001 and 50220 that the other
-     *       categories take, so `".10001"` throws `io_error`. An allocation failing inside the
+     *       categories take, so `".10001"` throws `io_error`. So does an LC_CTYPE of GB18030
+     *       (54936) or ISCII (57002 to 57011): the CRT takes those code pages, yet converts not
+     *       even `'A'` in them (Windows refuses the flags the UCRT hands its conversion
+     *       functions). An allocation failing inside the
      *       CRT can set a name partly too, or set it right with a category's data missing; the
      *       UCRT then sets errno to `ENOMEM`, by which such a call throws `std::bad_alloc`, never
      *       giving an incomplete locale. One failing inside the Windows NLS functions (not on the

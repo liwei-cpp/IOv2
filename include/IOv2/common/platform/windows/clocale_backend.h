@@ -171,8 +171,10 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <climits>
 #include <clocale>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <initializer_list>
@@ -1147,6 +1149,25 @@ inline bool clocale_all_set(const clocale_ucrt_data& data, std::wstring_view cor
     return true;
 }
 
+// Whether the CRT converts characters in loc's LC_CTYPE code page at all: L'A' there and back
+// (not byte 0x41, which is no 'A' in EBCDIC). For GB18030 (54936) and the ISCII code pages
+// (57002 to 57011) Windows refuses the flags the UCRT always passes to MultiByteToWideChar and
+// WideCharToMultiByte, so every conversion fails there, 'A' included. The CRT builds such a
+// locale; setlocale sets it, then fails to narrow the name it reports and returns null, which
+// is how they were refused before.
+inline bool clocale_converts(_locale_t loc) noexcept
+{
+    const int saved = errno;   // a refusal sets EILSEQ; the caller's errno is left as it was
+    std::array<char, MB_LEN_MAX> bytes{};
+    int count = 0;
+    wchar_t back = 0;
+    const bool res = _wctomb_s_l(&count, bytes.data(), bytes.size(), L'A', loc) == 0 && count > 0
+                     && _mbtowc_l(&back, bytes.data(), static_cast<std::size_t>(count), loc) == count
+                     && back == L'A';
+    errno = saved;
+    return res;
+}
+
 // clocale_create's work, on the name widened.
 inline clocale_handle clocale_create_wide(const std::wstring& wide)
 {
@@ -1177,7 +1198,7 @@ inline clocale_handle clocale_create_wide(const std::wstring& wide)
     if (!loc)
         return nullptr;
     const clocale_ucrt_data data = clocale_data_of(loc.get());
-    if (!clocale_all_set(data, core, composite))
+    if (!clocale_all_set(data, core, composite) || !clocale_converts(loc.get()))
         return nullptr;
 
     windows_clocale_ptr res(std::make_unique<windows_clocale>().release());

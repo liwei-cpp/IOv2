@@ -622,6 +622,38 @@ namespace
 }
 #endif
 
+// For GB18030 (54936) and the ISCII code pages (57002 to 57011) Windows refuses the flags the
+// UCRT always passes to MultiByteToWideChar, so the CRT converts nothing in such a locale, 'A'
+// included. _wcreate_locale builds one all the same; the wrapper refuses it, as setlocale's
+// null did before. Where Windows does convert in the code page (Wine), it is left alone.
+TEST(ClocaleWrapperWindows, ACodePageTheCrtConvertsNothingInIsRefused)
+{
+#if IOV2_TEST_WINDOWS
+    int refused = 0;
+    std::vector<unsigned> code_pages{54936};
+    for (unsigned cp = 57002; cp <= 57011; ++cp)
+        code_pages.push_back(cp);
+    for (const unsigned cp : code_pages)
+    {
+        if (IsValidCodePage(cp) == FALSE)
+            continue;
+        wchar_t wc = 0;
+        if (MultiByteToWideChar(cp, MB_PRECOMPOSED | MB_ERR_INVALID_CHARS, "A", 1, &wc, 1) != 0)
+            continue;
+        ++refused;
+        const std::string name = "." + std::to_string(cp);
+        EXPECT_THROW(clocale_wrapper{name}, io_error) << name;
+        EXPECT_THROW(clocale_wrapper{"LC_COLLATE=C;LC_CTYPE=" + name + ";LC_MONETARY=C;LC_NUMERIC=C;LC_TIME=C"},
+                     io_error)
+            << name;
+    }
+    if (refused == 0)
+        GTEST_SKIP() << "no such code page here";
+#else
+    GTEST_SKIP() << "the UCRT only";
+#endif
+}
+
 // A locale is built without switching a thread: _wcreate_locale, what the wrapper keeps read
 // from the UCRT's own data. Every locale the system has, by every name add_system_locale gives,
 // builds, if it does, the very locale a fresh thread setlocale sets to the name is in; one that
