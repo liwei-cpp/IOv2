@@ -4,15 +4,15 @@
 /**
  * @file crt_backend.h
  * @lang{ZH}
- * 转换器与 `ctype` 所用 C 运行库函数的 POSIX 后端：`clocale_ops` 持有期间以 `clocale_user`
- * 把调用线程切到 `clocale_wrapper` 的 locale，成员直接调用标准函数。glibc 没有
- * `mbrtowc_l` 一类函数，只能这样做。
+ * 转换器与 `ctype` 所用 C 运行库函数的 POSIX 后端：`clocale_ops` 持有期间以
+ * `posix_locale_scope` 把调用线程切到 `clocale_wrapper` 的 locale，成员直接调用标准函数。
+ * glibc 没有 `mbrtowc_l` 一类函数，只能这样做。
  * @endif
  * @lang{EN}
  * POSIX backend of the C runtime functions the converters and `ctype` use: while a
- * `clocale_ops` lives, a `clocale_user` keeps the calling thread on the `clocale_wrapper`'s
- * locale, and the members call the standard functions directly. glibc has no `mbrtowc_l`
- * and the like, so there is no other way.
+ * `clocale_ops` lives, a `posix_locale_scope` keeps the calling thread on the
+ * `clocale_wrapper`'s locale, and the members call the standard functions directly. glibc has
+ * no `mbrtowc_l` and the like, so there is no other way.
  * @endif
  */
 
@@ -32,21 +32,21 @@ namespace IOv2::detail
  * 按一个 `clocale_wrapper` 的 locale 做多字节转换，约定见 Windows 后端的同名类。这里在构造时
  * 切换调用线程（`uselocale`），析构时切回。
  *
- * @throws io_error 构造时，与 `clocale_user` 相同。
+ * @throws io_error 构造时 `loc` 已被移走。
  * @endif
  * @lang{EN}
  * Multibyte conversion in a `clocale_wrapper`'s locale; the contract is that of the Windows
  * backend's class of this name. Here the calling thread is switched (`uselocale`) at
  * construction and back at destruction.
  *
- * @throws io_error At construction, as `clocale_user` does.
+ * @throws io_error At construction, if `loc` has been moved from.
  * @endif
  */
 class clocale_ops
 {
 public:
     explicit clocale_ops(const clocale_wrapper& loc)
-        : m_guard(loc)
+        : m_scope(handle_of(loc))
     {}
 
     clocale_ops(const clocale_ops&) = delete;
@@ -79,6 +79,13 @@ public:
     }
 
 private:
-    clocale_user m_guard;
+    static clocale_handle handle_of(const clocale_wrapper& loc)
+    {
+        if (!loc.handle())
+            throw io_error("clocale_ops: wrapper is in moved-from state");
+        return loc.handle();
+    }
+
+    posix_locale_scope m_scope;
 };
 }

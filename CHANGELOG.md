@@ -20,7 +20,7 @@
 
 - `clocale_wrapper::handle()`：底层 C 库 locale 的句柄，供平台后端调用接受 locale 参数的函数。
   POSIX 上是 `locale_t`；Windows 上是库内部的结构体指针，只能交还给 IOv2 的后端。`ctype`、
-  `collate`、`timeio` 的配置类与 `clocale_user` 改用它，不再是 `clocale_wrapper` 的友元。
+  `collate`、`timeio` 的配置类改用它，不再是 `clocale_wrapper` 的友元。
 - `clocale_wrapper::ctype_name()`：本 locale 的 `LC_CTYPE` 类别解析后的名字，即原来 `name()`
   报的那个，名字取自哪个类别从函数名上就看得出。
 
@@ -56,6 +56,9 @@
   `ucrtbase.dll` 布局不同：以动态 CRT（`/MD`）在 Wine 下运行的程序，构造有名字的 locale 与解析用户缺省
   locale 都抛 `io_error`；静态链接 UCRT（`/MT`）的程序不受影响。共享库模式下 `clocale_wrapper` 的内部
   结构随之改变，已在上面「共享库模式不兼容」一条之列。
+- Windows 上，`clocale_wrapper` 不再因为找不到一个在任何线程里都切得回这个 locale 的名字而拒绝构造：库
+  不再切换线程，这样的名字没有用处了。仍须有一个在任何线程里都构造得回同一个 `LC_CTYPE` 的名字供
+  `ctype_name()` 报告，否则照旧抛 `io_error`。构造因此少调三次 `_wcreate_locale`。
 - header-only 模式下，Linux（glibc）上包含 `copyable_mutex.h`（几乎所有流头文件都会间接包含）的模块
   载入后不可卸载，与 macOS 和共享库模式相同：`dlclose` 之后它仍留在内存里，再以同一路径 `dlopen`
   得到的仍是这一份，要载入新版本须换一个文件名。原因见「修复」里 Linux 插件卸载一条。为此 Linux 上
@@ -82,6 +85,16 @@
 - `clocale_wrapper::name()`：改用 `ctype_name()`，两者相同。名字只取自 `LC_CTYPE` 一个类别，叫
   `name` 容易误以为是整个 locale 的名字。已标为 `[[deprecated]]`，计划在 3.0 中删除。
 
+#### 移除
+
+- **源代码不兼容**：`clocale_user`，临时切换调用线程 C locale 的守卫。库内部已不再使用它：Windows 上各处
+  改为把 locale 交给 UCRT 的 `_l` 函数、读它的内部数据或按名字调 NLS，不切换任何线程；POSIX 上改用库内部的
+  `uselocale` 作用域。它在 Windows 上要让线程进入 per-thread 模式、按名字切换再恢复，持有加载器锁时可能
+  死锁，链接 `threadlocale.obj` 的程序里恢复不了线程的 locale（见「修复」），名字只在本线程收得回的 locale
+  还要起临时线程确认。需要临时切换的代码请直接使用平台接口：POSIX 的 `uselocale(wrapper.handle())`，
+  Windows 的 `_configthreadlocale` 与 `setlocale`。本节其余各条里关于 `clocale_user` 的修复随之不再适用。
+  共享库模式下 `clocale_wrapper` 的 Windows 内部结构再次改变，已在上面「共享库模式不兼容」一条之列。
+
 #### 修复
 
 - Windows 上，`ctype<wchar_t>` 的 `narrow` 不再把映射到字节 0xFF 的字符当作没有单字节表示，例如 1252 的
@@ -103,8 +116,7 @@
   线程：改在调用线程上用 `_wcreate_locale` 构造，名字、代码页等从 UCRT 的内部数据读出。此前调用线程处于
   per-thread 模式时，构造要先起一个线程确认它的 locale 恢复得了，持有加载器锁时（`DllMain`、DLL 的静态
   初始化与析构，如 `FreeLibrary` 期间）因此死锁；现在构造不论线程模式都可以在那里进行。复制不再调用 CRT，
-  副本与原对象共用同一个建好后不再改变的 locale。`clocale_user` 仍要切换调用线程，per-thread 模式下仍可能
-  起线程。
+  副本与原对象共用同一个建好后不再改变的 locale。
 - Windows 上，`code_cvt` 的多字节转换与宽字符 `ctype` 的 `widen` 表、`narrow` 不再切换调用线程的 locale，
   改为把 locale 直接交给 UCRT 的 `_mbtowc_l`、`_isleadbyte_l`、`_wctomb_s_l`；真机上逐个比对过全部已安装
   代码页的全部输入，结果与切换线程时相同。真机上 per-thread 模式下每次 `narrow` 从约 115 µs 降到约 15 ns，
@@ -114,6 +126,13 @@
   读取，现在调用处也不再切换线程。包含标准流的 DLL 因此在宿主线程处于 per-thread 模式、与它共用动态 CRT
   （`/MD`）时也能载入、卸载：此前标准流在 DLL 静态初始化时进的守卫要起线程确认能否切回，在加载器锁下等它，
   `LoadLibrary`、`FreeLibrary` 都不再返回。
+- Windows 上，链接 VC 的 `threadlocale.obj`（或调用过 `_configthreadlocale(-1)`）的程序里，构造、复制
+  `clocale_wrapper` 与数值格式化不再把调用线程的 C locale 换掉。这种程序里每个线程各有各的 locale，
+  `_configthreadlocale(0)` 却报全局模式，库据此不保存线程原来的 locale、恢复时只改模式，线程便停在库最后
+  切换到的 locale 上，此后 `printf`、`strtod` 等都按它运行。现在库不再切换任何线程。
+- Windows 上，header-only 模式的 DLL 被 `FreeLibrary` 卸载时，不再泄漏其它线程的内存。库此前在 per-thread
+  模式的线程上用一个 `thread_local` 记下"本线程能否切回"的答案；卸载只析构调用 `FreeLibrary` 的那个线程的
+  这份，其它在该 DLL 里用过库的线程，每个每次卸载泄漏一份。这个 `thread_local` 已随切换机制删除。
 - Windows 上，以双字节代码页（如 932、936）的 locale 读入时，`code_cvt` 不再读到输入末尾之外。UCRT 的
   `mbrtowc` 遇到前导字节时按 `strlen` 计算输入长度，而交给它的数据不以 NUL 结尾，于是一直读到内存里某处
   的零字节为止：数据之后紧接着不可读的内存页时进程崩溃。现在至多读一个字符的两个字节。
@@ -230,10 +249,6 @@
   （较新的 Windows 上的 `quc`），IOv2 临时切换这个线程的 locale 之后不再把它留在别的 locale 上。
   涉及的操作有：构造 `clocale_wrapper`、`clocale_user` 结束（包括嵌套的内层），以及解析初始
   locale。现在切换前线程的 locale 以宽名字保存。
-- `clocale_user` 不再接受临时的或移入的 `clocale_wrapper`。守卫不持有 wrapper：POSIX 上守卫存续
-  期间，线程用的就是 wrapper 自己的 locale 对象，以临时量构造的守卫在语句结束时即悬空。
-  `clocale_user g(clocale_wrapper("C"));` 这样的写法现在编译不过（此前在 Windows 上碰巧可用）。
-  文档补上了要求：wrapper 须比守卫活得久，其间不得被赋值或移走。
 - `sing_temp` 的退出钩子只执行一次：计数第一次归零时执行，此后再来的 init 对象只增减计数。此前每次
   计数归零都会再调用钩子，析构单例的钩子（文档曾允许）会把单例析构两次。文档改为钩子不得析构单例
   （迟到的 init 对象的 `get()` 仍返回它），需要在退出时析构的单例不登记钩子即可。库里的标准流等
@@ -850,8 +865,8 @@ have no release line of their own.
 - `clocale_wrapper::handle()`: the handle of the underlying C library locale, for the
   platform backends to call the functions that take a locale. On POSIX it is a
   `locale_t`; on Windows it points to the library's own structure and is of use only to
-  IOv2's backends. The `ctype`, `collate` and `timeio` configuration classes and
-  `clocale_user` use it, and are no longer friends of `clocale_wrapper`.
+  IOv2's backends. The `ctype`, `collate` and `timeio` configuration classes use it, and are
+  no longer friends of `clocale_wrapper`.
 - `clocale_wrapper::ctype_name()`: the resolved name of this locale's `LC_CTYPE` category,
   the one `name()` reported, now saying in its own name which category that is.
 
@@ -905,6 +920,11 @@ have no release line of their own.
   linking the UCRT statically (`/MT`) does not. In shared mode the internal structure behind
   `clocale_wrapper` changes along with it, among the incompatibilities the shared-mode entry
   above lists.
+- On Windows, `clocale_wrapper` no longer refuses a locale for want of a name that switches any
+  thread back to it: the library switches no thread, and such a name is of no use. It still
+  wants a name that builds the same `LC_CTYPE` in any thread for `ctype_name()` to report, and
+  throws `io_error` as before without one. Construction makes three fewer calls to
+  `_wcreate_locale` for it.
 - In header-only mode, on Linux (glibc), a module that includes `copyable_mutex.h` (nearly every
   stream header does, indirectly) cannot be unloaded once loaded, as on macOS and in shared
   mode: it stays in memory after `dlclose`, and a `dlopen` of the same path gives the same one
@@ -943,6 +963,21 @@ have no release line of their own.
   `LC_CTYPE`'s alone, and `name` reads as the name of the whole locale. Marked
   `[[deprecated]]`; to be removed in 3.0.
 
+#### Removed
+
+- **Source incompatible**: `clocale_user`, the guard that switched the calling thread's C
+  locale for a while. The library no longer uses it: on Windows it hands the locale to the
+  UCRT's `_l` functions, reads its internal data or asks NLS by name, switching no thread; on
+  POSIX it uses a `uselocale` scope of its own. On Windows the guard had to put the thread in
+  per-thread mode, switch it by name and back, which could deadlock under the loader lock,
+  could not put the thread's locale back in a program linked with `threadlocale.obj` (see
+  "Fixed"), and started a thread to check a locale whose name only its own thread takes back.
+  Code that needs to switch a thread for a while can use the platform's own calls:
+  `uselocale(wrapper.handle())` on POSIX, `_configthreadlocale` and `setlocale` on Windows.
+  The fixes to `clocale_user` elsewhere in this section no longer apply. In shared mode the
+  Windows internal structure behind `clocale_wrapper` changes again, among the
+  incompatibilities the shared-mode entry above lists.
+
 #### Fixed
 
 - On Windows, `ctype<wchar_t>::narrow` no longer takes the character that maps to byte 0xFF
@@ -978,8 +1013,7 @@ have no release line of their own.
   first to make sure its locale could be put back, which deadlocked under the loader lock (in
   `DllMain`, or a DLL's static initialization and destruction, as during `FreeLibrary`); it can
   now be done there whatever the thread's mode. A copy no longer calls the CRT and shares the
-  locale, which never changes once built. `clocale_user` still switches the calling thread and
-  may still start a thread in per-thread mode.
+  locale, which never changes once built.
 - On Windows, `code_cvt`'s multibyte conversion and the wide `ctype`'s `widen` table and
   `narrow` no longer switch the calling thread's locale: the locale is handed straight to the
   UCRT's `_mbtowc_l`, `_isleadbyte_l` and `_wctomb_s_l`, which on a real Windows give the same
@@ -996,6 +1030,18 @@ have no release line of their own.
   entered during the DLL's static initialization started a thread to make sure they could
   switch back and waited for it under the loader lock, so neither `LoadLibrary` nor
   `FreeLibrary` returned.
+- On Windows, in a program linked with VC's `threadlocale.obj` (or one that has called
+  `_configthreadlocale(-1)`), constructing or copying a `clocale_wrapper` and formatting
+  numbers no longer change the calling thread's C locale. In such a program every thread has a
+  locale of its own while `_configthreadlocale(0)` reports global mode, so the library saved
+  nothing of the thread's locale and, putting it back, only set the mode: the thread was left
+  on the locale the library last switched to, and `printf`, `strtod` and the like ran in it
+  from then on. The library now switches no thread.
+- On Windows, a DLL in header-only mode no longer leaks other threads' memory when
+  `FreeLibrary` unloads it. The library kept, on a thread in per-thread mode, a `thread_local`
+  answer to whether the thread could be switched back; unloading destroys only the copy of the
+  thread calling `FreeLibrary`, so every other thread that had used the library in that DLL
+  leaked one each time. That `thread_local` is gone with the switching.
 - On Windows, `code_cvt` reading in a locale with a double-byte code page (932 or 936, say) no
   longer reads past the end of its input. At a lead byte the UCRT's `mbrtowc` takes `strlen` of
   the input for its length, and what it was handed is not null-terminated, so it read on to
@@ -1186,12 +1232,6 @@ have no release line of their own.
   switches the thread's locale for a moment: when a `clocale_wrapper` is constructed, when
   a `clocale_user` ends (a nested inner one included), and when the initial locales are
   resolved. The thread's locale is now saved by its wide name.
-- `clocale_user` no longer takes a temporary `clocale_wrapper`, or one moved into it. The
-  guard does not own the wrapper: on POSIX, while the guard lives, the thread runs on the
-  wrapper's own locale object, so a guard built from a temporary dangles once the statement
-  ends. `clocale_user g(clocale_wrapper("C"));` now fails to compile (on Windows it happened
-  to work). The docs now state the requirement: the wrapper has to outlive the guard and
-  must not be assigned to or moved from meanwhile.
 - `sing_temp`'s exit hook runs once: when the count first falls to zero, after which an init
   object only moves the count. It used to run again every time the count fell to zero, and a
   hook that destroyed the singleton (which the docs allowed) destroyed it twice. The docs

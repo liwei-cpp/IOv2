@@ -75,9 +75,9 @@ struct clocale_wrapper
      * @note Windows 上 CRT 按线程记着上一次解析的名字，再交进同一个名字或它的读回名时不重新解析。
      *       于是有的 locale，CRT 读回的名字只在刚解析过它的线程里收得回（如以 `"English_SHN"` 构造，
      *       读回 `"English_St Helena, Ascension, Tristan da Cunha.1252"`，逗号被当作修饰符的起点），
-     *       或者换个线程会解析成另一个 locale（`"ZZZ_TGO"` 读回 `"Ewe_Togo.utf8"`）。本类保存的
-     *       名字在构造时验证过，在任何线程里都切到同一个 locale：依次试 CRT 的读回名、构造时给的
-     *       名字、BCP-47 写法，都不行时抛 `io_error`。
+     *       或者换个线程会解析成另一个 locale（`"ZZZ_TGO"` 读回 `"Ewe_Togo.utf8"`）。`ctype_name()`
+     *       报的名字在构造时验证过，在任何线程里都构造得回同一个 `LC_CTYPE`：依次试 CRT 的读回名、
+     *       构造时给的名字、BCP-47 写法与三字母缩写写法，都不行时抛 `io_error`。
      * @note Windows 上窄名字按调用线程的代码页解读（`"C"` 下逐字节），与 CRT 相同：同一个含非 ASCII
      *       字符的名字，换一个代码页的线程就是另一个名字。在该代码页下不合法的字节序列（如在 `.utf8`
      *       线程里以 1252 拼写的 `"Norwegian Bokmål_Norway.1252"`）抛 `io_error`；CRT 自己会把它当作
@@ -149,9 +149,10 @@ struct clocale_wrapper
      *       from `"English_SHN"`, a locale reads back as
      *       `"English_St Helena, Ascension, Tristan da Cunha.1252"`, where the `,` starts a
      *       modifier), or parses into another locale in another thread (`"ZZZ_TGO"` reads back
-     *       as `"Ewe_Togo.utf8"`). The name this class keeps is checked at construction to give
-     *       the same locale in any thread: the CRT's name, the name given and a BCP-47 spelling
-     *       are tried in turn, and if none does, the constructor throws `io_error`.
+     *       as `"Ewe_Togo.utf8"`). The name `ctype_name()` reports is checked at construction to
+     *       build the same `LC_CTYPE` again in any thread: the CRT's name, the name given, a
+     *       BCP-47 spelling and the three-letter abbreviated one are tried in turn, and if none
+     *       does, the constructor throws `io_error`.
      * @note On Windows a narrow name is read with the calling thread's code page (byte for byte
      *       under `"C"`), as the CRT reads it: the same name with non-ASCII characters is another
      *       name in a thread of another code page. A byte sequence that code page does not allow
@@ -454,167 +455,13 @@ private:
     detail::clocale_handle c_locale;
 };
 
-/**
- * @lang{ZH}
- * 用于临时切换当前线程的 C locale 的 RAII 守卫。
- *
- * @note 此类不是线程安全的，因为：
- *       - 对象必须在同一个线程中构造和析构
- *       - 禁用复制和移动操作以防止跨线程使用
- *       - uselocale() 仅影响调用线程的语言环境
- *
- * @warning 守卫不持有 wrapper：POSIX 上守卫存续期间，线程用的就是 wrapper 自己的 locale 对象。
- *          wrapper 必须比守卫活得久，其间也不得被赋值或移走，否则线程用着已释放的 locale，属于
- *          未定义行为。以临时量构造守卫在编译期即被拒绝。Windows 后端按名字切换，不受此影响，
- *          但这条要求在各平台都成立。
- * @warning 同一线程上的守卫须按构造的逆序结束，即嵌套使用。每个守卫恢复的是它构造时线程所处的
- *          locale：外层守卫先结束的话，内层守卫结束时会把线程放回外层 wrapper 的 locale，而那个
- *          wrapper 按上一条只需比外层守卫活得久，此时可能已经销毁——POSIX 上线程便用着已释放的
- *          locale；Windows 上线程则停在外层的 locale 与 per-thread 模式里。用 `std::optional`、
- *          `std::unique_ptr` 等持有守卫、让它们不在作用域末尾结束时尤须注意。
- * @warning 守卫存续期间不要在本线程调 `setlocale`：两个平台的结果相反。POSIX 上它改的是全局
- *          locale，本线程在守卫期间看不到（`uselocale` 的优先），守卫结束后却仍在；查询
- *          `setlocale(LC_ALL, nullptr)` 报的也是全局 locale，不是守卫的。Windows 上线程处于
- *          per-thread 模式，它只改本线程，守卫结束时被丢掉；查询报的是守卫的 locale。
- *
- * @par 示例
- * @code
- *     clocale_wrapper zh_locale("zh_CN.UTF-8");
- *     {
- *         clocale_user guard(zh_locale);  // 切换到中文语言环境
- *         // ... 执行语言环境相关的操作 ...
- *     }  // 自动恢复之前的语言环境
- * @endcode
- * @endif
- *
- * @lang{EN}
- * RAII guard for temporarily switching the current thread's C locale.
- *
- * @note This class is NOT thread-safe in the sense that:
- *       - The object must be constructed and destructed in the SAME thread
- *       - Copy and move operations are disabled to prevent cross-thread usage
- *       - uselocale() only affects the calling thread's locale
- *
- * @warning The guard does not own the wrapper: on POSIX, while the guard lives, the thread runs
- *          on the wrapper's own locale object. The wrapper has to outlive the guard and must not
- *          be assigned to or moved from meanwhile; otherwise the thread uses a freed locale,
- *          which is undefined behavior. Constructing a guard from a temporary is rejected at
- *          compile time. The Windows backend switches by name and is not affected, but the
- *          requirement holds on every platform.
- * @warning Guards on one thread have to end in the reverse order of their construction, that
- *          is, nested. Each guard puts back the locale the thread had when it was constructed:
- *          if an outer guard ends first, the inner one, ending, puts the thread back on the
- *          outer wrapper's locale -- and that wrapper, needing by the warning above only to
- *          outlive the outer guard, may be gone by then. On POSIX the thread then uses a freed
- *          locale; on Windows it is left on the outer locale and in per-thread mode. Take care
- *          when guards are held in a `std::optional`, a `std::unique_ptr` or the like, so that
- *          they do not end at the end of a scope.
- * @warning Do not call `setlocale` on this thread while a guard lives: the two platforms do
- *          opposite things. On POSIX it changes the global locale, which this thread does not
- *          see during the guard (the `uselocale` one comes first) but which stays after it;
- *          a query `setlocale(LC_ALL, nullptr)` reports the global locale too, not the
- *          guard's. On Windows the thread is in per-thread mode, so it changes this thread
- *          alone and is dropped as the guard ends; a query reports the guard's locale.
- *
- * @par Example
- * @code
- *     clocale_wrapper zh_locale("zh_CN.UTF-8");
- *     {
- *         clocale_user guard(zh_locale);  // Switch to Chinese locale
- *         // ... locale-sensitive operations ...
- *     }  // Automatically restore previous locale
- * @endcode
- * @endif
- */
-struct clocale_user
-{
-    /**
-     * @lang{ZH}
-     * 构造一个语言环境守卫，切换到指定的语言环境。
-     * @param wrapper 要切换到的语言环境；本守卫存续期间须保持存活，见类说明
-     * @throws io_error 如果 wrapper 处于 moved-from 状态；Windows 上 `setlocale` 拒绝切换也抛；原在
-     *         per-thread 模式的线程，其 locale 事后恢复不了时（见析构函数的注记）也抛，线程不动
-     * @throws std::bad_alloc Windows 上 CRT 内部分配失败（线程先恢复；恢复时又分配失败的，原在
-     *         per-thread 模式的线程可能停在部分切换的 locale 上），或起不了确认恢复用的线程
-     * @note 捕获当前线程的语言环境以便稍后恢复。POSIX 上用 `uselocale`；Windows 上让本线程进入
-     *       per-thread locale 模式后 `setlocale`，只影响本线程，析构时连同模式一起恢复。
-     * @endif
-     *
-     * @lang{EN}
-     * Construct a locale guard that switches to the specified locale.
-     * @param wrapper The locale to switch to; it has to stay alive while this guard does, see
-     *        the class
-     * @throws io_error If wrapper is in moved-from state; on Windows also if `setlocale`
-     *         refuses the switch, or if a thread that was in per-thread mode could not be put
-     *         back in its locale afterwards (see the destructor's note), the thread left alone
-     * @throws std::bad_alloc On Windows, when an allocation fails inside the CRT (the thread is
-     *         put back first; one failing there too may leave a thread that was in per-thread
-     *         mode on a partly switched locale), or when the thread that checks the putting back
-     *         cannot be started
-     * @note Captures the current thread's locale for later restoration. On POSIX this is
-     *       `uselocale`; on Windows the thread enters per-thread locale mode and calls
-     *       `setlocale`, which affects this thread alone, and the destructor restores the
-     *       mode along with the locale.
-     * @endif
-     */
-    explicit clocale_user(const clocale_wrapper& wrapper)
-        : old([&wrapper] {
-              if (!wrapper.handle())
-                  throw io_error("clocale_user: wrapper is in moved-from state");
-              return detail::clocale_use(wrapper.handle());
-          }())
-    { }
-
-    // A temporary wrapper would be freed while the thread still runs on its locale.
-    clocale_user(const clocale_wrapper&&) = delete;
-
-    // Non-copyable and non-movable to prevent cross-thread usage
-    clocale_user(const clocale_user&) = delete;
-    clocale_user& operator=(const clocale_user&) = delete;
-    clocale_user(clocale_user&&) = delete;
-    clocale_user& operator=(clocale_user&&) = delete;
-
-    /**
-     * @lang{ZH}
-     * 恢复之前的语言环境。
-     * @note 必须由构造此对象的同一个线程调用
-     * @note Windows 上 CRT 内部分配失败时恢复可能不完整：没恢复到的类别停在本守卫切换到的 locale，
-     *       析构无从报告。原在 per-thread 模式的线程，其 locale 名字切不回同一个 locale 时（见
-     *       `clocale_wrapper` 构造函数的注记）改用 BCP-47 写法恢复，此后线程报出的名字就是这个写法；
-     *       两者都不行的（名字只在本线程收得回，代码页又非默认 ANSI 代码页或 UTF-8），构造时已在
-     *       另一个线程上查出，抛 `io_error` 而不切换。查过的答案每线程记住最近几个，同一个
-     *       locale 不再重查。
-     * @endif
-     *
-     * @lang{EN}
-     * Restore the previous locale.
-     * @note Must be called from the same thread that constructed this object
-     * @note On Windows the restoration may be incomplete when an allocation fails inside the CRT:
-     *       the categories it does not get to stay on the locale this guard switched to, and a
-     *       destructor has nobody to tell. A thread that was in per-thread mode, whose locale's
-     *       name does not give that locale back (see the `clocale_wrapper` constructor's note),
-     *       is put back by a BCP-47 spelling, which it reports as its name from then on. Where
-     *       neither does (a name taken back only in the thread, of a code page neither its
-     *       default ANSI one nor UTF-8), construction has found it out on another thread and
-     *       thrown `io_error` without switching. The last few answers are kept per thread,
-     *       so the same locale is not checked again.
-     * @endif
-     */
-    ~clocale_user() noexcept
-    {
-        detail::clocale_restore(old);
-    }
-private:
-    detail::clocale_saved old;
-};
-
 namespace detail
 {
 /**
  * @lang{ZH}
- * 各线程共用的 `"C"` locale，供库内部以 `clocale_user` 切换过去，不必每次构造一个（Windows 上
- * 构造一个要来回切换线程的 locale）。只读，所以可以共用；首次使用时构造，永不析构：退出期间的
- * 静态析构函数里仍可能用到。每个模块各有一份也无妨。
+ * 各线程共用的 `"C"` locale，供库内部使用（如浮点数按 `"C"` 输出与输入），不必每次构造一个。
+ * 只读，所以可以共用；首次使用时构造，永不析构：退出期间的静态析构函数里仍可能用到。每个模块
+ * 各有一份也无妨。
  *
  * `numeric_conf` 构造时先调用它一次：首次构造若与别的线程的 `fork()` 重叠，子进程里再调用会永久
  * 等待，而标准流的 locale 在程序启动时就构造 `numeric_conf`，那时通常还没有别的线程。
@@ -622,10 +469,10 @@ namespace detail
  * @endif
  *
  * @lang{EN}
- * The `"C"` locale all threads share, for the library to switch to with a `clocale_user` without
- * building one each time (which on Windows switches the thread's locale back and forth). It is
- * only read, which is what allows sharing it. Built at first use and never destroyed, as static
- * destructors may still need it during exit. One per module does no harm.
+ * The `"C"` locale all threads share, for the library's own use (writing and reading floats in
+ * `"C"`, say) without building one each time. It is only read, which is what allows sharing it.
+ * Built at first use and never destroyed, as static destructors may still need it during exit.
+ * One per module does no harm.
  *
  * `numeric_conf` calls it as it is constructed: if building it overlaps a `fork()` by another
  * thread, a call in the child waits forever, and the standard streams' locales construct a

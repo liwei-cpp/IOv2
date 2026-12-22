@@ -4,7 +4,7 @@
 /**
  * @file timeio_backend.h
  * @lang{ZH}
- * `timeio` facet 的 POSIX 后端：读取期间把调用线程切到目标 locale（`clocale_user`），读
+ * `timeio` facet 的 POSIX 后端：读取期间把调用线程切到目标 locale（`posix_locale_scope`），读
  * `nl_langinfo`。
  *
  * 星期与月份名、AM/PM 以及 `D_T_FMT` 等格式串各 POSIX 系统都有。纪元与替代数字只在 glibc 上
@@ -18,7 +18,7 @@
  * @endif
  * @lang{EN}
  * POSIX backend of the `timeio` facet: `nl_langinfo`, read with the calling thread switched to
- * the locale meanwhile (`clocale_user`).
+ * the locale meanwhile (`posix_locale_scope`).
  *
  * Weekday and month names, AM/PM and the formats such as `D_T_FMT` exist on every POSIX
  * system. Eras and alternative digits have data on glibc alone: glibc keeps its era table in a
@@ -148,7 +148,7 @@ inline std::string timeio_item(nl_item item)
  * @lang{ZH}
  * @brief 当前线程 locale 的纪元。glibc 上解析它的纪元二进制表，其它 POSIX 系统（macOS）返回空。
  *
- * @pre 调用方已经以 `clocale_user` 等方式把目标 locale 设为本线程的当前 locale。
+ * @pre 调用方已经以 `posix_locale_scope` 等方式把目标 locale 设为本线程的当前 locale。
  *      `nl_langinfo()` 读的就是它；返回的指针在下一次 `nl_langinfo()` 之前有效，本函数在此之前
  *      用完。
  *
@@ -178,7 +178,7 @@ inline std::string timeio_item(nl_item item)
  *        the other POSIX systems (macOS).
  *
  * @pre The caller has made the target locale current on the calling thread (through a
- *      `clocale_user` or the like). `nl_langinfo()` reads that locale; the pointers it returns
+ *      `posix_locale_scope` or the like). `nl_langinfo()` reads that locale; the pointers it returns
  *      stay valid until the next `nl_langinfo()` call, and this function is done with them
  *      before then.
  *
@@ -282,7 +282,7 @@ inline std::vector<timeio_raw_era> timeio_read_eras()
 // The alternative digits of the calling thread's locale, from 0, at most 100. glibc stores them
 // as consecutive NUL-terminated strings ended by an empty one, trusted like the era table (the
 // walk is bounded only by that and the cap); elsewhere (macOS) there are none. Call it under a
-// clocale_user.
+// posix_locale_scope.
 inline std::vector<std::string> timeio_read_alt_digits()
 {
     std::vector<std::string> res;
@@ -301,7 +301,7 @@ inline std::vector<std::string> timeio_read_alt_digits()
 // nl_langinfo reads the thread's locale.
 inline timeio_raw_data timeio_read_data(const clocale_wrapper& loc)
 {
-    const clocale_user guard(loc);
+    const posix_locale_scope scope(loc.handle());
     static constexpr std::array<nl_item, 7> day_items =
         {DAY_1, DAY_2, DAY_3, DAY_4, DAY_5, DAY_6, DAY_7};
     static constexpr std::array<nl_item, 7> abbr_day_items =

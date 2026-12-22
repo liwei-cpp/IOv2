@@ -31,10 +31,12 @@ env:
   # functions, which on Windows hand the locale to the UCRT or read it
   # themselves and switch no thread, so a direct call there would quietly use
   # the thread's own locale. The POSIX backends call them under their scope,
-  # NOLINTed.
+  # NOLINTed. It bans setlocale, _wsetlocale and _configthreadlocale as well:
+  # the library switches no thread's C locale, on any platform (on POSIX its
+  # one switch is uselocale, in posix_locale_scope).
   IOV2_TIDY_CONFIG: >-
     {CheckOptions: {modernize-use-scoped-lock.WarnOnSingleLocks: false,
-    bugprone-unsafe-functions.CustomFunctions: '^::(mbrtowc|mbtowc|mbrlen|mblen|wcrtomb|wcrtomb_s|wctomb|wctomb_s|btowc|wctob|mbsrtowcs|mbsrtowcs_s|wcsrtombs|wcsrtombs_s|mbstowcs|mbstowcs_s|wcstombs|wcstombs_s)$,IOv2::detail::clocale_ops,reads the thread locale;^::localeconv$,the facet backend read functions,reads the thread locale'}}
+    bugprone-unsafe-functions.CustomFunctions: '^::(mbrtowc|mbtowc|mbrlen|mblen|wcrtomb|wcrtomb_s|wctomb|wctomb_s|btowc|wctob|mbsrtowcs|mbsrtowcs_s|wcsrtombs|wcsrtombs_s|mbstowcs|mbstowcs_s|wcstombs|wcstombs_s)$,IOv2::detail::clocale_ops,reads the thread locale;^::localeconv$,the facet backend read functions,reads the thread locale;^::(setlocale|_wsetlocale|_configthreadlocale)$,,switches the thread locale'}}
 
 # The test suite is built and run by CMake/CTest. Every job here, each matrix
 # entry included, is a check that main's ruleset requires, under the name the

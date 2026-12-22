@@ -4,7 +4,7 @@
 /**
  * @file numeric_backend.h
  * @lang{ZH}
- * `numeric` facet 的 POSIX 后端：读取期间把调用线程切到目标 locale（`clocale_user`），读 C 库的
+ * `numeric` facet 的 POSIX 后端：读取期间把调用线程切到目标 locale（`posix_locale_scope`），读 C 库的
  * 数据。布尔名称经 `nl_langinfo(YESSTR/NOSTR)` 读；标点在 macOS 上经 `localeconv()` 读，glibc
  * 上也经 `nl_langinfo`：glibc 的 `localeconv()` 把结果写进全进程共用的一个 `lconv`，别的线程（不限于
  * IOv2 的）同时调用就会换掉它的内容，线程 locale 隔离不了。macOS 的 `lconv` 每个 locale 各有一份。
@@ -19,7 +19,7 @@
  * @endif
  * @lang{EN}
  * POSIX backend of the `numeric` facet: the C library's data, read with the calling thread
- * switched to the locale meanwhile (`clocale_user`). The boolean names come from
+ * switched to the locale meanwhile (`posix_locale_scope`). The boolean names come from
  * `nl_langinfo(YESSTR/NOSTR)`; the punctuation from `localeconv()` on macOS, and from
  * `nl_langinfo` too on glibc, whose `localeconv()` writes its result to one `lconv` the whole
  * process shares: a call made by
@@ -105,7 +105,7 @@ inline std::string numeric_bool_name(const char* s)
 // The punctuation of loc, read with the calling thread switched to it meanwhile.
 inline numeric_raw_punct numeric_read_punct(const clocale_wrapper& loc)
 {
-    const clocale_user guard(loc);
+    const posix_locale_scope scope(loc.handle());
     numeric_raw_punct res;
 #if defined(__GLIBC__)
     // Not localeconv(), whose lconv other threads write to; see the top of the file.
@@ -129,11 +129,11 @@ inline numeric_raw_punct numeric_read_punct(const clocale_wrapper& loc)
 // The "C"-locale snprintf and strto* numeric formats and parses floating-point values with,
 // whatever the calling thread's locale: here the plain functions, the thread switched to "C"
 // for the lifetime of the object (one uselocale each way). Constructing one builds
-// c_clocale() on first use and throws what that or the switch throws.
+// c_clocale() on first use and throws what that throws.
 class numeric_c_ops
 {
 public:
-    numeric_c_ops() : m_guard(c_clocale()) {}
+    numeric_c_ops() : m_scope(c_clocale().handle()) {}
 
     // C99's snprintf: the length needed when size is too small, negative on an error.
     template <typename... TArgs>
@@ -160,6 +160,6 @@ public:
     }
 
 private:
-    clocale_user m_guard;
+    posix_locale_scope m_scope;
 };
 }
