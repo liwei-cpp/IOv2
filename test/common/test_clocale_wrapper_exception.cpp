@@ -64,7 +64,6 @@ static void clocale_release_mock(clocale_handle loc) noexcept
 #define clocale_ctype_name clocale_ctype_name_mock
 #define clocale_release clocale_release_mock
 #define clocale_wrapper clocale_wrapper_mock
-#define clocale_user clocale_user_mock
 
 #include <IOv2/common/clocale_wrapper.h>
 

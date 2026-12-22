@@ -4,7 +4,7 @@
 /**
  * @file monetary_backend.h
  * @lang{ZH}
- * `monetary` facet 的 POSIX 后端：读取期间把调用线程切到目标 locale（`clocale_user`），读 C 库的
+ * `monetary` facet 的 POSIX 后端：读取期间把调用线程切到目标 locale（`posix_locale_scope`），读 C 库的
  * 数据，macOS 上经 `localeconv()`，glibc 上经 `nl_langinfo`，原因见 `numeric_backend.h`。
  *
  * POSIX 的 `lconv` 带 C99 的国际格式标志（`int_p_cs_precedes` 等），原样读出。macOS 的这些
@@ -13,7 +13,7 @@
  * @endif
  * @lang{EN}
  * POSIX backend of the `monetary` facet: the C library's data, read with the calling thread
- * switched to the locale meanwhile (`clocale_user`), from `localeconv()` on macOS and from
+ * switched to the locale meanwhile (`posix_locale_scope`), from `localeconv()` on macOS and from
  * `nl_langinfo` on glibc, for the reason given in `numeric_backend.h`.
  *
  * POSIX's `lconv` carries C99's international format flags (`int_p_cs_precedes` and the
@@ -78,7 +78,7 @@ struct monetary_raw_punct
 // The monetary data of loc, read with the calling thread switched to it meanwhile.
 inline monetary_raw_punct monetary_read_punct(const clocale_wrapper& loc)
 {
-    const clocale_user guard(loc);
+    const posix_locale_scope scope(loc.handle());
     monetary_raw_punct res;
 #if defined(__GLIBC__)
     // Not localeconv(), whose lconv other threads write to; see numeric_backend.h. As

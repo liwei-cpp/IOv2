@@ -1624,11 +1624,11 @@ TEST(NumericChar, ReadingThePunctuationLeavesTheSharedLconvAlone)
     {
         SCOPED_TRACE(name);
         const clocale_wrapper   loc(name);
-        const clocale_user      outer(loc);
+        const detail::posix_locale_scope outer(loc.handle());
         const lconv             expected = *std::localeconv();
         const lconv*            shared = nullptr;
         {
-            const clocale_user inner(english);
+            const detail::posix_locale_scope inner(english.handle());
             shared = std::localeconv();
         }
         const lconv             before = *shared;

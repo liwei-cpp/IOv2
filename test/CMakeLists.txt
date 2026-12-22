@@ -338,6 +338,13 @@ if(WIN32)
       IOV2_TEST_LOADER_LOCK_HOST="$<TARGET_FILE:test_loader_lock_host>")
 endif()
 
+# The CRT's threadlocale.obj, a Link option: every thread keeps a locale of its own while
+# _configthreadlocale(0) reports global mode. Found on the linker's library path, as the CRT's
+# own libraries are.
+if(WIN32)
+  target_link_options(test_common_threadlocale PRIVATE threadlocale.obj)
+endif()
+
 # A singleton of the user's own whose constructor, registering the exit hook, is in a shared
 # library that keeps its statics to itself: -fvisibility-ms-compat as iov2_export.h advises,
 # and on Windows a DLL, which always does. The suite links it as a user's program would.

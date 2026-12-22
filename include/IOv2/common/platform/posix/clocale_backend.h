@@ -4,7 +4,8 @@
 /**
  * @file clocale_backend.h
  * @lang{ZH}
- * `clocale_wrapper` 的 POSIX 后端：`newlocale`/`duplocale`/`freelocale`/`uselocale`。
+ * `clocale_wrapper` 的 POSIX 后端：`newlocale`/`duplocale`/`freelocale`，以及供 POSIX 各后端
+ * 临时切换调用线程 locale 的 `posix_locale_scope`（`uselocale`）。
  * 取 `LC_CTYPE` 名字没有 POSIX 接口，glibc 上用扩展 `nl_langinfo_l(_NL_LOCALE_NAME(LC_CTYPE), …)`；
  * macOS 上不问 C 库——`querylocale` 报的 `"C"`、`"POSIX"` 是两者共用的一块缓冲区，随别处建另一个而
  * 改写——而按 `newlocale` 自己的规则从构造时给的名字得出。其他 libc 不受支持。
@@ -18,7 +19,9 @@
  * `setlocale(category, "")` 给出的名字，glibc 与 macOS 上都是 `"C"`。
  * @endif
  * @lang{EN}
- * POSIX backend of `clocale_wrapper`: `newlocale`/`duplocale`/`freelocale`/`uselocale`.
+ * POSIX backend of `clocale_wrapper`: `newlocale`/`duplocale`/`freelocale`, and
+ * `posix_locale_scope` (`uselocale`), for the POSIX backends to switch the calling thread's
+ * locale for a while.
  * POSIX has no call that names a locale's `LC_CTYPE`, so the name comes from the glibc
  * extension `nl_langinfo_l(_NL_LOCALE_NAME(LC_CTYPE), …)` on glibc. On macOS the C library is
  * not asked -- what `querylocale` reports for `"C"` and `"POSIX"` is one buffer the two share,
@@ -161,6 +164,29 @@ inline std::string clocale_ctype_name([[maybe_unused]] clocale_handle loc,
 #endif
 }
 
+// The POSIX backends' way to the C library functions that read the thread's locale
+// (localeconv, nl_langinfo, mbrtowc and the like): makes loc the calling thread's locale with
+// uselocale, which affects this thread alone, and puts back the one it replaced as it ends.
+// loc has to outlive the scope, and scopes on a thread end in the reverse order of their
+// construction. Library-internal; Windows has no such thing and switches no thread.
+class posix_locale_scope
+{
+public:
+    explicit posix_locale_scope(clocale_handle loc) noexcept
+        : m_old(uselocale(loc))
+    { }
+
+    posix_locale_scope(const posix_locale_scope&) = delete;
+    posix_locale_scope& operator=(const posix_locale_scope&) = delete;
+    posix_locale_scope(posix_locale_scope&&) = delete;
+    posix_locale_scope& operator=(posix_locale_scope&&) = delete;
+
+    ~posix_locale_scope() noexcept { uselocale(m_old); }
+
+private:
+    locale_t m_old;
+};
+
 // Whether loc's LC_CTYPE encoding is UTF-8. glibc's CODESET comes from the LC_CTYPE data and
 // is "UTF-8" in every UTF-8 locale, C.UTF-8 included. macOS's is worked out from the name
 // (Apple Libc's nl_langinfo.c): "" without ".codeset", as for "en_US", whose data is UTF-8,
@@ -179,31 +205,14 @@ inline bool clocale_ctype_is_utf8(clocale_handle loc) noexcept
     const auto decodes = [](const char* bytes, std::size_t size, wchar_t code_point) {
         std::mbstate_t state{};
         wchar_t wc = 0;
-        return std::mbrtowc(&wc, bytes, size, &state) == size && wc == code_point; // NOLINT(bugprone-unsafe-functions): under the uselocale below
+        return std::mbrtowc(&wc, bytes, size, &state) == size && wc == code_point; // NOLINT(bugprone-unsafe-functions): under the scope below
     };
-    const locale_t old = uselocale(loc);
-    const bool utf8 = decodes("\xC3\xA9", 2, 0xE9) && decodes("\xE4\xB8\xAD", 3, 0x4E2D)
-                      && decodes("\xF0\x9F\x98\x80", 4, 0x1F600);
-    uselocale(old);
-    return utf8;
+    const posix_locale_scope scope(loc);
+    return decodes("\xC3\xA9", 2, 0xE9) && decodes("\xE4\xB8\xAD", 3, 0x4E2D)
+           && decodes("\xF0\x9F\x98\x80", 4, 0x1F600);
 #else
     return std::strcmp(codeset, "UTF-8") == 0;
 #endif
-}
-
-// What clocale_use hands back for clocale_restore: the thread's previous locale.
-using clocale_saved = locale_t;
-
-// Makes loc the calling thread's locale.
-inline clocale_saved clocale_use(clocale_handle loc) noexcept
-{
-    return uselocale(loc);
-}
-
-// Puts back the thread locale clocale_use replaced.
-inline void clocale_restore(clocale_saved old) noexcept
-{
-    uselocale(old);
 }
 
 // The name setlocale(category, "") gives when no locale variable is set: "C", on glibc

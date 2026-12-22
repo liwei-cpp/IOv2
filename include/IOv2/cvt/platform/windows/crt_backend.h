@@ -78,8 +78,8 @@ class clocale_ops
 {
 public:
     /**
-     * @lang{ZH} @throws io_error `loc` 已被移走（与 `clocale_user` 相同）。 @endif
-     * @lang{EN} @throws io_error `loc` has been moved from (as with `clocale_user`). @endif
+     * @lang{ZH} @throws io_error `loc` 已被移走。 @endif
+     * @lang{EN} @throws io_error `loc` has been moved from. @endif
      */
     explicit clocale_ops(const clocale_wrapper& loc)
         : m_loc(locale_of(loc))

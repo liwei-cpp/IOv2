@@ -2,17 +2,17 @@
 // SPDX-License-Identifier: MIT
 
 // The Windows clocale backend under allocations failing inside the UCRT (crt_heap_injection.h).
-// It tells such a failure by errno, which the UCRT sets to ENOMEM on every one (clocale_crt_set):
-// the first two cases check that the UCRT does so, and does so only then; the others fail one or
-// two allocations at every point an operation reaches and check what it promises:
+// It tells such a failure by errno, which the UCRT sets to ENOMEM on every one
+// (clocale_crt_create): the UcrtErrno cases check that the UCRT does so, and does so only then;
+// the others fail one or two allocations at every point an operation reaches and check what it
+// promises:
 //  - construction, copying and resolving the native name leave the calling thread as it was,
-//    name and all, and a wrapper they give copies and switches in another thread;
-//  - a guard that does not throw has the thread in the wrapper's locale, and one that does has it
-//    put back;
+//    name and all, and a wrapper they give is, copied in another thread, the locale it is with
+//    no failure;
 //  - an operation that does not throw gives what it gives with no failure, and one that does
 //    throws std::bad_alloc, never io_error: unarmed, every one of them succeeds;
-//  - once the injection is over, the thread switches as before.
-// Each run is on a fresh thread, so no per-thread answer one run kept is there in the next.
+//  - once the injection is over, wrappers build and copy as before.
+// Each run is on a fresh thread.
 
 #include "crt_heap_injection.h"
 
@@ -51,7 +51,6 @@ namespace
     {
         construct,
         copy,
-        guard,
         native_name,
     };
 
@@ -64,7 +63,7 @@ namespace
 
     std::string case_name(const testing::TestParamInfo<sweep_case>& info)
     {
-        static const char* const ops[] = {"Construct", "Copy", "Guard", "NativeName"};
+        static const char* const ops[] = {"Construct", "Copy", "NativeName"};
         std::string name = ops[static_cast<int>(info.param.what)];
         name += info.param.per_thread ? "PerThread" : "Global";
         const std::string target = info.param.target;
@@ -80,10 +79,6 @@ namespace
     }
 
     class ClocaleCrtAllocFailure : public testing::TestWithParam<sweep_case>
-    {
-    };
-
-    class ClocaleCrtAllocFailureHelper : public testing::TestWithParam<sweep_case>
     {
     };
 
@@ -171,15 +166,35 @@ namespace
         std::string broken;
     };
 
-    // Whether a copy of w switches another thread.
-    std::string usable_elsewhere(const clocale_wrapper& w)
+    // Which locale the thread is in, and which a wrapper holds (see detail::clocale_identity).
+    detail::clocale_identity thread_identity()
+    {
+        detail::clocale_identity res;
+        for (std::size_t i = 0; i < detail::clocale_categories.size(); ++i)
+            if (const wchar_t* nls = ___lc_locale_name_func()[detail::clocale_categories[i].second])
+                res.nls[i] = nls;
+        res.ctype_cp   = ___lc_codepage_func();
+        res.collate_cp = ___lc_collate_cp_func();
+        return res;
+    }
+    detail::clocale_identity identity_of(const clocale_wrapper& w)
+    {
+        return detail::clocale_identity_of(detail::clocale_data_of(w.handle()->loc));
+    }
+
+    // What is wrong with made, copied in another thread, against w, the same locale built with
+    // no failure: "" for nothing.
+    std::string unlike(const clocale_wrapper& made, const clocale_wrapper& w)
     {
         std::string res;
         std::thread([&] {
             try
             {
-                clocale_wrapper copy(w);
-                clocale_user guard(copy);
+                const clocale_wrapper copy(made);
+                if (copy.ctype_name() != w.ctype_name())
+                    res = "name " + copy.ctype_name();
+                else if (identity_of(copy) != identity_of(w))
+                    res = "another locale";
             }
             catch (const std::exception& e)
             {
@@ -189,11 +204,10 @@ namespace
         return res;
     }
 
-    // One run of c, where the calling thread's (who: target_thread) or the library's own threads'
-    // (who: other_threads) first-th and second-th allocations fail. seed: the thread has asked
-    // about w before, as one that has run a while has.
+    // One run of c, where the calling thread's (who: target_thread) or other threads' (who:
+    // other_threads) first-th and second-th allocations fail.
     outcome run(const sweep_case& c, const clocale_wrapper& w, const std::string& native, heap::counted who,
-                long first, long second, bool seed)
+                long first, long second)
     {
         outcome o;
         on_fresh_thread([&] {
@@ -202,15 +216,11 @@ namespace
                 _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
                 _wsetlocale(LC_ALL, kOwn);
             }
-            if (seed)
-            {
-                clocale_user guard(w);
-            }
             const std::wstring before = _wsetlocale(LC_ALL, nullptr);
-            const auto id_before = detail::clocale_identify();
+            const auto id_before = thread_identity();
             std::unique_ptr<clocale_wrapper> made;
             std::string name;
-            bool threw = false, guard_in = true;
+            bool threw = false;
             std::string thrown;
 
             heap::arm(who, first, second);
@@ -224,12 +234,6 @@ namespace
                 case op::copy:
                     made = std::make_unique<clocale_wrapper>(w);
                     break;
-                case op::guard:
-                {
-                    clocale_user guard(w);
-                    guard_in = detail::clocale_is(w.handle()->id, LC_ALL);
-                    break;
-                }
                 case op::native_name:
                     name = detail::clocale_native_name(LC_ALL);
                     break;
@@ -247,35 +251,29 @@ namespace
             heap::disarm();
             o.failures = heap::failures();
 
-            // Not checked: a thread put back after a throw, or by a guard's destructor, as one
-            // more failure while putting it back may leave it on a locale switched in part
-            // (clocale_user's notes).
-            const bool as_before = _wsetlocale(LC_ALL, nullptr) == before && detail::clocale_identify() == id_before;
+            // Nothing switches the thread, thrown or not.
+            if (_wsetlocale(LC_ALL, nullptr) != before || thread_identity() != id_before)
+                o.broken += " thread-changed";
             if (!thrown.empty())
                 o.broken += " threw(" + thrown + ")";
-            if (!threw && c.per_thread && c.what != op::guard && !as_before)
-                o.broken += " thread-changed";
-            if (!threw && c.what == op::guard && !guard_in)
-                o.broken += " guard-outside";
             if (!threw && c.what == op::native_name && !native.empty() && name != native)
                 o.broken += " native=" + name;
             if (made)
             {
-                const std::string e = usable_elsewhere(*made);
+                const std::string e = unlike(*made, w);
                 if (!e.empty())
-                    o.broken += " unusable(" + e + ")";
+                    o.broken += " unlike(" + e + ")";
             }
-            if (as_before)
+            try
             {
-                try
-                {
-                    clocale_wrapper copy(w);
-                    clocale_user guard(copy);
-                }
-                catch (const std::exception& e)
-                {
-                    o.broken += std::string(" stuck(") + e.what() + ")";
-                }
+                const clocale_wrapper again(c.target);
+                const clocale_wrapper copy(again);
+                if (identity_of(copy) != identity_of(w))
+                    o.broken += " stuck(another locale)";
+            }
+            catch (const std::exception& e)
+            {
+                o.broken += std::string(" stuck(") + e.what() + ")";
             }
         });
         return o;
@@ -304,7 +302,7 @@ TEST_P(ClocaleCrtAllocFailure, OneOrTwoAllocationsOfTheCallingThreadFail)
     long points = 0, runs = 0;
     for (long first = 1;; ++first)
     {
-        const outcome alone = run(c, w, native, heap::counted::target_thread, first, 0, true);
+        const outcome alone = run(c, w, native, heap::counted::target_thread, first, 0);
         ++runs;
         if (alone.failures == 0)
             break;
@@ -312,7 +310,7 @@ TEST_P(ClocaleCrtAllocFailure, OneOrTwoAllocationsOfTheCallingThreadFail)
         EXPECT_EQ(alone.broken, "") << "allocation " << first << " failing";
         for (long second = first + 1; second <= first + w_max; ++second)
         {
-            const outcome both = run(c, w, native, heap::counted::target_thread, first, second, true);
+            const outcome both = run(c, w, native, heap::counted::target_thread, first, second);
             ++runs;
             if (both.failures < 2)
                 break;
@@ -334,25 +332,19 @@ TEST_P(ClocaleCrtAllocFailure, OneOrTwoAllocationsOfTheCallingThreadFail)
 INSTANTIATE_TEST_SUITE_P(, ClocaleCrtAllocFailure,
                          testing::Values(sweep_case{"en-US", false, op::construct},
                                          sweep_case{"en-US", false, op::copy},
-                                         sweep_case{"en-US", false, op::guard},
                                          sweep_case{"en-US", false, op::native_name},
                                          sweep_case{"en-US", true, op::construct},
                                          sweep_case{"en-US", true, op::copy},
-                                         sweep_case{"en-US", true, op::guard},
                                          sweep_case{"en-US", true, op::native_name},
                                          sweep_case{"English_United States.1252", false, op::construct},
                                          sweep_case{"English_United States.1252", false, op::copy},
-                                         sweep_case{"English_United States.1252", false, op::guard},
                                          sweep_case{"English_United States.1252", true, op::construct},
                                          sweep_case{"English_United States.1252", true, op::copy},
-                                         sweep_case{"English_United States.1252", true, op::guard},
                                          // "C" is built without the CRT's parser (clocale_create_c).
                                          sweep_case{"C", false, op::construct},
                                          sweep_case{"C", false, op::copy},
-                                         sweep_case{"C", false, op::guard},
                                          sweep_case{"C", true, op::construct},
-                                         sweep_case{"C", true, op::copy},
-                                         sweep_case{"C", true, op::guard}),
+                                         sweep_case{"C", true, op::copy}),
                          case_name);
 
 // Construction, copying and resolving the native name start no thread, whatever mode the calling
@@ -365,7 +357,7 @@ TEST_P(ClocaleCrtAllocFailureNoThread, TheLibraryStartsNoThread)
     REQUIRE_INJECTION();
     const sweep_case c = GetParam();
     const clocale_wrapper w(c.target);
-    const outcome o = run(c, w, "", heap::counted::other_threads, 1, 0, false);
+    const outcome o = run(c, w, "", heap::counted::other_threads, 1, 0);
     EXPECT_EQ(o.failures, 0) << "an allocation on another thread";
     EXPECT_EQ(o.broken, "");
 #elif IOV2_TEST_WINDOWS
@@ -387,62 +379,9 @@ INSTANTIATE_TEST_SUITE_P(, ClocaleCrtAllocFailureNoThread,
                                          sweep_case{"English_United States.1252", true, op::copy}),
                          case_name);
 
-// The threads the library starts for a guard on a calling thread in per-thread mode (to ask
-// whether it can be put back): every allocation of theirs alone, a process each. The CRT
-// ends the process when a new thread's own data or its first exception's cannot be allocated;
-// such a run is counted and let be, a broken promise exits with 1.
-TEST_P(ClocaleCrtAllocFailureHelper, OneAllocationOfTheLibrarysThreadsFails)
-{
-#if SWEEPS_RUN
-    REQUIRE_INJECTION();
-    const sweep_case c = GetParam();
-    const clocale_wrapper w(c.target);
-    // The exit code of the latest run, set by the predicate in this process only: a death test's
-    // child runs this function again up to its own EXPECT_EXIT, past those before it.
-    static int last = -1;
-    constexpr int reached = 2, broken = 1, none_failed = 0;
-    long points = 0, ended = 0;
-    for (long n = 1; n < 1000; ++n)
-    {
-        last = -1;
-        EXPECT_EXIT(
-            {
-                const outcome o = run(c, w, "", heap::counted::other_threads, n, 0, false);
-                if (!o.broken.empty())
-                    std::fprintf(stderr, "allocation %ld failing:%s\n", n, o.broken.c_str());
-                std::fflush(stderr);
-                std::_Exit(!o.broken.empty() ? broken : o.failures == 0 ? none_failed : reached);
-            },
-            [](int code) {
-                last = code;
-                return code != broken;
-            },
-            "");
-        if (last == none_failed)
-            break;
-        if (last == reached)
-            ++points;
-        else if (last != broken)
-            ++ended;
-    }
-    EXPECT_GT(points, 0) << "no allocation reached";
-    std::printf("[          ] %ld allocations, %ld ended by the CRT\n", points, ended);
-#elif IOV2_TEST_WINDOWS
-    GTEST_SKIP() << "MSVC STL's iterator debugging: a noexcept constructor allocates on the way, "
-                    "and a failure there ends the process";
-#else
-    GTEST_SKIP() << "the UCRT";
-#endif
-}
-
-INSTANTIATE_TEST_SUITE_P(, ClocaleCrtAllocFailureHelper,
-                         testing::Values(sweep_case{"en-US", true, op::guard},
-                                         sweep_case{"English_United States.1252", true, op::guard}),
-                         case_name);
-
 // What the backend goes by: the UCRT sets errno to ENOMEM when an allocation fails, whatever
-// _wsetlocale then returns.
-TEST(UcrtErrno, AnAllocationFailingInsideSetlocaleSetsEnomem)
+// _wcreate_locale then returns.
+TEST(UcrtErrno, AnAllocationFailingInsideCreateLocaleSetsEnomem)
 {
 #if IOV2_TEST_WINDOWS
     REQUIRE_INJECTION();
@@ -455,13 +394,13 @@ TEST(UcrtErrno, AnAllocationFailingInsideSetlocaleSetsEnomem)
             long failures = 0;
             int error = 0;
             on_fresh_thread([&] {
-                _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
                 errno = 0;
                 heap::arm(heap::counted::target_thread, n);
-                _wsetlocale(LC_ALL, name);
+                const _locale_t loc = _wcreate_locale(LC_ALL, name);
                 heap::disarm();
                 error = errno;
                 failures = heap::failures();
+                _free_locale(loc);
             });
             if (failures == 0)
                 break;
@@ -494,18 +433,14 @@ TEST(UcrtErrno, NoLocaleNameSetsEnomemOtherwise)
     std::vector<std::wstring> names;
     EnumSystemLocalesEx(add_locale, LOCALE_ALL, reinterpret_cast<LPARAM>(&names), nullptr);
     ASSERT_FALSE(names.empty());
-    std::thread([&] {
-        _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
-        for (const std::wstring& base : names)
-            for (const wchar_t* suffix : {L"", L".utf8", L".1252", L".932"})
-            {
-                const std::wstring name = base + suffix;
-                errno = 0;
-                _wsetlocale(LC_ALL, name.c_str());
-                EXPECT_NE(errno, ENOMEM) << testing::PrintToString(name);
-                _wsetlocale(LC_ALL, L"C");
-            }
-    }).join();
+    for (const std::wstring& base : names)
+        for (const wchar_t* suffix : {L"", L".utf8", L".1252", L".932"})
+        {
+            const std::wstring name = base + suffix;
+            errno = 0;
+            _free_locale(_wcreate_locale(LC_ALL, name.c_str()));
+            EXPECT_NE(errno, ENOMEM) << testing::PrintToString(name);
+        }
 #else
     GTEST_SKIP() << "the UCRT";
 #endif
