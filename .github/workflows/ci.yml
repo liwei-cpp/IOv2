@@ -25,8 +25,14 @@ env:
   # modernize-use-scoped-lock speaks up only where several lock_guards could be
   # one deadlock-free scoped_lock: for a single mutex the two are the same, and
   # the headers use lock_guard throughout.
+  # bugprone-unsafe-functions.CustomFunctions bans the C library's multibyte
+  # conversions, which read the calling thread's locale: the library converts
+  # through detail::clocale_ops, which on Windows hands its locale to the UCRT
+  # and switches no thread, so a direct call there would quietly convert in the
+  # thread's own locale. The POSIX backend calls them under its scope, NOLINTed.
   IOV2_TIDY_CONFIG: >-
-    {CheckOptions: {modernize-use-scoped-lock.WarnOnSingleLocks: false}}
+    {CheckOptions: {modernize-use-scoped-lock.WarnOnSingleLocks: false,
+    bugprone-unsafe-functions.CustomFunctions: '^::(mbrtowc|mbtowc|mbrlen|mblen|wcrtomb|wcrtomb_s|wctomb|wctomb_s|btowc|wctob|mbsrtowcs|mbsrtowcs_s|wcsrtombs|wcsrtombs_s|mbstowcs|mbstowcs_s|wcstombs|wcstombs_s)$,IOv2::detail::clocale_ops,reads the thread locale'}}
 
 # The test suite is built and run by CMake/CTest. Every job here, each matrix
 # entry included, is a check that main's ruleset requires, under the name the

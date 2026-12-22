@@ -424,10 +424,11 @@ namespace detail
  * @lang{ZH}
  * 基于区域设置（locale）的字符编码转换内核（char <-> wchar_t/char32_t）。
  * 使用 C 标准库的 mbrtowc / wcrtomb 在多字节字符与宽字符之间进行转换，
- * 编码方式由构造时指定的区域设置名称决定，通过 clocale_wrapper 在运行时切换。
+ * 编码方式由构造时指定的区域设置名称决定，经 `detail::clocale_ops` 使用：POSIX 上转换期间把
+ * 调用线程切到这个 locale，Windows 上把它直接交给 UCRT 的 `_l` 函数，不切换线程。
  *
  * @note 线程安全性：本类**不是**线程安全的。多线程并发访问同一实例须通过外部同步机制保护。
- *       此外，由于构造阶段调用了 `mbtowc`（其内部维护静态状态），并发构造多个实例同样不是
+ *       此外，POSIX 上构造阶段调用了 `mbtowc`（其内部维护静态状态），并发构造多个实例同样不是
  *       线程安全的。构造完成后，单实例的读写操作使用显式的 `mbstate_t`（`m_state`），
  *       在单线程场景下是安全的。
  *
@@ -450,8 +451,8 @@ namespace detail
  * @note Windows 的 UTF-8 locale（代码页 65001）是例外：UCRT 的 `mbrtowc` 会把 BMP 以外的
  *       字符悄悄换成 U+FFFD、`wcrtomb_s` 拒绝代理，16 位 `wchar_t` 因此表示不了这些字符。
  *       这时本内核不走 C 库，改用与 `codecvt_kernel<char8_t, wchar_t>` 相同的转换
- *       （`detail::utf8_utf16_codec`）：严格按 RFC 3629，BMP 以外的字符读写为代理对，也不再
- *       进出 `clocale_user`。其他代码页照旧走 C 库，非法序列的判定也随它：UCRT 在双字节代码页
+ *       （`detail::utf8_utf16_codec`）：严格按 RFC 3629，BMP 以外的字符读写为代理对。其他代码页
+ *       照旧走 C 库，非法序列的判定也随它：UCRT 在双字节代码页
  *       （如 936）下把前导字节连同其后的任一字节（换行也一样）解成 `?`（U+003F），不报错。
  * @endif
  *
@@ -459,13 +460,14 @@ namespace detail
  * Locale-based character encoding conversion kernel (char <-> wchar_t/char32_t).
  * Uses the C standard library's mbrtowc / wcrtomb functions to convert between
  * multi-byte characters and wide characters. The encoding is determined by the
- * locale name provided at construction time and is applied at runtime via
- * clocale_wrapper.
+ * locale name provided at construction time and is used through `detail::clocale_ops`:
+ * on POSIX the calling thread is switched to it while converting, on Windows it is handed
+ * straight to the UCRT's `_l` functions, with no thread switched.
  *
  * @note Thread Safety: This class is NOT thread-safe. Concurrent access to the same
  *       instance from multiple threads requires external synchronization. Additionally,
- *       concurrent construction of multiple instances is not thread-safe due to the
- *       use of mbtowc's internal static state. Once constructed, single-instance
+ *       concurrent construction of multiple instances is not thread-safe on POSIX due to
+ *       the use of mbtowc's internal static state. Once constructed, single-instance
  *       operations use explicit mbstate_t (m_state) and are safe for single-threaded use.
  *
  * @warning **What counts as an encodable code point is entirely the C library's charset
@@ -493,10 +495,10 @@ namespace detail
  *       surrogates, so 16-bit `wchar_t` could not carry those characters. There this kernel
  *       leaves the C library aside and converts as `codecvt_kernel<char8_t, wchar_t>` does
  *       (`detail::utf8_utf16_codec`): strictly per RFC 3629, a character outside the BMP read
- *       and written as a surrogate pair, and without entering a `clocale_user`. Other code
- *       pages go through the C library as before, invalid sequences included: under a
- *       double-byte code page (936, say) the UCRT decodes a lead byte together with whatever
- *       byte follows it -- a newline too -- as `?` (U+003F), without an error.
+ *       and written as a surrogate pair. Other code pages go through the C library as before,
+ *       invalid sequences included: under a double-byte code page (936, say) the UCRT decodes
+ *       a lead byte together with whatever byte follows it -- a newline too -- as `?`
+ *       (U+003F), without an error.
  * @endif
  */
 template <typename TInt>
@@ -539,7 +541,7 @@ struct codecvt_kernel<char, TInt>
             catch (const io_error& e) { throw cvt_error(e.what()); }
         }())
     {
-        clocale_user guard(m_inter_locale);
+        const detail::clocale_ops ops(m_inter_locale);
 
         // there are no known constant-length encodings
         // m_epc == 1 means fixed length
@@ -547,18 +549,18 @@ struct codecvt_kernel<char, TInt>
         // integer, but a misconfigured CRT / exotic libc could report 0, which
         // would lead to division-by-zero UB in seek / rseek. Reject it here so
         // m_epc >= 1 holds as a class invariant for any constructed instance.
-        const auto cur_max = MB_CUR_MAX;
+        const std::size_t cur_max = ops.mb_cur_max();
         if (cur_max == 0) [[unlikely]]
             throw cvt_error("codecvt_kernel: locale reports MB_CUR_MAX == 0");
         m_epc = static_cast<unsigned>(cur_max);
 
-        // Note: mbtowc uses internal static state, so concurrent construction of
+        // Note: on POSIX mbtowc uses internal static state, so concurrent construction of
         // codecvt_kernel instances is NOT thread-safe. However, this is acceptable
         // because this class does not support multi-threaded construction.
         // Once constructed, instance-level operations use explicit mbstate_t (m_state)
         // and are safe for single-instance usage.
         // NOLINTNEXTLINE(cppcoreguidelines-prefer-member-initializer)
-        m_is_state_dep = (std::mbtowc(nullptr, nullptr, MB_CUR_MAX) != 0);
+        m_is_state_dep = ops.is_state_dep();
         if constexpr (s_has_utf16)
             m_is_utf8 = m_inter_locale.is_utf8();
         init_state();
@@ -600,8 +602,8 @@ struct codecvt_kernel<char, TInt>
             }
         }
 
-        clocale_user guard(m_inter_locale);
-        const std::size_t count = detail::crt_wcrtomb(std::span<char>(to, capacity), L'\0', m_state);
+        const detail::clocale_ops ops(m_inter_locale);
+        const std::size_t count = ops.wcrtomb(std::span<char>(to, capacity), L'\0', m_state);
         if (count == static_cast<std::size_t>(-1)) // NOLINT(modernize-use-integer-sign-comparison)
         {
             init_state();
@@ -725,7 +727,7 @@ struct codecvt_kernel<char, TInt>
      * 将一段内部字符编码为外部字节序列，能写下多少就写多少，追加到输出缓冲区。
      *
      * 每编码一个字符前要求输出至少还剩 `epc()` 字节，所以一个字符不会被截断；不够时停下。
-     * 整段只切换一次 locale（`clocale_user`）。
+     * POSIX 上整段只切换一次调用线程的 locale；Windows 上不切换。
      *
      * @param from      指向待编码字符的指针，每编码一个字符向后推进一个。
      * @param from_end  待编码字符的结束指针。
@@ -753,8 +755,8 @@ struct codecvt_kernel<char, TInt>
      * append them to the output buffer.
      *
      * Each character is started only with at least `epc()` bytes left, so none is cut
-     * off; with less, encoding stops. The locale is switched (`clocale_user`) once for
-     * the whole run.
+     * off; with less, encoding stops. On POSIX the calling thread's locale is switched
+     * once for the whole run; on Windows it is not switched.
      *
      * @param from      Pointer to the characters to encode, advanced past each one encoded.
      * @param from_end  One-past-the-end pointer of the characters to encode.
@@ -793,13 +795,13 @@ struct codecvt_kernel<char, TInt>
             if (m_is_utf8)
                 return m_utf16.out_helper(from, from_end, to, to_end);
         }
-        clocale_user guard(m_inter_locale);
+        const detail::clocale_ops ops(m_inter_locale);
 
         std::array<char, MB_LEN_MAX> local{};
         while (from != from_end && static_cast<std::size_t>(to_end - to) >= m_epc) // NOLINT(modernize-use-integer-sign-comparison)
         {
             const std::mbstate_t before = m_state;
-            const std::size_t conv = detail::crt_wcrtomb(local, *from, m_state);
+            const std::size_t conv = ops.wcrtomb(local, *from, m_state);
             if (conv == static_cast<std::size_t>(-1)) // NOLINT(modernize-use-integer-sign-comparison)
             {
                 m_state = before;
@@ -881,7 +883,7 @@ struct codecvt_kernel<char, TInt>
             if (m_is_utf8)
                 return m_utf16.in_helper(from, from_end, to, to_end);
         }
-        clocale_user guard(m_inter_locale);
+        const detail::clocale_ops ops(m_inter_locale);
         // No wchar_t value glibc decodes to: it tells a shift-only run from a character.
         constexpr auto no_char = static_cast<wchar_t>(-1);
 
@@ -909,7 +911,7 @@ struct codecvt_kernel<char, TInt>
             const auto avail = static_cast<std::size_t>(nul - from);
             auto tmp_state = m_state;
             wchar_t wch = no_char;
-            std::size_t conv = mbrtowc(&wch, from, avail, &tmp_state);
+            std::size_t conv = ops.mbrtowc(&wch, from, avail, tmp_state);
             if (m_is_state_dep && (conv == static_cast<std::size_t>(-1) || conv == static_cast<std::size_t>(-2))) // NOLINT(modernize-use-integer-sign-comparison)
             {
                 // glibc judges a run that opens with a complete shift sequence as a
@@ -919,7 +921,7 @@ struct codecvt_kernel<char, TInt>
                 {
                     auto st = m_state;
                     wchar_t w = no_char;
-                    const std::size_t r = mbrtowc(&w, from, k, &st);
+                    const std::size_t r = ops.mbrtowc(&w, from, k, st);
                     if (r == static_cast<std::size_t>(-2)) continue; // NOLINT(modernize-use-integer-sign-comparison)
                     if (r != static_cast<std::size_t>(-1) && r != 0 && w == no_char) // NOLINT(modernize-use-integer-sign-comparison)
                     {

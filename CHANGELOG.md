@@ -105,6 +105,13 @@
   初始化与析构，如 `FreeLibrary` 期间）因此死锁；现在构造不论线程模式都可以在那里进行。复制不再调用 CRT，
   副本与原对象共用同一个建好后不再改变的 locale。`clocale_user` 仍要切换调用线程，per-thread 模式下仍可能
   起线程，标准流在 DLL 静态初始化时进的守卫因此仍会死锁，留待后续修复。
+- Windows 上，`code_cvt` 的多字节转换与宽字符 `ctype` 的 `widen` 表、`narrow` 不再切换调用线程的 locale，
+  改为把 locale 直接交给 UCRT 的 `_mbtowc_l`、`_isleadbyte_l`、`_wctomb_s_l`；真机上逐个比对过全部已安装
+  代码页的全部输入，结果与切换线程时相同。真机上 per-thread 模式下每次 `narrow` 从约 115 µs 降到约 15 ns，
+  也不再在线程第一次遇到时起临时线程确认它能否切回。
+- Windows 上，以双字节代码页（如 932、936）的 locale 读入时，`code_cvt` 不再读到输入末尾之外。UCRT 的
+  `mbrtowc` 遇到前导字节时按 `strlen` 计算输入长度，而交给它的数据不以 NUL 结尾，于是一直读到内存里某处
+  的零字节为止：数据之后紧接着不可读的内存页时进程崩溃。现在至多读一个字符的两个字节。
 - 输入还没到末尾、却已没有字符可读时，`operator>>` 不再丢掉刚读完的值而流仍显示成功。这样的输入有：以移位序列结尾的状态
   依赖编码文本（如 IOv2 自己写出的 ISO-2022-JP 文件）、打开后变短的文件、要读一次才知道到了末尾的自定义设备。
   `ignore(n)` 在这样的末尾也不再多算一个字符，而是置 `eofbit`。为此，`ichannel_iterator` 与末尾比较时会预读一个字符，
@@ -969,6 +976,18 @@ have no release line of their own.
   locale, which never changes once built. `clocale_user` still switches the calling thread and
   may still start a thread in per-thread mode, so the guards the standard streams enter during
   a DLL's static initialization still deadlock there; that is left for later.
+- On Windows, `code_cvt`'s multibyte conversion and the wide `ctype`'s `widen` table and
+  `narrow` no longer switch the calling thread's locale: the locale is handed straight to the
+  UCRT's `_mbtowc_l`, `_isleadbyte_l` and `_wctomb_s_l`, which on a real Windows give the same
+  results as the switched thread on every input of every installed code page. On a real
+  Windows a `narrow` in per-thread mode takes about 15 ns instead of about 115 µs, and no
+  longer starts a thread, the first time a thread meets it, to make sure it can be switched
+  back.
+- On Windows, `code_cvt` reading in a locale with a double-byte code page (932 or 936, say) no
+  longer reads past the end of its input. At a lead byte the UCRT's `mbrtowc` takes `strlen` of
+  the input for its length, and what it was handed is not null-terminated, so it read on to
+  some zero byte in memory: with unreadable memory right after the data, the process crashed.
+  At most the two bytes of one character are read now.
 - Where the input is not at its end but has no character left, `operator>>` no longer drops the
   value it has just read while the stream still reports success. Such input is text in a
   state-dependent encoding that ends in a shift sequence (an ISO-2022-JP file IOv2 itself wrote,
