@@ -450,14 +450,17 @@ template <typename TMutex = std::mutex>
 class copyable_mutex
 {
 public:
-    copyable_mutex() noexcept
+    // Throws what TMutex() throws (libc++'s recursive_mutex, say, when pthread_mutex_init fails).
+    copyable_mutex() noexcept(std::is_nothrow_default_constructible_v<TMutex>)
         : m_generation(detail::copyable_mutex_fork_state.generation.load(std::memory_order_relaxed))
     { }
 
     // Copy/move construct a fresh, unlocked mutex; no lock state is carried over.
-    copyable_mutex(const copyable_mutex&) noexcept : copyable_mutex() {}
+    copyable_mutex(const copyable_mutex&) noexcept(std::is_nothrow_default_constructible_v<TMutex>)
+        : copyable_mutex() {}
     copyable_mutex& operator=(const copyable_mutex&) noexcept { return *this; }
-    copyable_mutex(copyable_mutex&&) noexcept : copyable_mutex() {}
+    copyable_mutex(copyable_mutex&&) noexcept(std::is_nothrow_default_constructible_v<TMutex>)
+        : copyable_mutex() {}
     copyable_mutex& operator=(copyable_mutex&&) noexcept { return *this; }
 
     // A child of fork() may destroy a lock it never took, still held or waited on by threads

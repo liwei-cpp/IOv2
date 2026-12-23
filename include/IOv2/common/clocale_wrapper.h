@@ -465,7 +465,10 @@ namespace detail
  *
  * `numeric_conf` 构造时先调用它一次：首次构造若与别的线程的 `fork()` 重叠，子进程里再调用会永久
  * 等待，而标准流的 locale 在程序启动时就构造 `numeric_conf`，那时通常还没有别的线程。
- * @throws 与 `clocale_wrapper` 的构造函数相同；抛出后下次调用重新构造。
+ * 构造抛出后，下次调用重新构造。
+ *
+ * @throws io_error `"C"` locale 构造失败。
+ * @throws std::bad_alloc 内存不足。
  * @endif
  *
  * @lang{EN}
@@ -477,7 +480,10 @@ namespace detail
  * `numeric_conf` calls it as it is constructed: if building it overlaps a `fork()` by another
  * thread, a call in the child waits forever, and the standard streams' locales construct a
  * `numeric_conf` at program start, when there usually are no other threads yet.
- * @throws What the `clocale_wrapper` constructor throws; the next call then builds it anew.
+ * If building it throws, the next call builds it anew.
+ *
+ * @throws io_error The `"C"` locale cannot be built.
+ * @throws std::bad_alloc Memory runs out.
  * @endif
  */
 inline const clocale_wrapper& c_clocale()

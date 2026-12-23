@@ -39,7 +39,7 @@ namespace IOv2
  *
  * @tparam TK 键类型，必须可复制，且满足 `unordered_key`：哈希与 `==` 不抛出，结果分别就是
  *            `std::size_t` 与 `bool`
- * @tparam TV 值类型，必须可复制
+ * @tparam TV 值类型，必须是可复制的对象类型（不能是引用）
  * @tparam Capacity 缓存的最大容量
  *
  * @note 此类不是线程安全的。
@@ -76,7 +76,7 @@ namespace IOv2
  *
  * @tparam TK Key type, must be copyable and satisfy `unordered_key`: its hash and `==` do not
  *            throw, and yield `std::size_t` and `bool` themselves
- * @tparam TV Value type, must be copyable
+ * @tparam TV Value type, must be a copyable object type (not a reference)
  * @tparam Capacity Maximum number of items to store
  *
  * @note This class is NOT thread-safe.
@@ -114,6 +114,7 @@ namespace IOv2
  */
 template <unordered_key TK, std::copy_constructible TV, std::size_t Capacity>
     requires std::copy_constructible<TK>  // Key is stored twice: in the list and as the map key
+             && std::is_object_v<TV>      // copy_constructible admits int&; get() returns a const TV*
 class lru_cache
 {
     static_assert(Capacity > 0, "Capacity must be greater than 0");

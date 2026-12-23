@@ -417,6 +417,10 @@
     失败造成的一并记住，直到被别的答案挤掉。
 
   分配失败发生在 Windows NLS 函数内部（不经 UCRT 的堆）时 errno 不变，仍查不出来。
+- `copyable_mutex<TMutex>` 的默认、拷贝与移动构造只在 `TMutex` 的默认构造不抛出时才是 `noexcept`。此前一律
+  声明为 `noexcept`，`TMutex()` 抛出（如 `boost::mutex` 资源不足）即终止进程；现在异常传到调用方。libc++ 的
+  `std::recursive_mutex` 默认构造没有声明 `noexcept`，因此 macOS 上 `copyable_mutex<std::recursive_mutex>`
+  的这三个构造不再是 `noexcept`；流类型的移动、拷贝不受影响。
 
 ### [2.0.0] - 2026-11-29
 
@@ -1486,6 +1490,12 @@ have no release line of their own.
 
   An allocation failing inside the Windows NLS functions (not on the UCRT's heap) leaves errno
   alone and still goes untold.
+- The default, copy and move constructors of `copyable_mutex<TMutex>` are `noexcept` only if
+  `TMutex`'s default constructor is. They always were, so a throwing `TMutex()` (`boost::mutex`
+  out of resources, say) ended the process; the exception now reaches the caller. libc++ does
+  not declare `std::recursive_mutex`'s default constructor `noexcept`, so on macOS these three
+  of `copyable_mutex<std::recursive_mutex>` no longer are; moving and copying streams is not
+  affected.
 
 ### [2.0.0] - 2026-11-29
 

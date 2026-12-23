@@ -10,8 +10,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <compare>
 #include <cstddef>
 #include <iterator>
+#include <limits>
 #include <list>
 #include <optional>
 #include <ranges>
@@ -765,6 +767,47 @@ TEST(StampInputIterator, RollbackCountsPastANarrowDifferenceType)
     };
     check(std::type_identity<narrow_bidi_iter>{});
     check(std::type_identity<narrow_step_back_iter>{});
+}
+
+namespace
+{
+    // A random access iterator over the integers: it goes anywhere a long long does.
+    struct integer_iter
+    {
+        using value_type       = long long;
+        using difference_type  = long long;
+        using iterator_concept = std::random_access_iterator_tag;
+
+        long long pos = 0;
+
+        long long operator*() const { return pos; }
+        long long operator[](long long n) const { return pos + n; }
+        integer_iter& operator++() { ++pos; return *this; }
+        integer_iter operator++(int) { integer_iter tmp = *this; ++pos; return tmp; }
+        integer_iter& operator--() { --pos; return *this; }
+        integer_iter operator--(int) { integer_iter tmp = *this; --pos; return tmp; }
+        integer_iter& operator+=(long long n) { pos += n; return *this; }
+        integer_iter& operator-=(long long n) { pos -= n; return *this; }
+        // Named by the concept check alone, never called.
+        [[maybe_unused]] friend integer_iter operator+(integer_iter a, long long n) { return a += n; }
+        [[maybe_unused]] friend integer_iter operator+(long long n, integer_iter a) { return a += n; }
+        [[maybe_unused]] friend integer_iter operator-(integer_iter a, long long n) { return a -= n; }
+        [[maybe_unused]] friend long long operator-(integer_iter a, integer_iter b) { return a.pos - b.pos; }
+        auto operator<=>(const integer_iter&) const = default;
+    };
+    static_assert(std::random_access_iterator<integer_iter>);
+}
+
+// The steps back may add up to the count's minimum, which has no negative: the rollback negated
+// it before comparing, a signed overflow (UBSan).
+TEST(StampInputIterator, RollbackFromTheMinimumCountDoesNotOverflow)
+{
+    IOv2::stamp_input_iterator it(integer_iter{});
+    it -= (std::numeric_limits<long long>::max)();
+    it -= 1;
+    ASSERT_EQ(it.internal().pos, (std::numeric_limits<long long>::min)());
+    it.rollback();
+    EXPECT_EQ(it.internal().pos, 0);
 }
 
 TEST(StampInputIterator, IchannelRollbackAndInternal)

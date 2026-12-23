@@ -13,6 +13,7 @@
 #include <mutex>
 #include <optional>
 #include <shared_mutex>
+#include <stdexcept>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -44,10 +45,13 @@ static_assert(std::is_nothrow_copy_constructible_v<copyable_mutex<>>);
 static_assert(std::is_nothrow_move_constructible_v<copyable_mutex<>>);
 
 // 递归形态同样保持“拷贝/移动透明”，其可拷贝/可移动性不受底层 recursive_mutex 影响。
+// 是否 noexcept 随 recursive_mutex 的默认构造：libc++ 的会抛（pthread_mutex_init 失败时）。
 static_assert(std::is_copy_constructible_v<copyable_mutex<std::recursive_mutex>>);
 static_assert(std::is_move_constructible_v<copyable_mutex<std::recursive_mutex>>);
-static_assert(std::is_nothrow_copy_constructible_v<copyable_mutex<std::recursive_mutex>>);
-static_assert(std::is_nothrow_move_constructible_v<copyable_mutex<std::recursive_mutex>>);
+static_assert(std::is_nothrow_copy_constructible_v<copyable_mutex<std::recursive_mutex>>
+              == std::is_nothrow_default_constructible_v<std::recursive_mutex>);
+static_assert(std::is_nothrow_move_constructible_v<copyable_mutex<std::recursive_mutex>>
+              == std::is_nothrow_default_constructible_v<std::recursive_mutex>);
 
 // ---------------------------------------------------------------------------
 // 2. 对拷贝性/移动性的“透明”传播：外层类型的可拷贝/可移动性由**其它成员**决定，
@@ -101,6 +105,40 @@ namespace
 static_assert(!has_try_lock<copyable_mutex<basic_lockable_only>>);
 static_assert(has_try_lock<copyable_mutex<>>);
 static_assert(has_try_lock<copyable_mutex<std::recursive_mutex>>);
+
+// 默认构造会抛的 TMutex（如 boost::mutex 抛 thread_resource_error）：包装的三个构造照实不是
+// noexcept，抛出的异常传到调用方，而不是 std::terminate。
+namespace
+{
+    struct throwing_mutex
+    {
+        static inline bool fail = false;
+        throwing_mutex()
+        {
+            if (fail)
+                throw std::runtime_error("throwing_mutex");
+        }
+        void lock() {}
+        void unlock() {}
+    };
+}
+
+static_assert(!std::is_nothrow_default_constructible_v<copyable_mutex<throwing_mutex>>);
+static_assert(!std::is_nothrow_copy_constructible_v<copyable_mutex<throwing_mutex>>);
+static_assert(!std::is_nothrow_move_constructible_v<copyable_mutex<throwing_mutex>>);
+static_assert(std::is_nothrow_copy_assignable_v<copyable_mutex<throwing_mutex>>);
+static_assert(std::is_nothrow_move_assignable_v<copyable_mutex<throwing_mutex>>);
+
+TEST(CopyableMutex, AThrowingMutexConstructorReachesTheCaller)
+{
+    throwing_mutex::fail = false;
+    copyable_mutex<throwing_mutex> m;
+    throwing_mutex::fail = true;
+    EXPECT_THROW(copyable_mutex<throwing_mutex>{}, std::runtime_error);
+    EXPECT_THROW(copyable_mutex<throwing_mutex>{m}, std::runtime_error);
+    EXPECT_THROW(copyable_mutex<throwing_mutex>{std::move(m)}, std::runtime_error);
+    throwing_mutex::fail = false;
+}
 
 // fork 记录平凡析构，退出时不登记析构：退出途中加锁读到的记录仍在生存期内（第十一轮问题 1）。
 static_assert(std::is_trivially_destructible_v<detail::fork_state>);
