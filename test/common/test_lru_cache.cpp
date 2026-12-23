@@ -213,6 +213,20 @@ static_assert(can_put<IOv2::lru_cache<int, int, 2>, int>);
 static_assert(!can_put<IOv2::lru_cache<int, unassignable_value, 2>, unassignable_value>);
 static_assert(can_try_put<IOv2::lru_cache<int, unassignable_value, 2>, unassignable_value>);
 
+// A reference is copy_constructible but no value type: get() would return a pointer to it. It
+// is turned away by the constraint, not a hard error inside the class.
+namespace
+{
+    template <typename TV>
+    concept lru_value_ok = requires { typename IOv2::lru_cache<int, TV, 2>; };
+}
+
+static_assert(lru_value_ok<int>);
+static_assert(lru_value_ok<const int>);
+static_assert(!lru_value_ok<int&>);
+static_assert(!lru_value_ok<const int&>);
+static_assert(!lru_value_ok<int&&>);
+
 static_assert(!IOv2::unordered_key<hash_may_throw>);
 static_assert(!IOv2::unordered_key<eq_may_throw>);
 static_assert(!IOv2::unordered_key<eq_not_bool>);

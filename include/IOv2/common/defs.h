@@ -27,7 +27,7 @@
  *
  * @lang{EN}
  * Portable spelling of `[[no_unique_address]]`. To stay binary compatible, the MSVC ABI
- * (`cl.exe` and clang-cl) accepts but ignores the standard spelling and honours only
+ * (`cl.exe` and clang-cl) accepts but ignores the standard spelling and honors only
  * `[[msvc::no_unique_address]]`.
  * @endif
  */

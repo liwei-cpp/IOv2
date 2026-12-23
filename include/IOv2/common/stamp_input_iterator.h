@@ -332,7 +332,8 @@ struct stamp_input_iterator<TIter>
         }
         while (m_pos < 0)
         {
-            const steps_type n = -m_pos < most ? -m_pos : most;
+            // Compared before negating: the type's minimum has no negative it can hold.
+            const steps_type n = m_pos > -most ? -m_pos : most;
             std::ranges::advance(m_internal, static_cast<difference_type>(n));
             m_pos += n;
         }
@@ -467,11 +468,11 @@ private:
  *
  * 此特化专为 IOv2::ichannel_iterator 设计，不兼容 std::istreambuf_iterator。
  * 主要区别：
- *   1. IOv2 的 putbackc() 返回 void，绑定通道时永不失败（回退区域不设上限）；底层迭代器在末尾
- *      解引用后即解绑，此后不能再回退
+ *   1. IOv2 的 putbackc() 返回 void，绑定通道时不会因回退区域满而失败（回退区域不设上限，扩容时
+ *      内存耗尽则抛出）；底层迭代器在末尾解引用后即解绑，此后不能再回退
  *   2. std::streambuf 的 sputbackc() 返回 int_type 且可能失败（有限的回退区域）
  *
- * ichannel_iterator 概念约束确保此特化仅匹配 IOv2::ichannel_iterator 类型。
+ * 模板参数约束为 `specialization_of<ichannel_iterator>`，此特化仅匹配 IOv2::ichannel_iterator 的特化。
  *
  * 后置 `++` 不返回值，也没有后置 `--`：所有副本共用同一个通道，步进前复制的副本读到的
  * 已是步进后的字符。因此本特化只满足 C++20 的 `std::input_iterator`，不声明
@@ -489,13 +490,13 @@ private:
  *
  * This specialization is designed specifically for IOv2::ichannel_iterator
  * and is NOT compatible with std::istreambuf_iterator. Key differences:
- *   1. IOv2's putbackc() returns void and, while bound to a channel, never fails (unbounded
- *      putback area); an underlying iterator dereferenced at the end unbinds, and cannot put
- *      back after that
+ *   1. IOv2's putbackc() returns void and, while bound to a channel, never fails for a full
+ *      putback area (it is unbounded, and growing it throws if memory runs out); an
+ *      underlying iterator dereferenced at the end unbinds, and cannot put back after that
  *   2. std::streambuf's sputbackc() returns int_type and may fail (limited putback area)
  *
- * The ichannel_iterator concept constraint ensures this specialization
- * only matches IOv2::ichannel_iterator types.
+ * The template parameter is constrained by `specialization_of<ichannel_iterator>`, so this
+ * specialization only matches specializations of IOv2::ichannel_iterator.
  *
  * Post-increment returns nothing, and there is no post-decrement: every copy shares the one
  * channel, so a copy taken before a step reads the character after it. This specialization
