@@ -11,7 +11,9 @@
  * 持有加载器锁时同样可用。构造所需的信息（各类别的 NLS 名、代码页、读回的名字）从 `_locale_t`
  * 指向的 UCRT 内部结构 `__crt_locale_data` 读出（`clocale_ucrt_data`）。这个结构没有公开，但从
  * Windows SDK 10.0.10240 到 10.0.26100，UCRT 源码里的布局都一样；每个进程第一次构造时核对一次
- * （`clocale_check_layout`），不符就抛 `io_error`。Wine 自带的 `ucrtbase.dll` 布局不同，会被拒绝；
+ * （`clocale_check_layout`），不符就抛 `io_error`。核对 en-US 的格式时比的是 NLS 当场给的值：en-US
+ * 是用户缺省 locale 时，UCRT 拿到的是用户在区域设置里改过的格式，代码页也随系统设置而变。
+ * Wine 自带的 `ucrtbase.dll` 布局不同，会被拒绝；
  * 静态链接 UCRT（`/MT`）的程序在 Wine 下跑的是 UCRT 自己的代码，不受影响。对象建好后不再改变，
  * 复制只是共享它、计数加一。本后端不切换任何线程的 locale：facet 后端把 `_locale_t` 交给 UCRT 的
  * `_l` 函数，或读它的内部数据，或按名字调 NLS。
@@ -73,6 +75,9 @@
  * `_locale_t` points to (`clocale_ucrt_data`): undocumented, but laid out the same in the UCRT
  * sources of every Windows SDK from 10.0.10240 to 10.0.26100, and checked once per process, at
  * the first construction (`clocale_check_layout`), which throws `io_error` if it does not match.
+ * en-US's formats are checked against what NLS gives at the same moment: where en-US is the
+ * user's default locale, the UCRT gets the formats the user set in the region settings, and its
+ * code page follows the system's settings.
  * Wine's own `ucrtbase.dll` lays it out otherwise and is refused; a program linking the UCRT
  * statically (`/MT`) runs the UCRT's own code under Wine and is not. A locale never changes once
  * built, and a copy shares it, counted once more. This backend switches no thread's locale: the
@@ -247,8 +252,8 @@ struct windows_clocale
     std::wstring time_bcp47;      // LC_TIME's, likewise
     unsigned int ctype_cp = 0;    // LC_CTYPE's code page; 0 for "C"
     unsigned int collate_cp = 0;  // LC_COLLATE's code page; 0 for "C"
-    unsigned int time_cp = 0;     // LC_TIME's code page; 0 for "C". LC_CTYPE's for a name that
-                                  // LC_CTYPE refuses and whose read-back ends in no code page
+    unsigned int time_cp = 0;     // LC_TIME's code page, the UCRT's lc_time_cp (one LC_CTYPE may
+                                  // refuse); 0 for "C"
 };
 
 using clocale_handle = windows_clocale*;
@@ -371,63 +376,11 @@ inline void clocale_forget_parsed()
         throw std::bad_alloc();   // not seen: every Windows has "en-US"
 }
 
-// Whether the UCRT lays out its locale data as clocale_ucrt_data has it, checked on "en-US" and
-// "C": every field read here holds what the UCRT's own functions, or the locale, say it must.
-// Asked once per process; std::bad_alloc, asked again next time, if the CRT fails to allocate.
-inline bool clocale_layout_ok()
-{
-    static const bool ok = [] {
-        const clocale_crt_locale c = clocale_crt_create(LC_ALL, L"C");
-        const clocale_crt_locale en = clocale_crt_create(LC_ALL, L"en-US");
-        if (!c || !en)
-            throw std::bad_alloc();   // not seen: every Windows has both
-        const clocale_ucrt_data dc = clocale_data_of(c.get());
-        const clocale_ucrt_data de = clocale_data_of(en.get());
-        const auto is = [](const wchar_t* s, const wchar_t* expected) {
-            return s != nullptr && std::wstring_view(s) == expected;
-        };
-        bool res = de.pub._locale_lc_codepage == 1252 && de.lc_collate_cp == 1252 && de.lc_time_cp == 1252
-                   && de.pub._locale_lc_codepage == __acrt_get_locale_data_prefix(en.get())->_locale_lc_codepage
-                   && dc.pub._locale_lc_codepage == 0 && dc.lc_collate_cp == 0
-                   && de.lc_category[LC_ALL].wlocale == nullptr && dc.lc_category[LC_ALL].wlocale == nullptr;
-        for (const auto& [name, category] : clocale_categories)
-        {
-            const auto cat = static_cast<std::size_t>(category);
-            res = res && is(de.lc_category.at(cat).wlocale, L"en-US") && is(de.locale_name.at(cat), L"en-US")
-                  && is(dc.lc_category.at(cat).wlocale, L"C") && dc.locale_name.at(cat) == nullptr;
-        }
-        // The lconv localeconv() returns for a thread in each (the UCRT's localeconv is
-        // locale_info->lconv): numeric and monetary read it, narrow and wide.
-        const auto narrow_is = [](const char* s, std::string_view expected) {
-            return s != nullptr && std::string_view(s) == expected;
-        };
-        const lconv* le = de.lconv_data;
-        const lconv* lc = dc.lconv_data;
-        return res && le != nullptr && lc != nullptr
-               && narrow_is(le->decimal_point, ".") && narrow_is(le->thousands_sep, ",")
-               && narrow_is(le->currency_symbol, "$")
-               && is(le->_W_decimal_point, L".") && is(le->_W_currency_symbol, L"$")
-               && le->frac_digits == 2 && le->p_cs_precedes == 1
-               // Not "C"'s frac_digits: CHAR_MAX, or 255 where any object in the program was
-               // built with char unsigned (the UCRT's lconv_unsigned_char_initialization).
-               && narrow_is(lc->decimal_point, ".") && narrow_is(lc->currency_symbol, "");
-    }();
-    return ok;
-}
-
 // The lconv a thread whose locale is loc's reads from localeconv(): loc's own, which lives and
 // stays the same as long as loc does.
 inline const lconv& clocale_lconv(clocale_handle loc) noexcept
 {
     return *clocale_data_of(loc->loc).lconv_data;
-}
-
-// clocale_layout_ok, or io_error: what this backend reads of a locale would be wrong.
-inline void clocale_check_layout()
-{
-    if (!clocale_layout_ok())
-        throw io_error("clocale_wrapper: the UCRT's locale data is not laid out as IOv2 reads it "
-                       "(Wine's ucrtbase.dll, or a UCRT newer than IOv2 knows)");
 }
 
 // Whether name is a composite one ("LC_COLLATE=...;LC_CTYPE=..."), as asked for or as the CRT
@@ -575,8 +528,7 @@ inline std::optional<std::wstring> clocale_composite_core(std::wstring_view name
 // not allow gives nullopt, where the CRT would take it for an invalid parameter and end the
 // process. An ASCII name is read as ASCII, byte for byte, whatever the code page: the same as
 // the CRT in every ASCII-compatible code page, unlike it in an EBCDIC one, where the CRT would
-// read the bytes as EBCDIC; clocale_pick_ctype_name picks only ASCII names. Call
-// before the thread's locale changes.
+// read the bytes as EBCDIC; clocale_pick_ctype_name picks only ASCII names.
 inline std::optional<std::wstring> clocale_widen_name(const std::string& name)
 {
     const unsigned int cp = ___lc_codepage_func();
@@ -706,6 +658,69 @@ inline std::wstring clocale_nls_item(const wchar_t* nls, unsigned long item)
     if (GetLocaleInfoEx(nls, item, text.data(), static_cast<int>(text.size())) <= 1)
         return {};
     return text.data();
+}
+
+// Whether the UCRT lays out its locale data as clocale_ucrt_data has it, checked on "en-US" and
+// "C": every field read here holds what the UCRT's own functions, or NLS, say it must. en-US's
+// values are what NLS gives at the same moment, not fixed ones: the UCRT asks NLS without
+// LOCALE_NOUSEROVERRIDE, so where en-US is the user's default locale they are the formats the
+// user set (a space for the thousands separator, say), and its code page follows the system's
+// (65001 under the "Beta: Use Unicode UTF-8" setting). Asked once per process; std::bad_alloc,
+// asked again next time, if the CRT fails to allocate.
+inline bool clocale_layout_ok()
+{
+    static const bool ok = [] {
+        const clocale_crt_locale c = clocale_crt_create(LC_ALL, L"C");
+        const clocale_crt_locale en = clocale_crt_create(LC_ALL, L"en-US");
+        if (!c || !en)
+            throw std::bad_alloc();   // not seen: every Windows has both
+        const clocale_ucrt_data dc = clocale_data_of(c.get());
+        const clocale_ucrt_data de = clocale_data_of(en.get());
+        const auto is = [](const wchar_t* s, std::wstring_view expected) {
+            return s != nullptr && std::wstring_view(s) == expected;
+        };
+        // The code page the UCRT gives a name without one: the locale's ANSI code page.
+        const unsigned int en_cp = clocale_ansi_code_page(L"en-US");
+        bool res = en_cp != 0 && de.pub._locale_lc_codepage == en_cp && de.lc_collate_cp == en_cp
+                   && de.lc_time_cp == en_cp
+                   && de.pub._locale_lc_codepage == __acrt_get_locale_data_prefix(en.get())->_locale_lc_codepage
+                   && dc.pub._locale_lc_codepage == 0 && dc.lc_collate_cp == 0
+                   && de.lc_category[LC_ALL].wlocale == nullptr && dc.lc_category[LC_ALL].wlocale == nullptr;
+        for (const auto& [name, category] : clocale_categories)
+        {
+            const auto cat = static_cast<std::size_t>(category);
+            res = res && is(de.lc_category.at(cat).wlocale, L"en-US") && is(de.locale_name.at(cat), L"en-US")
+                  && is(dc.lc_category.at(cat).wlocale, L"C") && dc.locale_name.at(cat) == nullptr;
+        }
+        // The lconv localeconv() returns for a thread in each (the UCRT's localeconv is
+        // locale_info->lconv): numeric and monetary read it, narrow and wide. en-US's wide strings
+        // are NLS's, as the UCRT asks for them; its narrow ones, those in en_cp, are only checked
+        // to be there.
+        constexpr unsigned long locale_sdecimal  = 0x0000000E;   // LOCALE_SDECIMAL
+        constexpr unsigned long locale_sthousand = 0x0000000F;   // LOCALE_STHOUSAND
+        constexpr unsigned long locale_scurrency = 0x00000014;   // LOCALE_SCURRENCY
+        const lconv* le = de.lconv_data;
+        const lconv* lc = dc.lconv_data;
+        return res && le != nullptr && lc != nullptr
+               && le->decimal_point != nullptr && le->thousands_sep != nullptr && le->currency_symbol != nullptr
+               && is(le->_W_decimal_point, clocale_nls_item(L"en-US", locale_sdecimal))
+               && is(le->_W_thousands_sep, clocale_nls_item(L"en-US", locale_sthousand))
+               && is(le->_W_currency_symbol, clocale_nls_item(L"en-US", locale_scurrency))
+               // Not "C"'s frac_digits: CHAR_MAX, or 255 where any object in the program was
+               // built with char unsigned (the UCRT's lconv_unsigned_char_initialization).
+               && lc->decimal_point != nullptr && std::string_view(lc->decimal_point) == "."
+               && lc->currency_symbol != nullptr && *lc->currency_symbol == '\0'
+               && is(lc->_W_decimal_point, L".");
+    }();
+    return ok;
+}
+
+// clocale_layout_ok, or io_error: what this backend reads of a locale would be wrong.
+inline void clocale_check_layout()
+{
+    if (!clocale_layout_ok())
+        throw io_error("clocale_wrapper: the UCRT's locale data is not laid out as IOv2 reads it "
+                       "(Wine's ucrtbase.dll, or a UCRT newer than IOv2 knows)");
 }
 
 // The CRT's abbreviated spelling of LC_CTYPE of the locale id, with its code page: the three
