@@ -810,6 +810,59 @@ TEST(StampInputIterator, RollbackFromTheMinimumCountDoesNotOverflow)
     EXPECT_EQ(it.internal().pos, 0);
 }
 
+namespace
+{
+    // A bidirectional iterator over the integers whose step throws once, after steps_left more.
+    template <typename TDiff>
+    struct throwing_step_iter
+    {
+        using value_type      = int;
+        using difference_type = TDiff;
+
+        static inline int steps_left = -1;   // -1: never throws
+        static void step()
+        {
+            if (steps_left >= 0 && steps_left-- == 0)
+                throw std::runtime_error("throwing_step_iter");
+        }
+
+        int pos = 0;
+
+        int operator*() const { return pos; }
+        throwing_step_iter& operator++() { step(); ++pos; return *this; }
+        throwing_step_iter operator++(int) { throwing_step_iter tmp = *this; ++*this; return tmp; }
+        throwing_step_iter& operator--() { step(); --pos; return *this; }
+        throwing_step_iter operator--(int) { throwing_step_iter tmp = *this; --*this; return tmp; }
+        bool operator==(const throwing_step_iter&) const = default;
+    };
+    static_assert(std::bidirectional_iterator<throwing_step_iter<int>>);
+    static_assert(!std::random_access_iterator<throwing_step_iter<int>>);
+}
+
+// The steps of a rollback were taken off the count only once all were made: one throwing left the
+// count as it was, and a second rollback made the steps before it again, past the start.
+TEST(StampInputIterator, ARollbackThatThrewCarriesOn)
+{
+    const auto check = []<typename TDiff>(std::type_identity<TDiff>) {
+        using iter = throwing_step_iter<TDiff>;
+        for (const int net : {10, -10, 300, -300})
+            for (const int before : {0, 4, 9})
+            {
+                IOv2::stamp_input_iterator it(iter{});
+                for (int i = 0; i < net; ++i) ++it;
+                for (int i = 0; i > net; --i) --it;
+
+                iter::steps_left = before;
+                EXPECT_THROW(it.rollback(), std::runtime_error);
+                EXPECT_EQ(it.internal().pos, net > 0 ? net - before : net + before);
+                it.rollback();
+                EXPECT_EQ(it.internal().pos, 0) << net << " steps, " << before << " back before the throw";
+            }
+    };
+    check(std::type_identity<int>{});
+    check(std::type_identity<signed char>{});
+}
+
 TEST(StampInputIterator, IchannelRollbackAndInternal)
 {
     IOv2::mem_device dev("abc");

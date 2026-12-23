@@ -421,6 +421,8 @@
   声明为 `noexcept`，`TMutex()` 抛出（如 `boost::mutex` 资源不足）即终止进程；现在异常传到调用方。libc++ 的
   `std::recursive_mutex` 默认构造没有声明 `noexcept`，因此 macOS 上 `copyable_mutex<std::recursive_mutex>`
   的这三个构造不再是 `noexcept`；流类型的移动、拷贝不受影响。
+- `copyable_mutex<TMutex>` 构造时对 `TMutex` 值初始化。默认构造平凡的 `TMutex`（如只有一个整数成员的
+  自旋锁）此前读到的是内存里原有的内容，可能一开始就像是锁着的。标准库的互斥量不受影响。
 
 ### [2.0.0] - 2026-11-29
 
@@ -1496,6 +1498,9 @@ have no release line of their own.
   not declare `std::recursive_mutex`'s default constructor `noexcept`, so on macOS these three
   of `copyable_mutex<std::recursive_mutex>` no longer are; moving and copying streams is not
   affected.
+- `copyable_mutex<TMutex>` value-initializes its `TMutex` when constructed. One whose default
+  constructor is trivial (a spin lock with a single integer member, say) started with whatever
+  the memory held, and could look locked from the start. The standard mutexes are not affected.
 
 ### [2.0.0] - 2026-11-29
 

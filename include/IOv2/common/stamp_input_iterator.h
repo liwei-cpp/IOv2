@@ -309,33 +309,45 @@ struct stamp_input_iterator<TIter>
      * @lang{ZH}
      * 回滚到初始位置。
      *
-     * 将迭代器移动回创建时的位置。
+     * 将迭代器移动回创建时的位置。底层迭代器不是随机访问的，逐步移动：某一步抛出时停在那里，再调用
+     * 一次可接着移动。
      * @endif
      *
      * @lang{EN}
      * Rollback to the initial position.
      *
-     * Moves the iterator back to the position when it was created.
+     * Moves the iterator back to the position when it was created. An underlying iterator that is
+     * not random access is moved step by step: if a step throws, it stays there, and calling this
+     * again carries on.
      * @endif
      */
     void rollback()
     {
-        // By the C++20 concept this specialization is constrained on: std::advance goes by
-        // iterator_category, which a view iterator returning by value reports as input.
-        // In pieces the difference_type can hold, as the count may be wider (stamp_steps_t).
-        constexpr auto most = static_cast<steps_type>((std::numeric_limits<difference_type>::max)());
-        while (m_pos > 0)
+        // By the C++20 concept this specialization is constrained on, not iterator_category,
+        // which a view iterator returning by value reports as input.
+        if constexpr (std::random_access_iterator<TIter>)
         {
-            const steps_type n = m_pos < most ? m_pos : most;
-            std::ranges::advance(m_internal, static_cast<difference_type>(-n));
-            m_pos -= n;
+            // In pieces the difference_type can hold, as the count may be wider (stamp_steps_t).
+            constexpr auto most = static_cast<steps_type>((std::numeric_limits<difference_type>::max)());
+            while (m_pos > 0)
+            {
+                const steps_type n = m_pos < most ? m_pos : most;
+                m_internal -= static_cast<difference_type>(n);
+                m_pos -= n;
+            }
+            while (m_pos < 0)
+            {
+                // Compared before negating: the type's minimum has no negative it can hold.
+                const steps_type n = m_pos > -most ? -m_pos : most;
+                m_internal += static_cast<difference_type>(n);
+                m_pos += n;
+            }
         }
-        while (m_pos < 0)
+        else
         {
-            // Compared before negating: the type's minimum has no negative it can hold.
-            const steps_type n = m_pos > -most ? -m_pos : most;
-            std::ranges::advance(m_internal, static_cast<difference_type>(n));
-            m_pos += n;
+            // Counted step by step: should one throw, the count is still where the iterator is.
+            for (; m_pos > 0; --m_pos) --m_internal;
+            for (; m_pos < 0; ++m_pos) ++m_internal;
         }
     }
 
