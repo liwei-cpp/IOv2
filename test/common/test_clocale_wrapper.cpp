@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <clocale>
 #include <cstddef>
@@ -644,6 +645,59 @@ TEST(ClocaleWrapperWindows, ACodePageTheCrtConvertsNothingInIsRefused)
     }
     if (refused == 0)
         GTEST_SKIP() << "no such code page here";
+#else
+    GTEST_SKIP() << "the UCRT only";
+#endif
+}
+
+// The layout check reads en-US, and the UCRT asks NLS for its formats without
+// LOCALE_NOUSEROVERRIDE: where en-US is the user's default locale they are the ones the user set
+// in the region settings. Checked against fixed values, a thousands separator or a currency
+// position the user had changed made every named locale refused as laid out wrongly. Each
+// override is set for the current user, a fresh process (the check is asked once per process)
+// builds named locales under it, and the user's value is set back. It changes the user's
+// settings, so it runs on CI's runners alone.
+TEST(ClocaleWrapperWindowsDeathTest, TheLayoutCheckTakesTheUsersOwnEnUsFormats)
+{
+#if IOV2_TEST_WINDOWS
+    std::array<wchar_t, 8> ci{};
+    if (GetEnvironmentVariableW(L"GITHUB_ACTIONS", ci.data(), static_cast<DWORD>(ci.size())) == 0
+        || std::wstring_view(ci.data()) != L"true")
+        GTEST_SKIP() << "changes the user's region settings: on CI only";
+    std::array<wchar_t, LOCALE_NAME_MAX_LENGTH> user{};
+    if (GetUserDefaultLocaleName(user.data(), static_cast<int>(user.size())) == 0
+        || std::wstring_view(user.data()) != L"en-US")
+        GTEST_SKIP() << "the user's default locale is not en-US";
+    const std::pair<LCTYPE, const wchar_t*> overrides[] = {{LOCALE_STHOUSAND, L" "}, {LOCALE_ICURRENCY, L"1"}};
+    for (const auto& [item, value] : overrides)
+    {
+        std::array<wchar_t, 16> old{};
+        ASSERT_GT(GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, item, old.data(), static_cast<int>(old.size())), 0);
+        ASSERT_NE(SetLocaleInfoW(LOCALE_USER_DEFAULT, item, value), FALSE);
+        struct put_back
+        {
+            LCTYPE item;
+            const wchar_t* old;
+            ~put_back() { SetLocaleInfoW(LOCALE_USER_DEFAULT, item, old); }
+        } const guard{item, old.data()};
+        std::array<wchar_t, 16> now{};
+        GetLocaleInfoEx(L"en-US", item, now.data(), static_cast<int>(now.size()));
+        ASSERT_EQ(std::wstring_view(now.data()), value) << "NLS does not give the override for en-US";
+        EXPECT_EXIT(
+            {
+                try
+                {
+                    const clocale_wrapper german("de-DE");
+                    const clocale_wrapper users("");
+                    std::_Exit(users.ctype_name() == "en-US" ? 0 : 2);
+                }
+                catch (...)
+                {
+                    std::_Exit(1);
+                }
+            },
+            testing::ExitedWithCode(0), "");
+    }
 #else
     GTEST_SKIP() << "the UCRT only";
 #endif
