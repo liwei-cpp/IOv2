@@ -451,8 +451,11 @@ class copyable_mutex
 {
 public:
     // Throws what TMutex() throws (libc++'s recursive_mutex, say, when pthread_mutex_init fails).
+    // Value-initialized, as the rebuild after a fork() does it: a TMutex whose default
+    // constructor is trivial would start with whatever the memory held.
     copyable_mutex() noexcept(std::is_nothrow_default_constructible_v<TMutex>)
-        : m_generation(detail::copyable_mutex_fork_state.generation.load(std::memory_order_relaxed))
+        : m_mutex()
+        , m_generation(detail::copyable_mutex_fork_state.generation.load(std::memory_order_relaxed))
     { }
 
     // Copy/move construct a fresh, unlocked mutex; no lock state is carried over.

@@ -9,8 +9,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <shared_mutex>
 #include <stdexcept>
@@ -138,6 +140,38 @@ TEST(CopyableMutex, AThrowingMutexConstructorReachesTheCaller)
     EXPECT_THROW(copyable_mutex<throwing_mutex>{m}, std::runtime_error);
     EXPECT_THROW(copyable_mutex<throwing_mutex>{std::move(m)}, std::runtime_error);
     throwing_mutex::fail = false;
+}
+
+// 默认构造平凡的 TMutex：包装对它值初始化，在用过的内存上构造也从未加锁状态开始。此前是默认
+// 初始化，读到的是内存里原有的内容。
+namespace
+{
+    struct trivial_mutex
+    {
+        int state;
+        void lock() { state = 1; }
+        void unlock() { state = 0; }
+        bool try_lock() { return state == 0 && (state = 1) == 1; }
+    };
+    static_assert(std::is_trivially_default_constructible_v<trivial_mutex>);
+}
+
+TEST(CopyableMutex, ATrivialMutexStartsUnlockedInUsedMemory)
+{
+    using mutex_type = copyable_mutex<trivial_mutex>;
+    alignas(mutex_type) unsigned char memory[sizeof(mutex_type)];
+    const auto starts_unlocked = [&memory](auto&&... args) {
+        std::memset(memory, 0xFF, sizeof(memory));
+        auto* const m = ::new (static_cast<void*>(memory)) mutex_type(std::forward<decltype(args)>(args)...);
+        const bool res = m->try_lock();
+        std::destroy_at(m);
+        return res;
+    };
+
+    mutex_type other;
+    EXPECT_TRUE(starts_unlocked());
+    EXPECT_TRUE(starts_unlocked(std::as_const(other)));
+    EXPECT_TRUE(starts_unlocked(std::move(other)));
 }
 
 // fork 记录平凡析构，退出时不登记析构：退出途中加锁读到的记录仍在生存期内（第十一轮问题 1）。
