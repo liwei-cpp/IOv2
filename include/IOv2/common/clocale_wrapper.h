@@ -12,6 +12,7 @@
  */
 
 #pragma once
+
 #include <IOv2/common/defs.h>
 #include <IOv2/common/platform/clocale_backend.h>
 
@@ -49,7 +50,7 @@ struct clocale_wrapper
      * 却没有任何报告。这是唯一一处本类自己做的判定；名字是否合法仍由 C 库说了算。
      *
      * @param name locale 名；`""` 按 POSIX 规则查环境，Windows 上取用户缺省 locale，不查环境。
-     * @throws io_error `name` 含内嵌 NUL，或 `newlocale` 拒绝该名字。
+     * @throw io_error `name` 含内嵌 NUL，或 `newlocale` 拒绝该名字。
      * @note macOS 有只含 `LC_CTYPE` 类别的 locale，如 `"UTF-8"`，`newlocale(LC_ALL_MASK, …)` 拒绝
      *       它。这样的名字本类也接受：只设 `LC_CTYPE`，其余类别为 `"C"`，与 `LC_CTYPE=UTF-8` 时以 `""`
      *       构造所得相同。于是 `ctype_name()` 报出的这种名字也能交回本类。缺某个类别文件的 locale
@@ -85,9 +86,8 @@ struct clocale_wrapper
      * @note Windows 上只有 CRT 自己的名字那种形状的名字才交给 CRT，其余抛 `io_error`：`""`、`"C"`，
      *       或 `语言[_国家][.代码页]`，也可以只写 `.代码页`；其中代码页为 1–5 位数字（1–65535）或
      *       `ACP`、`OCP`、`utf8`、`utf-8`（ASCII 大小写无关），语言、国家各 1–64 个字符，限 ASCII
-     *       字母数字、空格、
-     *       `-`、`(`、`)`、`&`、撇号与 U+00A0 起的字符。第一个 `,` 起是修饰符，不交给 CRT
-     *       （`"de-DE,x"` 因此按 `"de-DE"` 接受，CRT 自己拒绝它）。复合名字里每个类别的名字同样检查。
+     *       字母数字、空格、`-`、`(`、`)`、`&`、撇号与 U+00A0 起的字符。第一个 `,` 起是修饰符，
+     *       不交给 CRT（`"de-DE,x"` 因此按 `"de-DE"` 接受，CRT 自己拒绝它）。复合名字里每个类别的名字同样检查。
      *       CRT 对某些别的形状不是拒绝而是终止进程，如 `"de-DE."` 后跟 16 个字母，且无效参数处理函数
      *       拦不住。
      * @note macOS 的 `newlocale` 不是线程安全的：两个线程同时载入 locale 可使进程崩溃。本类逐个载入，
@@ -106,7 +106,7 @@ struct clocale_wrapper
      *
      * @param name The locale name; `""` looks at the environment per POSIX, but on Windows takes
      *        the user default locale and does not look at the environment.
-     * @throws io_error `name` contains an embedded NUL, or `newlocale` rejects it.
+     * @throw io_error `name` contains an embedded NUL, or `newlocale` rejects it.
      * @note macOS has locales with an `LC_CTYPE` category alone, such as `"UTF-8"`, which
      *       `newlocale(LC_ALL_MASK, …)` rejects. This class takes such a name as well: it sets
      *       `LC_CTYPE` only and leaves the other categories `"C"`, the same locale `""` builds
@@ -131,11 +131,10 @@ struct clocale_wrapper
      *       categories take, so `".10001"` throws `io_error`. So does an LC_CTYPE of GB18030
      *       (54936) or ISCII (57002 to 57011): the CRT takes those code pages, yet converts not
      *       even `'A'` in them (Windows refuses the flags the UCRT hands its conversion
-     *       functions). An allocation failing inside the
-     *       CRT can set a name partly too, or set it right with a category's data missing; the
-     *       UCRT then sets errno to `ENOMEM`, by which such a call throws `std::bad_alloc`, never
-     *       giving an incomplete locale. One failing inside the Windows NLS functions (not on the
-     *       UCRT's heap) goes untold.
+     *       functions). An allocation failing inside the CRT can set a name partly too, or set it
+     *       right with a category's data missing; the UCRT then sets errno to `ENOMEM`, by which
+     *       such a call throws `std::bad_alloc`, never giving an incomplete locale. One failing
+     *       inside the Windows NLS functions (not on the UCRT's heap) goes untold.
      * @note On Windows a locale is built on the calling thread by `_wcreate_locale`, which
      *       changes no thread's locale and starts no thread, so it can be built under the loader
      *       lock too (in `DllMain`, or a DLL's static initialization and destruction), whatever
@@ -207,16 +206,16 @@ struct clocale_wrapper
     /**
      * @lang{ZH}
      * 复制出一个 locale，名字随之复制。
-     * @throws io_error 复制 locale 失败。
-     * @throws std::bad_alloc 复制名字时内存不足。
+     * @throw io_error 复制 locale 失败。
+     * @throw std::bad_alloc 复制名字时内存不足。
      * @note Windows 上副本与原对象共用同一个建好后不再改变的 locale（计数加一），不切换线程，
      *       也不调用 CRT。
      * @endif
      *
      * @lang{EN}
      * Copies the locale, the name copied along.
-     * @throws io_error Copying the locale fails.
-     * @throws std::bad_alloc Memory runs out copying the name.
+     * @throw io_error Copying the locale fails.
+     * @throw std::bad_alloc Memory runs out copying the name.
      * @note On Windows the copy shares the locale, which never changes once built, counted once
      *       more: no thread is switched, and the CRT is not called.
      * @endif
@@ -302,7 +301,7 @@ struct clocale_wrapper
      *       字符的，报 CRT 的三字母缩写写法（`"Norwegian Bokmål_Norway.850"` 报作 `"NOR_NOR.850"`）。
      *       这几种写法都表示不了的 locale，构造时就抛 `io_error`：报出的名字一定能交回本类。
      * @return 已解析的 locale 名字。
-     * @throws io_error 若本对象处于 moved-from 状态。
+     * @throw io_error 若本对象处于 moved-from 状态。
      * @endif
      *
      * @lang{EN}
@@ -357,7 +356,7 @@ struct clocale_wrapper
      *       spells is refused at construction with `io_error`, so the name reported can always
      *       be handed back.
      * @return The resolved locale name.
-     * @throws io_error If this object is in a moved-from state.
+     * @throw io_error If this object is in a moved-from state.
      * @endif
      */
     [[nodiscard]] std::string ctype_name() const
@@ -400,7 +399,7 @@ struct clocale_wrapper
      *       locale 按 UTF-8 解出 2、3、4 字节的样例字符各一个；拿不准时为 `false`。Windows 上看
      *       构造时保存的 `LC_CTYPE` 代码页是否为 65001。`"C"` locale 在各平台上都不是 UTF-8。
      * @return 编码为 UTF-8 时为 `true`。
-     * @throws io_error 若本对象处于 moved-from 状态。
+     * @throw io_error 若本对象处于 moved-from 状态。
      * @endif
      *
      * @lang{EN}
@@ -416,7 +415,7 @@ struct clocale_wrapper
      *       doubt the answer is `false`. On Windows it is whether the `LC_CTYPE` code page kept
      *       at construction is 65001. The `"C"` locale is not UTF-8 on any platform.
      * @return `true` if the encoding is UTF-8.
-     * @throws io_error If this object is in a moved-from state.
+     * @throw io_error If this object is in a moved-from state.
      * @endif
      */
     [[nodiscard]] bool is_utf8() const
@@ -467,8 +466,8 @@ namespace detail
  * 等待，而标准流的 locale 在程序启动时就构造 `numeric_conf`，那时通常还没有别的线程。
  * 构造抛出后，下次调用重新构造。
  *
- * @throws io_error `"C"` locale 构造失败。
- * @throws std::bad_alloc 内存不足。
+ * @throw io_error `"C"` locale 构造失败。
+ * @throw std::bad_alloc 内存不足。
  * @endif
  *
  * @lang{EN}
@@ -482,8 +481,8 @@ namespace detail
  * `numeric_conf` at program start, when there usually are no other threads yet.
  * If building it throws, the next call builds it anew.
  *
- * @throws io_error The `"C"` locale cannot be built.
- * @throws std::bad_alloc Memory runs out.
+ * @throw io_error The `"C"` locale cannot be built.
+ * @throw std::bad_alloc Memory runs out.
  * @endif
  */
 inline const clocale_wrapper& c_clocale()

@@ -270,6 +270,30 @@ TEST(PrefixTree, VectorConstructor)
     EXPECT_NO_THROW((void)int_tree(empty_strs));
 }
 
+// The strings used to go through a basic_string_view, whose std::char_traits libc++ has for the
+// standard character types only since LLVM 19: a tree of unsigned char did not compile. Older
+// ones have it deprecated, an error under -Werror wherever such a tree is named.
+TEST(PrefixTree, VectorConstructorTakesACharacterTypeWithoutCharTraits)
+{
+#if !defined(_LIBCPP_VERSION) || _LIBCPP_VERSION >= 190000
+    const unsigned char ab[] = {'a', 'b', 0};
+    const unsigned char high[] = {0xC3, 0xA9, 0};
+    const unsigned char empty[] = {0};
+    const prefix_tree<unsigned char, int> tree(std::vector<const unsigned char*>{ab, high, empty});
+
+    const auto value_of = [&tree](const std::vector<unsigned char>& input) {
+        prefix_tree<unsigned char, int>::match_out_type out{};
+        (void)tree.max_match(input.begin(), input.end(), out);
+        return out.value_or(-1);
+    };
+    EXPECT_EQ(value_of({'a', 'b', 'c'}), 0);
+    EXPECT_EQ(value_of({0xC3, 0xA9}), 1);
+    EXPECT_EQ(value_of({'a'}), 2);
+#else
+    GTEST_SKIP() << "this libc++ deprecates the char_traits the class names";
+#endif
+}
+
 TEST(PrefixTree, RootValue)
 {
     prefix_tree<char, int> tree;

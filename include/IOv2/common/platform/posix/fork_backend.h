@@ -20,15 +20,16 @@
 
 #include <IOv2/common/iov2_export.h>
 
-#include <array>
 #include <atomic>
-#include <cstddef>
 
 #include <pthread.h>
 #include <sched.h>
 #include <unistd.h>
 
 #if defined(__linux__)
+#include <array>
+#include <cstddef>
+
 #include <sys/mman.h>
 
 #if !defined(MADV_WIPEONFORK)

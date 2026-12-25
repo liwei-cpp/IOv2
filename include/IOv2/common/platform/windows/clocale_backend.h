@@ -10,10 +10,10 @@
  * 并保存下来。构造在调用线程上用 `_wcreate_locale` 完成：它不改任何线程的 locale，也不起线程，
  * 持有加载器锁时同样可用。构造所需的信息（各类别的 NLS 名、代码页、读回的名字）从 `_locale_t`
  * 指向的 UCRT 内部结构 `__crt_locale_data` 读出（`clocale_ucrt_data`）。这个结构没有公开，但从
- * Windows SDK 10.0.10240 到 10.0.26100，UCRT 源码里的布局都一样；每个进程第一次构造时核对一次
- * （`clocale_check_layout`），不符就抛 `io_error`。核对 en-US 的格式时比的是 NLS 当场给的值：en-US
- * 是用户缺省 locale 时，UCRT 拿到的是用户在区域设置里改过的格式，代码页也随系统设置而变。
- * Wine 自带的 `ucrtbase.dll` 布局不同，会被拒绝；
+ * Windows SDK 10.0.10240 到 10.0.26100，UCRT 源码里的布局都一样；每个模块第一次读它之前核对一次
+ * （`clocale_check_layout`），不符就抛 `io_error`。构造 `"C"` 不读它，也就不核对。核对 en-US 的格式时
+ * 比的是 NLS 当场给的值：en-US 是用户缺省 locale 时，UCRT 拿到的是用户在区域设置里改过的格式，
+ * 代码页也随系统设置而变。Wine 自带的 `ucrtbase.dll` 布局不同，会被拒绝；
  * 静态链接 UCRT（`/MT`）的程序在 Wine 下跑的是 UCRT 自己的代码，不受影响。对象建好后不再改变，
  * 复制只是共享它、计数加一。本后端不切换任何线程的 locale：facet 后端把 `_locale_t` 交给 UCRT 的
  * `_l` 函数，或读它的内部数据，或按名字调 NLS。
@@ -73,11 +73,11 @@
  * be built under the loader lock too. What building it needs (each category's NLS name, the
  * code pages, the names read back) is read from the UCRT's internal `__crt_locale_data` that the
  * `_locale_t` points to (`clocale_ucrt_data`): undocumented, but laid out the same in the UCRT
- * sources of every Windows SDK from 10.0.10240 to 10.0.26100, and checked once per process, at
- * the first construction (`clocale_check_layout`), which throws `io_error` if it does not match.
- * en-US's formats are checked against what NLS gives at the same moment: where en-US is the
- * user's default locale, the UCRT gets the formats the user set in the region settings, and its
- * code page follows the system's settings.
+ * sources of every Windows SDK from 10.0.10240 to 10.0.26100, and checked once per module,
+ * before it is first read (`clocale_check_layout`), which throws `io_error` if it does not match.
+ * Building `"C"` does not read it, and does not check it. en-US's formats are checked against
+ * what NLS gives at the same moment: where en-US is the user's default locale, the UCRT gets the
+ * formats the user set in the region settings, and its code page follows the system's settings.
  * Wine's own `ucrtbase.dll` lays it out otherwise and is refused; a program linking the UCRT
  * statically (`/MT`) runs the UCRT's own code under Wine and is not. A locale never changes once
  * built, and a copy shares it, counted once more. This backend switches no thread's locale: the
@@ -271,7 +271,7 @@ using windows_clocale_ptr = std::unique_ptr<windows_clocale, windows_clocale_del
 
 // The UCRT's __crt_locale_data, which a _locale_t's locinfo points to: undocumented, laid out the
 // same in every Windows SDK's UCRT sources from 10.0.10240 (2015) to 10.0.26100
-// (corecrt_internal.h), and checked once per process (clocale_check_layout). Only read, by
+// (corecrt_internal.h), and checked once per module (clocale_check_layout). Only read, by
 // copy. Wine's own ucrtbase.dll lays it out otherwise, which the check refuses; a program
 // linking the UCRT statically (/MT) runs the UCRT's own code under Wine as well.
 struct clocale_ucrt_category
@@ -374,13 +374,6 @@ inline void clocale_forget_parsed()
 {
     if (!clocale_crt_create(LC_COLLATE, L"en-US"))
         throw std::bad_alloc();   // not seen: every Windows has "en-US"
-}
-
-// The lconv a thread whose locale is loc's reads from localeconv(): loc's own, which lives and
-// stays the same as long as loc does.
-inline const lconv& clocale_lconv(clocale_handle loc) noexcept
-{
-    return *clocale_data_of(loc->loc).lconv_data;
 }
 
 // Whether name is a composite one ("LC_COLLATE=...;LC_CTYPE=..."), as asked for or as the CRT
@@ -665,8 +658,9 @@ inline std::wstring clocale_nls_item(const wchar_t* nls, unsigned long item)
 // values are what NLS gives at the same moment, not fixed ones: the UCRT asks NLS without
 // LOCALE_NOUSEROVERRIDE, so where en-US is the user's default locale they are the formats the
 // user set (a space for the thousands separator, say), and its code page follows the system's
-// (65001 under the "Beta: Use Unicode UTF-8" setting). Asked once per process; std::bad_alloc,
-// asked again next time, if the CRT fails to allocate.
+// (65001 under the "Beta: Use Unicode UTF-8" setting). Asked once per module (an EXE or a DLL,
+// each with its own copy of the answer); std::bad_alloc, asked again next time, if the CRT fails
+// to allocate.
 inline bool clocale_layout_ok()
 {
     static const bool ok = [] {
@@ -721,6 +715,15 @@ inline void clocale_check_layout()
     if (!clocale_layout_ok())
         throw io_error("clocale_wrapper: the UCRT's locale data is not laid out as IOv2 reads it "
                        "(Wine's ucrtbase.dll, or a UCRT newer than IOv2 knows)");
+}
+
+// The lconv a thread whose locale is loc's reads from localeconv(): loc's own, which lives and
+// stays the same as long as loc does. Checks the layout first, as clocale_create_c does not:
+// io_error if it does not match, std::bad_alloc if the CRT fails to allocate.
+inline const lconv& clocale_lconv(clocale_handle loc)
+{
+    clocale_check_layout();
+    return *clocale_data_of(loc->loc).lconv_data;
 }
 
 // The CRT's abbreviated spelling of LC_CTYPE of the locale id, with its code page: the three

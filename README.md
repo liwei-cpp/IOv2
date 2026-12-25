@@ -140,7 +140,7 @@ cmake --build build/pkg-shared
 cmake --install build/pkg-shared
 ```
 
-以 `IOV2_BUILD_SHARED=ON` 安装时会自动打开**已安装那份**头文件里的发行模式开关，因此**消费方无需手动传 `-DIOV2_SHARED`**——模式信息随头文件一起交付。卸载用 `cmake --build <构建目录> --target uninstall`：删除该构建目录上次安装的文件，以及因此变空的 IOv2 目录，前缀下其它内容不受影响。
+以 `IOV2_BUILD_SHARED=ON` 安装时会自动打开**已安装那份**头文件里的发布模式开关，因此**消费方无需手动传 `-DIOV2_SHARED`**——模式信息随头文件一起交付。卸载用 `cmake --build <构建目录> --target uninstall`：删除该构建目录上次安装的文件，以及因此变空的 IOv2 目录，前缀下其它内容不受影响。
 
 - **安装前缀在配置时给定**：`.pc` 文件在配置时写入前缀，请用 `-DCMAKE_INSTALL_PREFIX`，不要用 `cmake --install --prefix` 改到别处。
 - **库目录随系统惯例**：`<libdir>` 由 GNUInstallDirs 决定（如 `lib`、`lib64`），需要固定时传 `-DCMAKE_INSTALL_LIBDIR=lib`。

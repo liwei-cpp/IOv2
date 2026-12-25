@@ -9,30 +9,32 @@
  * @endif
  * @lang{EN}
  * Linkage/visibility macro `IOV2_API` for singleton symbols. Selects between the
- * two release modes: header-only (the default) and a separately-compiled shared
- * library (DSO/DLL).
+ * two distribution modes: header-only (the default) and a separately-compiled
+ * shared library (DSO/DLL).
  * @endif
  */
 
 #pragma once
 
-// ─── 发行模式开关 / Distribution-mode switch ─────────────────────────────────
+// ─── 发布模式开关 / Distribution-mode switch ─────────────────────────────────
 // @lang{ZH}
-//  header-only 发行（默认）：保持下面这行注释。
-//  共享库发行：安装步骤会把它解开注释（根目录 CMake 工程以 IOV2_BUILD_SHARED=ON
+//  header-only 模式（默认）：保持下面这行注释。
+//  共享库模式：安装步骤会把它解开注释（根目录 CMake 工程以 IOV2_BUILD_SHARED=ON
 //  配置时，安装的是解开这行的副本）。这样消费者只要
 //  #include 就自动进入 shared 模式，无需在命令行上自己加 -DIOV2_SHARED，
 //  从根上消除“漏宏 → 静默双实例”。构建 .so 时 iov2_objects.cpp 仍
 //  自行 #define IOV2_SHARED/IOV2_EXPORTS；下面的 #ifndef 守卫保证两边不冲突。
+// @endif
 // @lang{EN}
-//  Header-only distribution (default): keep the line below commented out.
-//  Shared-library distribution: the install step uncomments it (the root CMake
-//  project configured with IOV2_BUILD_SHARED=ON installs a copy with this line
-//  enabled). Consumers
-//  then get shared mode just by #include -- no need to pass -DIOV2_SHARED, which
-//  removes the "forgot the macro -> silent duplicate instance" footgun. When
-//  building the .so, iov2_objects.cpp still defines IOV2_SHARED/IOV2_EXPORTS
-//  itself; the #ifndef guard below keeps the two from clashing.
+//  Header-only mode (default): keep the line below commented out.
+//  Shared-library mode: the install step uncomments it (the root CMake project
+//  configured with IOV2_BUILD_SHARED=ON installs a copy with this line enabled).
+//  Consumers then get shared mode just by #include -- no need to pass
+//  -DIOV2_SHARED, which removes the "forgot the macro -> silent duplicate
+//  instance" footgun. When building the .so, iov2_objects.cpp still defines
+//  IOV2_SHARED/IOV2_EXPORTS itself; the #ifndef guard below keeps the two from
+//  clashing.
+// @endif
 #ifndef IOV2_SHARED
 // #define IOV2_SHARED 1
 #endif
@@ -255,7 +257,7 @@ struct module_pin
 };
 
 inline module_pin s_module_pin;
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(__unix__) || defined(__unix) || defined(__APPLE__)
 IOV2_API void pin_module_of(const void* addr) noexcept;   // defined in iov2_objects.cpp
 
 struct __attribute__((visibility("hidden"))) module_pin
