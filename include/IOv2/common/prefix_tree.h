@@ -337,6 +337,9 @@ public:
      * @note 抛异常时输入停在哪里：读的途中（`*b`、`++b`）抛出，已读的字符不退回，输入停在
      *       抛出点；后退途中 `--b` 抛出（如 `stamp_input_iterator<ichannel_iterator>` 压回时
      *       内存耗尽），最后读的几个字符已退回，更早读的随 `b` 一起丢弃：输入从已读部分中间接着读。
+     * @note 随机访问迭代器一次退回多读的字符，其 `difference_type` 须能表示这个步数；能表示树中最长键的
+     *       长度就够了。更窄的不支持（如差值为 `signed char`、要退 128 步以上），返回的位置会是错的。
+     *       标准库迭代器的差值都足够宽。
      * @endif
      *
      * @lang{EN}
@@ -360,6 +363,11 @@ public:
      *       throws while stepping back (say, `stamp_input_iterator<ichannel_iterator>` running
      *       out of memory putting a character back), the last characters read are back and the
      *       earlier ones are dropped with `b`: the input resumes partway into what was read.
+     * @note A random access iterator goes back over the characters read past the match in one
+     *       step, a distance its `difference_type` has to hold; one that holds the length of the
+     *       tree's longest key does. A narrower one is not supported (`signed char` and 128 steps
+     *       or more, say): the position returned is wrong. Those of the standard library's
+     *       iterators are all wide enough.
      * @endif
      */
     template <steppable_back TIter, std::sentinel_for<TIter> TSent>

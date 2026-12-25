@@ -375,6 +375,10 @@ namespace IOv2
  *          行为——与 `std::mutex` 跨 fork 相同（glibc 上子进程已不是持有者，再加锁会永久阻塞）。
  *          本类在这里只保证再加锁不阻塞；glibc + libstdc++ 上多出的解锁被忽略，libc++ 开着断言
  *          时可能 abort。
+ *
+ * @warning **musl 上不支持在比 IOv2 更早登记的 `pthread_atfork` 子进程回调里再 `fork()`**：musl 的
+ *          内层 fork 会打乱外层回调的次序，外层的子进程此后不再重建锁，加一把 fork 时被别的线程持有的
+ *          锁会永久阻塞。glibc 不受影响。
  * @endif
  *
  * @lang{EN}
@@ -446,6 +450,11 @@ namespace IOv2
  *          relock blocks forever). This class only guarantees that relocking does not block;
  *          on glibc + libstdc++ the extra unlocks are ignored, and libc++ with assertions on
  *          may abort.
+ *
+ * @warning **On musl, calling `fork()` again in a `pthread_atfork` child handler registered
+ *          before IOv2's is not supported**: musl's inner fork upsets the order the outer one
+ *          runs its handlers in, and the outer child rebuilds no lock from then on, so taking one
+ *          another thread held at the fork blocks forever. glibc is not affected.
  * @endif
  */
 template <typename TMutex = std::mutex>

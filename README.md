@@ -231,6 +231,7 @@ IOv2 的类型自移动赋值（`x = std::move(x)`）后状态不变。标准对
 例外：
 
 - **只有公开数据成员的结构体**（如 `era_entry`、`zone_ref`、`code_cvt_access`、`setfill_t`，以及类似的参数、结果包装）与 `std::pair` 一样逐个成员移动，成员是标准库容器时，自移动的结果随标准库而定。
+- **`stamp_input_iterator` 包装单趟、但能后退的迭代器时**（该迭代器有 `operator--`，又不是双向迭代器），同样逐个成员移动，自移动的结果由被包装的迭代器决定。
 - **`detail` 命名空间内的类型**不作承诺。
 
 ### 开发环境与测试
@@ -499,6 +500,7 @@ A self-move-assignment (`x = std::move(x)`) leaves an IOv2 object unchanged. The
 Exceptions:
 
 - **Structs whose data members are all public** (such as `era_entry`, `zone_ref`, `code_cvt_access`, `setfill_t`, and similar argument and result wrappers) move member by member, as `std::pair` does; where a member is a standard library container, a self-move gives whatever the standard library gives.
+- **`stamp_input_iterator` over a single-pass iterator that can step back** (one with `operator--` that is not bidirectional) moves member by member too; a self-move gives whatever the wrapped iterator gives.
 - **Types in the `detail` namespace** carry no promise.
 
 ### Development Environment & Tests

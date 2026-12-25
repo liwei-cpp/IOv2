@@ -310,16 +310,20 @@ struct stamp_input_iterator<TIter>
      * @lang{ZH}
      * 回滚到初始位置。
      *
-     * 将迭代器移动回创建时的位置。底层迭代器不是随机访问的，逐步移动：某一步抛出时停在那里，再调用
-     * 一次可接着移动。
+     * 将迭代器移动回创建时的位置。底层迭代器不是随机访问的，逐步移动：某一步抛出时停在那里。底层迭代器的
+     * `--`（或 `++`）抛出时若没有移动，再调用一次可接着移动；若已经移动（如 `std::views::filter` 的
+     * 迭代器，谓词抛出时已经退了一步），记下的步数与位置就对不上了，再调用会越过起点，此后不得再回滚。
      * @endif
      *
      * @lang{EN}
      * Rollback to the initial position.
      *
      * Moves the iterator back to the position when it was created. An underlying iterator that is
-     * not random access is moved step by step: if a step throws, it stays there, and calling this
-     * again carries on.
+     * not random access is moved step by step: if a step throws, it stays there. Calling this again
+     * carries on if the underlying `--` (or `++`) that threw had not moved. If it had (the iterator
+     * of `std::views::filter` has already stepped back when its predicate throws), the count no
+     * longer matches the position, another call would go past the start, and this must not be
+     * called again.
      * @endif
      */
     void rollback()
@@ -346,7 +350,8 @@ struct stamp_input_iterator<TIter>
         }
         else
         {
-            // Counted step by step: should one throw, the count is still where the iterator is.
+            // Counted step by step: should one throw without having moved, the count is still where
+            // the iterator is.
             for (; m_pos > 0; --m_pos) --m_internal;
             for (; m_pos < 0; ++m_pos) ++m_internal;
         }
@@ -384,6 +389,9 @@ private:
  * 回滚连退的步数等于净前进的步数，所以底层迭代器的 `--` 须能连续调用，一路退回到包装之后读过的
  * 任意位置（即 `steppable_back` 的语义要求）；只保证退一步的迭代器不满足。
  *
+ * 移动赋值逐个成员移动，不判断自赋值：自移动赋值后的状态由底层迭代器决定。底层迭代器自移动后会丢掉
+ * 内容的（如把读过的字符存在自己的 `std::vector` 里），本特化不支持自移动赋值，之后解引用或回滚会越界。
+ *
  * @tparam TIter 底层迭代器类型
  * @endif
  *
@@ -400,6 +408,11 @@ private:
  * callable again and again, back to any position read since the wrapping (the semantic
  * requirement of `steppable_back`); an iterator that guarantees a single step back does not
  * qualify.
+ *
+ * Move assignment moves member by member, without checking for self-assignment: what a self-move
+ * leaves is up to the underlying iterator. Over one that a self-move empties (one keeping the
+ * characters read in a `std::vector` of its own, say), self-move-assignment is not supported:
+ * dereferencing or rolling back afterwards goes out of bounds.
  *
  * @tparam TIter The underlying iterator type
  * @endif
