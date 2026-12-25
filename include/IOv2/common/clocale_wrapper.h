@@ -306,7 +306,8 @@ struct clocale_wrapper
      *       `setlocale(LC_ALL, "")` 相同。locale 自己的代码页与系统的不同时（英文系统上的 `ru-RU`、
      *       `ja-JP`，或没有 ANSI 代码页的 `hi-IN`），上面几种写法往往都表示不了它，名字便只写代码页，如
      *       `".1252"`：当前用户的缺省 locale 加这个代码页。编码由名字本身决定，locale 则随用户设置而变：
-     *       改了区域设置，或拿到另一台机器上，它就是另一个 locale。
+     *       改了区域设置，或拿到另一台机器上，它就是另一个 locale。以 `".850"` 这样只写代码页的名字
+     *       构造，或在复合名字里以它给 `LC_CTYPE` 时，报出的名字也可能只写代码页，同样随用户设置而变。
      * @return 已解析的 locale 名字。
      * @throw io_error 若本对象处于 moved-from 状态。
      * @endif
@@ -368,7 +369,9 @@ struct clocale_wrapper
      *       spellings above mostly cannot give it, and the name is the code page alone, `".1252"`
      *       say: the current user's default locale in that code page. The encoding is in the name;
      *       the locale follows the user's settings, and is another one once the region is changed
-     *       or on another machine.
+     *       or on another machine. A wrapper built from a code page alone (`".850"`), or from a
+     *       composite name giving `LC_CTYPE` one, may report the code page alone too, and that
+     *       name follows the user's settings the same way.
      * @return The resolved locale name.
      * @throw io_error If this object is in a moved-from state.
      * @endif

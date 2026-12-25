@@ -10,8 +10,8 @@
  * 并保存下来。构造在调用线程上用 `_wcreate_locale` 完成：它不改任何线程的 locale，也不起线程，
  * 持有加载器锁时同样可用。构造所需的信息（各类别的 NLS 名、代码页、读回的名字）从 `_locale_t`
  * 指向的 UCRT 内部结构 `__crt_locale_data` 读出（`clocale_ucrt_data`）。这个结构没有公开，但从
- * Windows SDK 10.0.10240 到 10.0.26100，UCRT 源码里的布局都一样；每个模块第一次读它之前核对一次
- * （`clocale_check_layout`），不符就抛 `io_error`。构造 `"C"` 不读它，也就不核对。核对 en-US 的格式时
+ * Windows SDK 10.0.10240 到 10.0.26100，UCRT 源码里的布局都一样；读它之前先核对，每个模块核对到相符
+ * 为止（`clocale_check_layout`），不符就抛 `io_error`。构造 `"C"` 不读它，也就不核对。核对 en-US 的格式时
  * 比的是 NLS 当场给的值：en-US 是用户缺省 locale 时，UCRT 拿到的是用户在区域设置里改过的格式，
  * 代码页也随系统设置而变。Wine 自带的 `ucrtbase.dll` 布局不同，会被拒绝；
  * 静态链接 UCRT（`/MT`）的程序在 Wine 下跑的是 UCRT 自己的代码，不受影响。对象建好后不再改变，
@@ -25,10 +25,10 @@
  * `Ewe_Togo.utf8`，重新解析得英文数据）。所以 `clocale_settle` 先让 CRT 解析一个别的名字冲掉这份
  * 记忆（`clocale_forget_parsed`，同样只是 `_wcreate_locale`），再用 `_wcreate_locale` 解析候选名，
  * 看是否得到同一个 `LC_CTYPE`（`clocale_identity`：各类别的 NLS 名与代码页），依次试 CRT 的读回名、
- * 调用方的名字、BCP-47 写法（`clocale_bcp47_name`）与三字母缩写写法，以 `""` 构造时最后再试只写
- * 代码页的写法（`.1252`，即用户缺省 locale 加这个代码页），都不行就拒绝构造。解析调用方的名字之前也
- * 先冲掉，同一个名字在哪个线程里构造都得到同一个 locale。冲掉的是调用线程的这份记忆，与调用方自己调
- * `_wcreate_locale` 或 `setlocale` 时一样。
+ * 调用方的名字、BCP-47 写法（`clocale_bcp47_name`）与三字母缩写写法，最后再试复合名字里给 `LC_CTYPE`
+ * 的名字，以 `""` 构造时则试只写代码页的写法（`.1252`，即用户缺省 locale 加这个代码页），都不行就拒绝
+ * 构造。解析调用方的名字之前也先冲掉，同一个名字在哪个线程里构造都得到同一个 locale。冲掉的是调用线程
+ * 的这份记忆，与调用方自己调 `_wcreate_locale` 或 `setlocale` 时一样。
  *
  * CRT 内部分配失败由 errno 判别：UCRT 每次分配失败都把 errno 设成 `ENOMEM`，事后不清掉。这样的
  * 一次 `_wcreate_locale` 可能返回空指针，可能只设上部分类别，也可能各类别都设上了、读回名一切正常
@@ -73,8 +73,8 @@
  * be built under the loader lock too. What building it needs (each category's NLS name, the
  * code pages, the names read back) is read from the UCRT's internal `__crt_locale_data` that the
  * `_locale_t` points to (`clocale_ucrt_data`): undocumented, but laid out the same in the UCRT
- * sources of every Windows SDK from 10.0.10240 to 10.0.26100, and checked once per module,
- * before it is first read (`clocale_check_layout`), which throws `io_error` if it does not match.
+ * sources of every Windows SDK from 10.0.10240 to 10.0.26100, and checked before it is read,
+ * until it has matched once in the module (`clocale_check_layout`); `io_error` if it does not.
  * Building `"C"` does not read it, and does not check it. en-US's formats are checked against
  * what NLS gives at the same moment: where en-US is the user's default locale, the UCRT gets the
  * formats the user set in the region settings, and its code page follows the system's settings.
@@ -94,11 +94,12 @@
  * (`clocale_forget_parsed`, a `_wcreate_locale` as well), then parses a candidate with
  * `_wcreate_locale` and checks that the `LC_CTYPE` is the same (`clocale_identity`: each
  * category's NLS name and code page), trying the CRT's name, the caller's, a BCP-47 spelling
- * (`clocale_bcp47_name`) and the three-letter abbreviated one in turn, then, for a locale built
- * from `""`, the code page alone (`.1252`, the user's default locale in it), and the locale is
- * refused if none does. The caller's name, too, is parsed after the CRT is made to forget, so
- * that a name builds the same locale in every thread. What is forgotten is the calling thread's
- * memory, as when the caller calls `_wcreate_locale` or `setlocale` itself.
+ * (`clocale_bcp47_name`) and the three-letter abbreviated one in turn, then the name a composite
+ * name gives `LC_CTYPE` or, for a locale built from `""`, the code page alone (`.1252`, the
+ * user's default locale in it), and the locale is refused if none does. The caller's name, too,
+ * is parsed after the CRT is made to forget, so that a name builds the same locale in every
+ * thread. What is forgotten is the calling thread's memory, as when the caller calls
+ * `_wcreate_locale` or `setlocale` itself.
  *
  * An allocation failing inside the CRT is told by errno: the UCRT sets it to `ENOMEM` whenever
  * one fails, and does not clear it afterwards. Such a `_wcreate_locale` may have returned null,
@@ -271,9 +272,10 @@ using windows_clocale_ptr = std::unique_ptr<windows_clocale, windows_clocale_del
 
 // The UCRT's __crt_locale_data, which a _locale_t's locinfo points to: undocumented, laid out the
 // same in every Windows SDK's UCRT sources from 10.0.10240 (2015) to 10.0.26100
-// (corecrt_internal.h), and checked once per module (clocale_check_layout). Only read, by
-// copy. Wine's own ucrtbase.dll lays it out otherwise, which the check refuses; a program
-// linking the UCRT statically (/MT) runs the UCRT's own code under Wine as well.
+// (corecrt_internal.h), and checked until it has matched once in the module
+// (clocale_check_layout). Only read, by copy. Wine's own ucrtbase.dll lays it out otherwise,
+// which the check refuses; a program linking the UCRT statically (/MT) runs the UCRT's own code
+// under Wine as well.
 struct clocale_ucrt_category
 {
     char*    locale;
@@ -995,7 +997,8 @@ inline std::string clocale_native_name(int /*category*/)
         return "C";
     const clocale_ucrt_data data = clocale_data_of(loc.get());
     const clocale_identity id = clocale_identity_of(data);
-    const std::string res = clocale_pick_ctype_name(clocale_ctype_spellings_of(id, clocale_read_back_of(data)), {}, {}, id);
+    const std::string res =
+        clocale_pick_ctype_name(clocale_ctype_spellings_of(id, clocale_read_back_of(data)), {}, {}, id);
     return res.empty() ? "C" : res;
 }
 }

@@ -210,8 +210,9 @@
   线程拷贝、`clocale_user` 都抛 `io_error`，`ctype_name()` 报出的名字交回构造也抛；`"ZZZ_TGO"`（埃维语、多哥）读回
   `"Ewe_Togo.utf8"`，换个线程会解析成英文数据的另一个 locale，拷贝与 `clocale_user` 便悄悄切到它。用户缺省 locale
   为 en-SH 时以 `""` 构造同样如此。现在构造时先让 CRT 忘掉、再交回候选名，确认得到同一个 locale（各类别的 NLS 名
-  与代码页），依次试 CRT 的读回名、构造时给的名字、BCP-47 写法（`"en-SH"`、`"asa.utf8"`），以 `""` 构造时最后再试只写
-  代码页的写法（英文系统上用户缺省 locale 为 ru-RU 时是 `".1252"`，即当前用户的缺省 locale 加这个代码页），都不行时抛 `io_error`；
+  与代码页），依次试 CRT 的读回名、构造时给的名字、BCP-47 写法（`"en-SH"`、`"asa.utf8"`）、复合名字里给 `LC_CTYPE` 的
+  名字（如 `".850"`），以 `""` 构造时最后再试只写代码页的写法（英文系统上用户缺省 locale 为 ru-RU 时是 `".1252"`，即当前
+  用户的缺省 locale 加这个代码页），都不行时抛 `io_error`；
   `ctype_name()` 同样挑选，并且只挑本类构造接受的形状（Wine 上 `"ZZZ_MMR"` 读回的 `"_Myanmar (Burma).936"` 不再
   报出）。原在 per-thread 模式、locale 是这种名字的线程，构造任何 wrapper 都抛 `std::bad_alloc` 且线程已被改掉，
   `clocale_user` 结束后线程停在它切换到的 locale。现在调用线程已在 per-thread 模式时，先在临时起的线程上确认它
@@ -580,7 +581,7 @@
   `char32_t` 的 facet 配置，构造它是编译期错误，错误信息会说明这一点。初始 locale（`locale` 的缺省
   构造、`initial_locale_name`）仍依次看 `LC_ALL`、`LC_<类别>`、`LANG`；三者都未设置时取本地环境的
   缺省 locale，即没有这些变量时 `setlocale(类别, "")` 的结果：glibc 与 macOS 上照旧是 `"C"`，Windows
-  上是用户缺省 locale 加 ANSI 代码页（如 `"Chinese (Simplified)_China.936"`），与 MSVC STL 的
+  上是用户缺省 locale 加系统的 ANSI 代码页（如 `"Chinese (Simplified)_China.936"`），与 MSVC STL 的
   `std::locale("")` 相同。UCRT 本身不读这些环境变量，IOv2 先看它们，与 messages 选语言的顺序一致。
   变量所指的名字无法实例化时仍回退为 `"C"`。
 - **io 层可在 Windows 与 macOS 上构建、运行**：流、通道、操纵符、各插入/提取运算符，以及 `cout`、
@@ -593,7 +594,7 @@
   Unicode 码位。Windows 上的标准流：
   - 沿用 CRT 对 fd 0/1/2 的翻译模式，本库不调 `_setmode`：缺省的文本模式下读时 `\r\n` 变成
     `\n`、0x1A 当作文件结束，写时 `\n` 变成 `\r\n`，与 C stdio、MSVC STL 一致。
-  - 宽字符流按初始 `LC_CTYPE` 编码（没有设置 locale 环境变量时是用户 locale 的 ANSI 代码页），
+  - 宽字符流按初始 `LC_CTYPE` 编码（没有设置 locale 环境变量时是系统的 ANSI 代码页），
     控制台按自己的代码页（缺省为 OEM 代码页）显示；两者不同时非 ASCII 字符在控制台上显示错，
     重定向时不受影响。见 `objects.h`。
   - 同步模式下偷看、压回的字符无法交还给 C stdio（UCRT 的 stdin 不接受退回），留在流自己的缓冲
@@ -1183,9 +1184,10 @@ have no release line of their own.
   that one without a word. A wrapper built from `""` with en-SH as the user's default was the
   same. Construction now makes the CRT forget before handing a candidate back, and checks that
   the locale is the same (each category's NLS name and code page), trying the CRT's name, the
-  name given and a BCP-47 spelling (`"en-SH"`, `"asa.utf8"`) in turn, and for `""` last the code
-  page alone (`".1252"` with ru-RU as the user's default on an English system: the current user's
-  default locale in that code page); if none does, it throws `io_error`. `ctype_name()` is
+  name given, a BCP-47 spelling (`"en-SH"`, `"asa.utf8"`) and the name a composite name gives
+  `LC_CTYPE` (`".850"`, say) in turn, and for `""` last the code page alone (`".1252"` with ru-RU
+  as the user's default on an English system: the current user's default locale in that code
+  page); if none does, it throws `io_error`. `ctype_name()` is
   picked the same way, of the shapes this class takes only (on Wine, `"ZZZ_MMR"`'s
   `"_Myanmar (Burma).936"` is no longer reported). A thread in per-thread
   mode in such a locale got `std::bad_alloc` from building any wrapper, its locale changed all
@@ -1726,7 +1728,7 @@ with 1.x; go through them when upgrading.
   `locale`, `initial_locale_name`) still read `LC_ALL`, `LC_<category>` and `LANG` in that
   order; where none is set they take the native environment's default, what
   `setlocale(category, "")` gives without those variables: `"C"` on glibc and macOS as before,
-  and on Windows the user's default locale with the ANSI code page
+  and on Windows the user's default locale with the system's ANSI code page
   (`"Chinese (Simplified)_China.936"`, say), as the MSVC STL's `std::locale("")` does. The UCRT
   itself reads none of these variables; IOv2 reads them first, in the order messages picks its
   language in. A name a variable gives that cannot be instantiated still falls back to `"C"`.
@@ -1745,10 +1747,10 @@ with 1.x; go through them when upgrading.
   - They keep the CRT's translation mode of fds 0/1/2; this library does not call `_setmode`.
     In the default text mode a read turns `\r\n` into `\n` and takes 0x1A as end of file, and
     a write turns `\n` into `\r\n`, as C stdio and the MSVC STL do.
-  - The wide streams encode by the initial `LC_CTYPE` (with no locale variable set, the ANSI
-    code page of the user's locale) while a console shows bytes in its own code page (the OEM
-    code page by default); where the two differ, characters beyond ASCII show wrongly on the
-    console, and redirected output is unaffected. See `objects.h`.
+  - The wide streams encode by the initial `LC_CTYPE` (with no locale variable set, the system's
+    ANSI code page) while a console shows bytes in its own code page (the OEM code page by
+    default); where the two differ, characters beyond ASCII show wrongly on the console, and
+    redirected output is unaffected. See `objects.h`.
   - Synchronized, what a stream peeked at or had put back cannot go back to C stdio (the
     UCRT's stdin takes no pushback). It stays in the stream's own buffer: out of C stdio's
     sight, read next by the stream, no byte lost.

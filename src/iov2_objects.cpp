@@ -172,7 +172,7 @@ IOV2_API constinit std::atomic<std::size_t> ios_base<void>::s_top{0};
  * 不构成泄漏;退出阶段仍在其它线程中使用这些流也不会成为释放后使用。
  *
  * @warning 消费者模块被钉住,libiov2.so 随之驻留:共享模式下每个包含 `common/iov2_export.h`
- * 的模块(流、locale、facet 的头文件都会间接包含)在载入时经 `pin_module_of` 把自己标记为不可
+ * 的模块(流、locale、facet 的头文件几乎都会间接包含)在载入时经 `pin_module_of` 把自己标记为不可
  * 卸载,对它 `dlclose` 只减引用计数(Windows 上 `FreeLibrary` 不会卸载它);它对 libiov2.so 的依赖
  * 也就一直存在,libiov2.so 不会在仍有引用存活时被 unmap。只包含其余头文件(`device/`、`cvt/` 等)的
  * 模块不被钉住,libiov2.so 却登记了 fork 回调,所以在 macOS 与 glibc 上另把自己钉住,见
@@ -213,17 +213,16 @@ IOV2_API constinit std::atomic<std::size_t> ios_base<void>::s_top{0};
  * nor does using the streams from another thread during exit become a use-after-free.
  *
  * @warning Consumer modules are pinned, so libiov2.so stays resident: in shared mode
- * every module that includes `common/iov2_export.h` (the stream, locale and facet headers all
- * do, indirectly) marks itself non-unloadable at load time through `pin_module_of`, and a
+ * every module that includes `common/iov2_export.h` (nearly all the stream, locale and facet
+ * headers do, indirectly) marks itself non-unloadable at load time through `pin_module_of`, and a
  * `dlclose` of it only drops the reference count (on Windows, `FreeLibrary` does not unload
  * it). Its dependency on libiov2.so therefore never goes away, and libiov2.so is never unmapped
  * while references to it are live. A module that includes only the other headers (those of
  * `device/`, `cvt/` and the like) is not pinned, but libiov2.so registers fork handlers, so on
  * macOS and glibc it also pins itself, see `common/platform/posix/fork_backend.h`. Still
- * unsupported is a
- * consumer coupled to this library only at runtime with no loader-visible dependency
- * edge (e.g. `dlopen(RTLD_GLOBAL)` via symbol interposition): the initialization order is
- * then unguaranteed.
+ * unsupported is a consumer coupled to this library only at runtime with no loader-visible
+ * dependency edge (e.g. `dlopen(RTLD_GLOBAL)` via symbol interposition): the initialization
+ * order is then unguaranteed.
  * @endif
  */
 

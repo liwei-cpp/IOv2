@@ -48,7 +48,7 @@ namespace IOv2
  * @lang{ZH}
  * 返回某个 `LC_*` 类别在**程序启动时由环境解析得到**的初始 locale 名称：依次看 `LC_ALL`、
  * `LC_<category>`、`LANG`，都未设置时取本地环境的缺省 locale——glibc 与 macOS 上是 `"C"`，
- * Windows 上是用户缺省 locale 加 ANSI 代码页（UCRT 的 `setlocale(category, "")`）。
+ * Windows 上是用户缺省 locale 加系统的 ANSI 代码页（UCRT 的 `setlocale(category, "")`）。
  *
  * 这是对 `ori_facet_buf::locale_name` 的薄转发，使得仅依赖 `<IOv2/locale/locale.h>`
  * 的代码（如 stdio 流对象）无需直接看到 `ori_facet_buf` 即可获取该初始名称。
@@ -66,8 +66,8 @@ namespace IOv2
  * @lang{EN}
  * Return the *initial* locale name for an `LC_*` category, as resolved from the
  * environment at program startup: `LC_ALL`, then `LC_<category>`, then `LANG`, and where
- * none is set the native environment's default -- `"C"` on glibc and macOS, the user's
- * default locale with the ANSI code page on Windows (the UCRT's `setlocale(category, "")`).
+ * none is set the native environment's default -- `"C"` on glibc and macOS, the user's default
+ * locale with the system's ANSI code page on Windows (the UCRT's `setlocale(category, "")`).
  *
  * A thin forwarder over `ori_facet_buf::locale_name` so that code depending
  * only on `<IOv2/locale/locale.h>` (e.g. the stdio stream objects) can obtain this
