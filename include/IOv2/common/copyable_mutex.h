@@ -310,12 +310,11 @@ inline void copyable_mutex_catch_up_fork() noexcept
  * handlers raise and lower `forking` in pairs, and in a child the first child handler to run
  * does the work and clears it, the rest doing nothing; a module that includes this header
  * cannot be unloaded (see `iov2_export.h`), nor can libiov2 itself, so the registered handlers
- * stay mapped. In
- * header-only mode a module registering the handlers cannot be unloaded either: on macOS and
- * glibc the backend pins it (glibc drops a module's handlers as it unloads it, but does not wait
- * for a `fork` under way; see `platform/posix/fork_backend.h`), and musl never unloads a module.
- * Such a plugin stays in memory after `dlclose`, and a `dlopen` of the same path gives the same
- * one again; to load a new version, give it a new file name.
+ * stay mapped. In header-only mode a module registering the handlers cannot be unloaded either:
+ * on macOS and glibc the backend pins it (glibc drops a module's handlers as it unloads it, but
+ * does not wait for a `fork` under way; see `platform/posix/fork_backend.h`), and musl never
+ * unloads a module. Such a plugin stays in memory after `dlclose`, and a `dlopen` of the same
+ * path gives the same one again; to load a new version, give it a new file name.
  * @endif
  */
 inline const int copyable_mutex_fork_watch = register_fork_handlers(

@@ -166,13 +166,13 @@ inline void pin_image_of(const void* addr) noexcept
  * (`src/iov2_objects.cpp`) to pin a consumer module, whose headers have it without calling it,
  * and need no libdl.
  *
- * Why a module that registers handlers is pinned: glibc drops a module's handlers as it unloads the module, but
- * does not wait for a `fork` under way: `fork` releases the handler table's lock before it
- * calls each handler, and `dlclose` does not wait for it as it drops them. Should the module
- * be unmapped while another thread's `fork` has taken one of its handlers and not finished it,
- * that `fork` runs unmapped code, and the host crashes, in a thread with nothing to do with the
- * module. Pinned, the module is never unloaded, and its handlers stay valid. That is glibc's
- * behaviour from 2.36 on, and on the 2.34 and 2.35 stable branches with the backport for
+ * Why a module that registers handlers is pinned: glibc drops a module's handlers as it unloads
+ * the module, but does not wait for a `fork` under way: `fork` releases the handler table's lock
+ * before it calls each handler, and `dlclose` does not wait for it as it drops them. Should the
+ * module be unmapped while another thread's `fork` has taken one of its handlers and not
+ * finished it, that `fork` runs unmapped code, and the host crashes, in a thread with nothing to
+ * do with the module. Pinned, the module is never unloaded, and its handlers stay valid. That is
+ * glibc's behaviour from 2.36 on, and on the 2.34 and 2.35 stable branches with the backport for
  * BZ #24595 (which distributions need not carry; Ubuntu 22.04's 2.35 does not); on 2.31 and
  * Ubuntu's 2.35, as tested, `dlclose` and `fork` wait for each other and nothing crashes: the
  * pin is needless there, though harmless.

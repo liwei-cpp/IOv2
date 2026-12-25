@@ -42,7 +42,7 @@
  *       变成 `\r\n`。这与 C stdio、MSVC STL 的 `std::cout` 一致。要经标准流传二进制数据，程序须
  *       自己把相应 fd `_setmode` 成 `_O_BINARY`，这同时影响它的 C stdio。
  *       宽字符流按初始 `LC_CTYPE` 编码（见 `initial_locale_name`；没有设置 locale 环境变量时是
- *       用户缺省 locale 的 ANSI 代码页），窄字符流原样写字节；控制台则按自己的代码页
+ *       系统的 ANSI 代码页，不论用户缺省 locale 是哪个），窄字符流原样写字节；控制台则按自己的代码页
  *       （`GetConsoleOutputCP`，缺省为 OEM 代码页）解释收到的字节。两者不同时（如西文系统上
  *       1252 对 437），非 ASCII 字符在控制台上显示错，重定向到文件或管道时不受影响。这与 C
  *       stdio、MSVC STL 一样；可用 `chcp 65001` 配合 UTF-8 的 locale，或由程序调用
@@ -106,13 +106,13 @@
  *       program has to `_setmode` that fd to `_O_BINARY` itself, which affects its C stdio
  *       as well.
  *       The wide streams encode by the initial `LC_CTYPE` (see `initial_locale_name`; with no
- *       locale variable set, the ANSI code page of the user's default locale), the narrow
- *       ones write their bytes as they are, and a console reads what it receives in its own
- *       code page (`GetConsoleOutputCP`, the OEM code page by default). Where the two differ
- *       (1252 against 437 on a Western system, say), characters beyond ASCII show wrongly on
- *       the console; output redirected to a file or a pipe is unaffected. C stdio and the
- *       MSVC STL behave the same; `chcp 65001` with a UTF-8 locale, or the program calling
- *       `SetConsoleOutputCP`, are the remedies.
+ *       locale variable set, the system's ANSI code page, whatever the user's default locale
+ *       is), the narrow ones write their bytes as they are, and a console reads what it
+ *       receives in its own code page (`GetConsoleOutputCP`, the OEM code page by default).
+ *       Where the two differ (1252 against 437 on a Western system, say), characters beyond
+ *       ASCII show wrongly on the console; output redirected to a file or a pipe is
+ *       unaffected. C stdio and the MSVC STL behave the same; `chcp 65001` with a UTF-8
+ *       locale, or the program calling `SetConsoleOutputCP`, are the remedies.
  * @endif
  */
 #pragma once
