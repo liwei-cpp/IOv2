@@ -14,6 +14,7 @@
 #include <clocale>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <exception>
@@ -767,6 +768,145 @@ TEST(ClocaleWrapperWindowsDeathTest, AThreadStoppedInTheLayoutCheckBlocksNoOther
 {
 #if IOV2_TEST_WINDOWS
     EXPECT_EXIT(build_while_the_layout_check_is_stopped(), testing::ExitedWithCode(0), "");
+#else
+    GTEST_SKIP() << "the UCRT only";
+#endif
+}
+
+#if IOV2_TEST_WINDOWS
+namespace
+{
+// The user's default locale the CRT is told of, in place of the system's.
+const wchar_t* g_user_default = L"";
+decltype(&GetProcAddress) g_real_get_proc_address = nullptr;
+
+int WINAPI given_user_default(LPWSTR name, int size)
+{
+    const std::wstring_view given = g_user_default;
+    if (size <= static_cast<int>(given.size()))
+        return 0;
+    *std::ranges::copy(given, name).out = L'\0';
+    return static_cast<int>(given.size()) + 1;
+}
+
+FARPROC WINAPI get_proc_address(HMODULE module, LPCSTR name)
+{
+    if (reinterpret_cast<std::uintptr_t>(name) > 0xFFFF && std::string_view(name) == "GetUserDefaultLocaleName")
+        return reinterpret_cast<FARPROC>(reinterpret_cast<void (*)()>(&given_user_default));
+    return g_real_get_proc_address(module, name);
+}
+
+// The name NLS has for LC_CTYPE of what the CRT makes of ""; empty if it refuses.
+std::wstring crt_user_default()
+{
+    detail::clocale_forget_parsed();
+    const detail::clocale_crt_locale loc = detail::clocale_crt_create(LC_ALL, L"");
+    if (!loc)
+        return {};
+    return detail::clocale_identity_of(detail::clocale_data_of(loc.get())).nls[detail::clocale_category_index(LC_CTYPE)];
+}
+
+// Resolves "" with each locale as the user's default, and ends the process: 0 if all was well, 1
+// with the reason on stderr if not, 77 if the CRT asks for the user's default some other way.
+[[noreturn]] void resolve_user_defaults_without_an_ansi_code_page()
+{
+    void* unused = nullptr;
+    for (const HMODULE module : {GetModuleHandleW(nullptr), GetModuleHandleW(L"ucrtbase.dll"),
+                                 GetModuleHandleW(L"ucrtbased.dll")})
+        if (module != nullptr)
+        {
+            iov2_test::redirect_import(module, "GetUserDefaultLocaleName",
+                                       reinterpret_cast<void*>(&given_user_default), &unused);
+            iov2_test::redirect_import(module, "GetProcAddress", reinterpret_cast<void*>(&get_proc_address),
+                                       reinterpret_cast<void**>(&g_real_get_proc_address));
+        }
+
+    int res = 0, seen = 0;
+    const auto fail = [&res](const std::string& what) {
+        std::fprintf(stderr, "%s\n", what.c_str());
+        res = 1;
+    };
+    // Whether loc's name builds its LC_CTYPE again, in another thread and for another user.
+    const auto builds_again = [](const clocale_wrapper& loc, const wchar_t* user) {
+        g_user_default = user;
+        bool again = false;
+        std::thread([&] {
+            try
+            {
+                const clocale_wrapper copy(loc.ctype_name());
+                again = copy.handle()->ctype_bcp47 == loc.handle()->ctype_bcp47
+                        && copy.handle()->ctype_cp == loc.handle()->ctype_cp;
+            }
+            catch (const std::exception&)
+            {
+            }
+        }).join();
+        return again;
+    };
+    // hi, ka and hy are neutral locales the CRT finds first for their names, "Hindi_India.1252"
+    // and so on; "Ewe_Ghana.1252" it does not read back at all.
+    for (const wchar_t* user : {L"hi-IN", L"ka-GE", L"hy-AM", L"ee-GH"})
+    {
+        const std::string name(user, user + std::wcslen(user));   // ASCII
+        g_user_default = user;
+        if (IsValidLocaleName(user) == FALSE || crt_user_default() != user)
+            continue;
+        ++seen;
+        try
+        {
+            const clocale_wrapper loc("");
+            if (identity_of(loc).nls[detail::clocale_category_index(LC_CTYPE)] != user)
+                fail(name + ": built as another locale");
+            const std::string native = detail::clocale_native_name(LC_CTYPE);
+            if (native != loc.ctype_name())
+                fail(name + ": ctype_name() is " + loc.ctype_name() + ", the native name " + native);
+            // A code page alone is the user's default in that code page, which only the name given
+            // gives back: a simple name, or LC_CTYPE's in a composite one.
+            for (const char* given : {".850", "LC_COLLATE=C;LC_CTYPE=.850;LC_MONETARY=C;LC_NUMERIC=C;LC_TIME=C"})
+            {
+                const clocale_wrapper oem(given);
+                if (oem.handle()->ctype_bcp47 != user || oem.handle()->ctype_cp != 850U)
+                    fail(name + ": " + given + " is built as another locale");
+            }
+            if (!builds_again(loc, L"en-US"))
+                fail(name + ": " + loc.ctype_name() + " does not build it again");
+        }
+        catch (const std::exception& e)
+        {
+            fail(name + ": " + e.what());
+        }
+    }
+    // Where another name gives LC_CTYPE back, the code page alone is not what is reported.
+    try
+    {
+        g_user_default = L"en-US";
+        const clocale_wrapper loc("LC_COLLATE=C;LC_CTYPE=.1252;LC_MONETARY=C;LC_NUMERIC=C;LC_TIME=C");
+        if (!builds_again(loc, L"de-DE"))
+            fail("LC_CTYPE=.1252 for en-US: " + loc.ctype_name() + " is another locale for de-DE");
+    }
+    catch (const std::exception& e)
+    {
+        fail(std::string("LC_CTYPE=.1252 for en-US: ") + e.what());
+    }
+    std::fflush(stderr);
+    std::_Exit(seen == 0 ? 77 : res);
+}
+}
+#endif
+
+// Locales such as hi-IN have no ANSI code page; the CRT gives them the system's. Its name for one
+// parses into the neutral locale (hi), and the BCP-47 name, which does give the locale back, was
+// not tried, for want of an ANSI code page to compare: a user with such a default got io_error from
+// "" and "C" for the initial locale. The system's setting is left alone: the CRT is handed the
+// default in its place. CI runs TheNativeNameBuildsALocale under the setting itself too.
+TEST(ClocaleWrapperWindowsDeathTest, AUserDefaultWithoutAnAnsiCodePageIsBuilt)
+{
+#if IOV2_TEST_WINDOWS
+    int code = -1;
+    EXPECT_EXIT(resolve_user_defaults_without_an_ansi_code_page(),
+                [&code](int status) { code = status; return status == 0 || status == 77; }, "");
+    if (code == 77)
+        GTEST_SKIP() << "this CRT's user default cannot be replaced, or it knows none of the locales";
 #else
     GTEST_SKIP() << "the UCRT only";
 #endif

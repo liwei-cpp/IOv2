@@ -588,12 +588,15 @@ inline std::wstring_view clocale_category_name(std::wstring_view all_read_back, 
 // all_read_back, spelled with its NLS name, a BCP-47 one, as the CRT takes it: "C" for "C"; the
 // NLS name alone when the category's code page is the locale's ANSI one; with ".utf8" when it
 // is UTF-8; empty for any other code page, which no such spelling carries (the CRT takes no
-// other suffix after a BCP-47 name), and for a locale NLS does not know. LC_CTYPE's and
-// LC_COLLATE's code pages are the CRT's; the other categories' are the ones their names end in,
-// the ANSI one for a name ending in none. A stand-in where the CRT's own name does not give the
-// locale back (clocale_settle): on Windows Server 2022 and 2025 it gives the very locale for
-// every one of those found ("en-SH" for "English_St Helena, Ascension, Tristan da Cunha.1252",
-// "bin" for "Edo_Nigeria.1252"). Its names are short and in ASCII.
+// other suffix after a BCP-47 name), and for a locale NLS does not know. A locale without an ANSI
+// code page (hi-IN, ka-GE) gets the system's from the CRT: the NLS name alone then too, whatever
+// the code page, for clocale_settle to check. LC_CTYPE's and LC_COLLATE's code pages are the
+// CRT's; the other categories' are the ones their names end in, the ANSI one for a name ending
+// in none. A stand-in where the CRT's own name does not give the locale back (clocale_settle): on
+// Windows Server 2022 and 2025 it gives the very locale for every one of those found ("en-SH" for
+// "English_St Helena, Ascension, Tristan da Cunha.1252", "bin" for "Edo_Nigeria.1252"). A user's
+// default such as hi-IN goes by it too: the CRT's "Hindi_India.1252" parses into the neutral
+// "hi". Its names are short and in ASCII.
 inline std::wstring clocale_bcp47_name(const clocale_identity& id, std::wstring_view all_read_back, std::size_t i)
 {
     const std::wstring_view name = clocale_category_name(all_read_back, i);
@@ -609,7 +612,7 @@ inline std::wstring clocale_bcp47_name(const clocale_identity& id, std::wstring_
     if (cp == 65001U)
         return nls + L".utf8";
     const unsigned int ansi = clocale_ansi_code_page(nls.c_str());
-    if (ansi != 0 && cp.value_or(ansi) == ansi)
+    if (ansi == 0 || cp.value_or(ansi) == ansi)
         return nls;
     return {};
 }
@@ -783,15 +786,16 @@ inline clocale_ctype_spellings clocale_ctype_spellings_of(const clocale_identity
 // LC_CTYPE's name for ctype_name(), which can be handed back to clocale_create: the first of
 // the CRT's name, the simple name the caller gave without its modifier (given_core; newer
 // Windows reports quc as "K'iche'_Guatemala.1252", which it does not take back), the BCP-47
-// spelling ("en-SH", "nb-NO.utf8") and the abbreviated one ("NOR_NOR.850") that clocale_settle
-// finds giving the locale's LC_CTYPE, of those in ASCII and shaped as clocale_simple_name_core
-// lets through: clocale_create refuses any other, and the CRT reads a narrow name with the
-// calling thread's code page, so "Norwegian Bokmål_Norway" spelled in one code page names no
-// locale, or is an invalid parameter, in a thread of another. Empty if none does: no name
-// ctype_name() could report gives the locale back, and clocale_create refuses it.
+// spelling ("en-SH", "nb-NO.utf8"), the abbreviated one ("NOR_NOR.850") and what a composite name
+// gave LC_CTYPE (given_part; last, as ".1252" there is another locale once the user's default is)
+// that clocale_settle finds giving the locale's LC_CTYPE, of those in ASCII and shaped as
+// clocale_simple_name_core lets through: clocale_create refuses any other, and the CRT reads a
+// narrow name with the calling thread's code page, so "Norwegian Bokmål_Norway" spelled in one
+// code page names no locale, or is an invalid parameter, in a thread of another. Empty if none
+// does: no name ctype_name() could report gives the locale back, and clocale_create refuses it.
 // std::bad_alloc if the CRT fails to allocate.
 inline std::string clocale_pick_ctype_name(const clocale_ctype_spellings& spellings, std::wstring_view given_core,
-                                           const clocale_identity& id)
+                                           std::wstring_view given_part, const clocale_identity& id)
 {
     const auto usable = [](std::wstring_view name) {
         if (name.empty() || !std::ranges::all_of(name, [](wchar_t c) { return c < 0x80; }))
@@ -800,7 +804,9 @@ inline std::string clocale_pick_ctype_name(const clocale_ctype_spellings& spelli
         return core && *core == name ? name : std::wstring_view();
     };
     const std::optional<std::wstring> settled = clocale_settle(
-        {usable(spellings.read_back), usable(given_core), usable(spellings.bcp47), usable(spellings.abbreviated)}, id);
+        {usable(spellings.read_back), usable(given_core), usable(spellings.bcp47), usable(spellings.abbreviated),
+         usable(given_part)},
+        id);
     if (!settled)
         return {};
     std::string res;
@@ -927,7 +933,10 @@ inline clocale_handle clocale_create_wide(const std::wstring& wide)
 
     // A locale whose LC_CTYPE has no name ctype_name() could report and hand back is refused.
     const std::wstring_view given_core = composite ? std::wstring_view() : std::wstring_view(core);
-    res->ctype_name = clocale_pick_ctype_name(clocale_ctype_spellings_of(id, clocale_read_back_of(data)), given_core, id);
+    const std::wstring_view given_part =
+        composite ? clocale_category_name(core, clocale_category_index(LC_CTYPE)) : std::wstring_view();
+    res->ctype_name = clocale_pick_ctype_name(clocale_ctype_spellings_of(id, clocale_read_back_of(data)), given_core,
+                                              given_part, id);
     if (res->ctype_name.empty())
         return nullptr;
     res->loc        = loc.release();
@@ -964,13 +973,14 @@ inline bool clocale_ctype_is_utf8(clocale_handle loc) noexcept
     return loc->ctype_cp == 65001U;
 }
 
-// The locale setlocale(category, "") gives: the user's default locale with the ANSI code
-// page, the same for every category since the UCRT reads no environment variable for it.
-// Named as ctype_name() names LC_CTYPE, so that the CRT takes the name back; "C" if the CRT
-// refuses, or if no name does (not seen: its code page is the ANSI one, which its BCP-47
-// spelling carries). Read off _wcreate_locale(LC_ALL, L""), the calling thread's locale left
-// alone and no thread started, as clocale_create builds a locale. io_error if the UCRT's locale
-// data is not laid out as this backend reads it, std::bad_alloc if the CRT fails to allocate.
+// The locale setlocale(category, "") gives: the user's default locale with its ANSI code page,
+// or the system's if it has none, the same for every category since the UCRT reads no environment
+// variable for it. Named as ctype_name() names LC_CTYPE, so that the CRT takes the name back;
+// "C" if the CRT refuses, or if no name does (not seen, with any of a system's locales as the
+// default: its BCP-47 spelling gets the same code page from the CRT). Read off
+// _wcreate_locale(LC_ALL, L""), the calling thread's locale left alone and no thread started, as
+// clocale_create builds a locale. io_error if the UCRT's locale data is not laid out as this
+// backend reads it, std::bad_alloc if the CRT fails to allocate.
 inline std::string clocale_native_name(int /*category*/)
 {
     clocale_check_layout();
@@ -980,7 +990,7 @@ inline std::string clocale_native_name(int /*category*/)
         return "C";
     const clocale_ucrt_data data = clocale_data_of(loc.get());
     const clocale_identity id = clocale_identity_of(data);
-    const std::string res = clocale_pick_ctype_name(clocale_ctype_spellings_of(id, clocale_read_back_of(data)), {}, id);
+    const std::string res = clocale_pick_ctype_name(clocale_ctype_spellings_of(id, clocale_read_back_of(data)), {}, {}, id);
     return res.empty() ? "C" : res;
 }
 }

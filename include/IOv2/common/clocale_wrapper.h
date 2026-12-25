@@ -78,7 +78,8 @@ struct clocale_wrapper
      *       读回 `"English_St Helena, Ascension, Tristan da Cunha.1252"`，逗号被当作修饰符的起点），
      *       或者换个线程会解析成另一个 locale（`"ZZZ_TGO"` 读回 `"Ewe_Togo.utf8"`）。`ctype_name()`
      *       报的名字在构造时验证过，在任何线程里都构造得回同一个 `LC_CTYPE`：依次试 CRT 的读回名、
-     *       构造时给的名字、BCP-47 写法与三字母缩写写法，都不行时抛 `io_error`。
+     *       构造时给的名字、BCP-47 写法与三字母缩写写法（以复合名字构造时，给 `LC_CTYPE` 的那个名字
+     *       放在最后试），都不行时抛 `io_error`。
      * @note Windows 上窄名字按调用线程的代码页解读（`"C"` 下逐字节），与 CRT 相同：同一个含非 ASCII
      *       字符的名字，换一个代码页的线程就是另一个名字。在该代码页下不合法的字节序列（如在 `.utf8`
      *       线程里以 1252 拼写的 `"Norwegian Bokmål_Norway.1252"`）抛 `io_error`；CRT 自己会把它当作
@@ -150,8 +151,9 @@ struct clocale_wrapper
      *       modifier), or parses into another locale in another thread (`"ZZZ_TGO"` reads back
      *       as `"Ewe_Togo.utf8"`). The name `ctype_name()` reports is checked at construction to
      *       build the same `LC_CTYPE` again in any thread: the CRT's name, the name given, a
-     *       BCP-47 spelling and the three-letter abbreviated one are tried in turn, and if none
-     *       does, the constructor throws `io_error`.
+     *       BCP-47 spelling and the three-letter abbreviated one are tried in turn (of a composite
+     *       name, the one it gives `LC_CTYPE`, and last), and if none does, the constructor throws
+     *       `io_error`.
      * @note On Windows a narrow name is read with the calling thread's code page (byte for byte
      *       under `"C"`), as the CRT reads it: the same name with non-ASCII characters is another
      *       name in a thread of another code page. A byte sequence that code page does not allow
@@ -293,12 +295,15 @@ struct clocale_wrapper
      *       以它构造会抛异常。少数 locale CRT 报回的名字它自己读不回（较新的 Windows 上 `"quc"`
      *       报作 `"K'iche'_Guatemala.1252"`），或只在刚解析过它的线程里读得回（以 `"English_SHN"`
      *       构造的报作 `"English_St Helena, Ascension, Tristan da Cunha.1252"`，见构造函数的注记），
-     *       这时报的是构造时给的名字；以 `""` 构造时报 BCP-47 名字（如 `"quc-Latn-GT"`、`"en-SH"`）。
-     *       两者同样能交回本类，且是在构造时换了线程状态验证过的。名字只报纯 ASCII 的：CRT 按调用
-     *       线程的代码页解读窄名字，含非 ASCII 字符的 CRT 名字（如 `"Norwegian Bokmål_Norway.1252"`）
-     *       换一个代码页的线程就不认，这时报 BCP-47 名字（`"nb-NO"`，UTF-8 时为 `"nb-NO.utf8"`）。
-     *       BCP-47 名字只表示 locale 默认的 ANSI 代码页与 UTF-8；以别的代码页构造、名字又含非 ASCII
-     *       字符的，报 CRT 的三字母缩写写法（`"Norwegian Bokmål_Norway.850"` 报作 `"NOR_NOR.850"`）。
+     *       或解析成另一个 locale（用户缺省为 `hi-IN` 时以 `""` 构造的报作 `"Hindi_India.1252"`，
+     *       解析出来却是 `hi`），这时报的是构造时给的名字；以 `""` 构造时报 BCP-47 名字（如
+     *       `"quc-Latn-GT"`、`"en-SH"`、`"hi-IN"`）。两者同样能交回本类，且是在构造时换了线程状态
+     *       验证过的。名字只报纯 ASCII 的：CRT 按调用线程的代码页解读窄名字，含非 ASCII 字符的 CRT
+     *       名字（如 `"Norwegian Bokmål_Norway.1252"`）换一个代码页的线程就不认，这时报 BCP-47 名字
+     *       （`"nb-NO"`，UTF-8 时为 `"nb-NO.utf8"`）。
+     *       BCP-47 名字只表示 locale 默认的 ANSI 代码页（`hi-IN` 这类没有的，为系统的 ANSI 代码页）与
+     *       UTF-8；以别的代码页构造、名字又含非 ASCII 字符的，报 CRT 的三字母缩写写法
+     *       （`"Norwegian Bokmål_Norway.850"` 报作 `"NOR_NOR.850"`）。
      *       这几种写法都表示不了的 locale，构造时就抛 `io_error`：报出的名字一定能交回本类。
      * @return 已解析的 locale 名字。
      * @throw io_error 若本对象处于 moved-from 状态。
@@ -343,18 +348,20 @@ struct clocale_wrapper
      *       `"K'iche'_Guatemala.1252"`), or reads back only in the thread that has just parsed it
      *       (a wrapper built from `"English_SHN"` as
      *       `"English_St Helena, Ascension, Tristan da Cunha.1252"`, see the constructor's note),
-     *       the name is the one the wrapper was built from, or for a wrapper built from `""` the
-     *       BCP-47 name (`"quc-Latn-GT"`, `"en-SH"`, say); either can be handed back just the
-     *       same, as construction checks with the CRT made to parse it afresh. Only ASCII
-     *       names are reported: the CRT reads a narrow name with the calling thread's code
-     *       page, so a CRT name with non-ASCII characters (`"Norwegian Bokmål_Norway.1252"`)
-     *       names no locale in a thread of another code page, and the BCP-47 name is reported
-     *       instead (`"nb-NO"`, or `"nb-NO.utf8"` for UTF-8). A BCP-47 name gives the locale's
-     *       default ANSI code page or UTF-8 only; a locale built with another code page whose
-     *       name has non-ASCII characters is reported by the CRT's three-letter abbreviation
-     *       (`"Norwegian Bokmål_Norway.850"` as `"NOR_NOR.850"`). A locale none of these
-     *       spells is refused at construction with `io_error`, so the name reported can always
-     *       be handed back.
+     *       or by one that parses into another locale (a wrapper built from `""` with `hi-IN` as
+     *       the user's default as `"Hindi_India.1252"`, which gives `hi`), the name is the one the
+     *       wrapper was built from, or for a wrapper built from `""` the BCP-47 name
+     *       (`"quc-Latn-GT"`, `"en-SH"`, `"hi-IN"`, say); either can be handed back just the same,
+     *       as construction checks with the CRT made to parse it afresh. Only ASCII names are
+     *       reported: the CRT reads a narrow name with the calling thread's code page, so a CRT
+     *       name with non-ASCII characters (`"Norwegian Bokmål_Norway.1252"`) names no locale in a
+     *       thread of another code page, and the BCP-47 name is reported instead (`"nb-NO"`, or
+     *       `"nb-NO.utf8"` for UTF-8). A BCP-47 name gives the locale's default ANSI code page (the
+     *       system's for one without, such as `hi-IN`) or UTF-8 only; a locale built with another
+     *       code page whose name has non-ASCII characters is reported by the CRT's three-letter
+     *       abbreviation (`"Norwegian Bokmål_Norway.850"` as `"NOR_NOR.850"`). A locale none of
+     *       these spells is refused at construction with `io_error`, so the name reported can
+     *       always be handed back.
      * @return The resolved locale name.
      * @throw io_error If this object is in a moved-from state.
      * @endif
