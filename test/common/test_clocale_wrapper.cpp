@@ -847,7 +847,9 @@ std::wstring crt_user_default()
     // and so on; "Ewe_Ghana.1252" it does not read back at all.
     for (const wchar_t* user : {L"hi-IN", L"ka-GE", L"hy-AM", L"ee-GH"})
     {
-        const std::string name(user, user + std::wcslen(user));   // ASCII
+        std::string name;
+        for (const wchar_t c : std::wstring_view(user))
+            name += static_cast<char>(c);   // ASCII
         g_user_default = user;
         if (IsValidLocaleName(user) == FALSE || crt_user_default() != user)
             continue;
