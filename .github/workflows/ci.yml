@@ -759,7 +759,7 @@ jobs:
   # installed forms, as install-paths does on Linux: the headers-only package
   # through a find_package consumer, and the shared library under the whole suite.
   # A few entries carry one more check, each explained at its matrix field:
-  # shared_configs, headers_alone, windows_h, locales, user_locale, tsan_preset
+  # shared_configs, headers_alone, windows_h, locales, user_locales, tsan_preset
   # and coverage_preset.
   # No container: the GHCR image is Linux-only, and the point here is the
   # platform's own compiler, standard library and C runtime.
@@ -780,10 +780,12 @@ jobs:
             preset: windows-msvc-release
             # Found through find_package (Windows has no pkg-config).
             shared_preset: windows-msvc-installed-shared
-            # The locale-name cases again with the user's format locale set to quc,
-            # which Server 2025 reports by a narrow name the CRT cannot read back:
-            # what "" resolves to there still has to build, and be named so it does.
-            user_locale: quc-Latn-GT
+            # The locale-name cases again with the user's format locale set to each:
+            # quc, which Server 2025 reports by a narrow name the CRT cannot read
+            # back, and hi-IN, which has no ANSI code page and whose CRT name reads
+            # back as another locale. What "" resolves to there still has to build,
+            # and be named so it does.
+            user_locales: quc-Latn-GT hi-IN
             # The public headers after a <windows.h> included without NOMINMAX,
             # as a user's code may have it.
             windows_h: true
@@ -946,7 +948,7 @@ jobs:
         done
 
     - name: Run the locale-name tests under another user default
-      if: ${{ !cancelled() && matrix.user_locale && steps.build.outcome == 'success' }}
+      if: ${{ !cancelled() && matrix.user_locales && steps.build.outcome == 'success' }}
       working-directory: test
       shell: pwsh
       run: |
@@ -954,14 +956,19 @@ jobs:
         # so the setting itself is switched: processes started after Set-Culture
         # see it. It is put back for the steps that follow.
         $saved = (Get-Culture).Name
-        Set-Culture ${{ matrix.user_locale }}
+        $env:GTEST_FILTER = 'ClocaleWrapper*:LocaleChar.InitialLocaleNames*'
+        $failed = @()
         try {
-          $env:GTEST_FILTER = 'ClocaleWrapper*:LocaleChar.InitialLocaleNames*'
-          ctest --preset ${{ matrix.preset }} -R '^(common|locale)$' --output-on-failure
-          if ($LASTEXITCODE -ne 0) { throw "ctest failed under user default ${{ matrix.user_locale }}" }
+          foreach ($locale in '${{ matrix.user_locales }}'.Split(' ')) {
+            Write-Output "=== user default $locale"
+            Set-Culture $locale
+            ctest --preset ${{ matrix.preset }} -R '^(common|locale)$' --output-on-failure
+            if ($LASTEXITCODE -ne 0) { $failed += $locale }
+          }
         } finally {
           Set-Culture $saved
         }
+        if ($failed) { throw "ctest failed under user default $($failed -join ', ')" }
 
     - name: Compile every public header on its own
       if: ${{ !cancelled() && matrix.headers_alone }}
