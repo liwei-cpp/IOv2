@@ -2607,6 +2607,114 @@ C 的三项与 C-4 的修法，是把 Windows clocale 后端改成不切换、�
 - （十一）把 DllMain 一项写成"加锁、起帮手线程是否死锁"：Windows 后端从不加锁（`clocale_load_mutex` 只在 macOS 分支），当时只有起帮手线程
   一途；条目 175 之后连这一途也没有了。（C）
 
+## 第十三轮（2026-12-22，基于 `292bda17`）：`common/`
+
+范围：`include/IOv2/common/` 下 11 个头文件，顺调用链看 `platform/` 后端；A–D 按文件分工，E 看全部 11 个文件的 include、格式、拼写与注释
+引用，五人用了不同类型的 agent。上一轮之后的提交（PR #658–#664）逐行核对过：Windows clocale 重构引入了 C-1、C-2 与 C-S2，D-1、D-S1 在
+PR #658 之前就有。确认 9 项、存疑 12 项，都已处理（条目 178–186），PR #666–#669 于 2026-12-22 至 12-24 合并。
+
+| 代号 | 分工 | 确认 | 存疑 |
+|---|---|---|---|
+| A | `lru_cache.h`、`prefix_tree.h` | 1 | 1 |
+| B | `copyable_mutex.h`、`copyable_atomic.h`、`sing_temp.h`（含 fork 后端） | 1 | 3 |
+| C | `clocale_wrapper.h`、`iov2_export.h`、`defs.h`（含 clocale 后端） | 2 | 2 |
+| D | `stamp_input_iterator.h`、`metafunctions.h`、`iochannel_defs.h` | 1 | 1 |
+| E | 全部，include、格式、拼写、注释引用 | 4（都是注释） | 5（E-S1–E-S5） |
+
+### 已修复
+
+178. **Windows：用户改过 en-US 的区域格式时，布局自检失败，此后每个有名字的 locale 都抛 `io_error`**（C-1，含存疑 C-S1；PR #661、#663
+     引入）：自检把 en-US 的 `lconv` 与代码页同写死的值（`","`、`"$"`、`frac_digits == 2`、1252 等）比较。UCRT 构造 en-US 时调 `GetLocaleInfoEx`
+     不带 `LOCALE_NOUSEROVERRIDE`，en-US 是用户缺省 locale 时拿到的是用户在"区域 → 其他设置"里改过的值。改了千位分隔符或货币位置，
+     自检即为假，结果按 static 缓存到进程结束，`de-DE`、`""` 等全部抛出，报错还把原因指向 UCRT 版本。
+     - 证据：Wine `/MT`（`.review/tmp/C/p3_user_override.cpp`）与真机（探针分支 `probe/r13-user-override`，run 51213099933，均已删除；
+       windows-2022、windows-2025 × `/MT`、`/MD`，cl.exe，四格相同）：初始四个名字都建成；`LOCALE_STHOUSAND` 改为空格、或 `LOCALE_ICURRENCY`
+       改为 `"1"` 后四个都抛；改回后恢复。CRT 读出的就是改后的值，说明布局读对了，错的是期望值。
+     - 修法（PR #666，`15eeb5e0`）：en-US 的宽字符小数点、千位分隔符、货币符号与 NLS 同一时刻的回答比较，三个代码页与 `clocale_ansi_code_page(L"en-US")`
+       比较；`frac_digits`、`p_cs_precedes` 由 UCRT 自己换算，不再核对；另加核对 `"C"` 的宽字符小数点。系统级"Beta: 使用 Unicode UTF-8"
+       打开后 en-US 的代码页可能是 65001（C-S1），也由此一并解决，但没有在真机上验证（见「本清单未覆盖的范围」）。
+     - 用例 `ClocaleWrapperWindowsDeathTest.TheLayoutCheckTakesTheUsersOwnEnUsFormats`：改当前用户的设置，在新进程里构造，再改回。会动用户
+       设置，所以只在 `GITHUB_ACTIONS=true` 且用户缺省为 en-US 时运行；在旧头文件下失败。
+179. **`copyable_mutex` 的构造无条件 `noexcept`，`TMutex()` 抛出即终止进程；对 `TMutex` 又是默认初始化**（B-1，存疑 B-S2）：
+     - B-1：默认、拷贝、移动构造都写死 `noexcept`，`boost::mutex` 一类构造会抛的 `TMutex` 遇资源不足时走 `std::terminate`，类型特性也报错。
+       改为 `noexcept(std::is_nothrow_default_constructible_v<TMutex>)`（PR #667，`6357db9d`）。libc++ 的 `std::recursive_mutex` 默认构造
+       没有声明 `noexcept`，macOS 上 `copyable_mutex<std::recursive_mutex>` 因此不再是 nothrow；`detail::io_lock` 自己的构造仍写 `noexcept`，
+       流类型不变，那里互斥量创建失败仍会终止进程。用例 `CopyableMutex.AThrowingMutexConstructorReachesTheCaller` 与一组特性断言。
+     - B-S2：fork 后的重建（`construct_at`）是值初始化，构造函数却是默认初始化，默认构造平凡的 `TMutex`（只有一个整数成员的自旋锁）读到
+       内存里原有的内容，可能一开始就像是锁着的；MSan 报 use-of-uninitialized-value（`.review/tmp/B/b2_msan.cpp`）。改为 `m_mutex()`
+       （PR #668，`cb905374`）。用例 `CopyableMutex.ATrivialMutexStartsUnlockedInUsedMemory`。
+180. **`lru_cache` 的值类型约束放行引用类型，实例化在头文件内部报错**（A-1，与条目 148、162 同型）：`std::copy_constructible<int&>` 为真，
+     类内的 `const TV*` 成了指向引用的指针。加 `std::is_object_v<TV>`（PR #667）；没有改用 `std::copyable`，那会挡掉条目 148 有意保留的 const 值。
+     用例是 `test_lru_cache.cpp` 的概念断言。
+181. **`stamp_input_iterator` 双向特化的 `rollback()` 有两处边界错误**（D-1，存疑 D-S1；steppable_back 与 ichannel 两个特化没有）：
+     - D-1：`-m_pos < most ? -m_pos : most` 先取负再比较，计数为类型最小值时有符号溢出（理论性，要净后退 `LLONG_MAX + 1` 步）。改为
+       `m_pos > -most ? -m_pos : most`（PR #667）。用例 `StampInputIterator.RollbackFromTheMinimumCountDoesNotOverflow`，旧头文件下 UBSan 报错。
+     - D-S1：步数在 `std::ranges::advance` 返回后才扣，非随机访问的迭代器中途抛出时，已退的步数留在计数里，再调一次会退过起点（从 100 出发
+       停在 96、97）。改为非随机访问时逐步移动、逐步计数，随机访问时直接 `+=`/`-=`，文档写明抛出后可再调一次接着移动（PR #668）。库内没有
+       重试的调用方，CHANGELOG 不列。用例 `StampInputIterator.ARollbackThatThrewCarriesOn`。
+182. **注释与代码不符**（C-2、E-1–E-4；PR #666、#667）：
+     - Windows 后端 `time_cp` 的说明与 `clocale_widen_name` 的"在线程的 locale 改变之前调用"都是 PR #661 重写前的旧做法。
+     - ichannel 特化的说明提到并不存在的"ichannel_iterator 概念"（实际约束是 `specialization_of<ichannel_iterator>`），又说 `putbackc()`
+       永不失败（实为不因回退区满而失败，扩容时内存耗尽仍会抛出）。
+     - `c_clocale()` 的 `@throws` 后面没有异常名，Doxygen 把说明文字当成异常名；`defs.h` 里的 `honours` 改为美式拼写。
+
+### 存疑项的处理
+
+183. **`clocale_lconv` 不经布局自检就读 `"C"` 的内部数据**（C-S2，PR #669，`77202baa`）：`clocale_create_c` 有意不自检，布局不符的 UCRT 上
+     `"C"` 照样能用；但 `clocale_lconv` 对任何句柄都按镜像去读，Wine 自带的 `ucrtbase.dll`（`/MD`）上读到野指针、page fault。库内 numeric、
+     monetary 遇到 `"C"` 直接用内置缺省，没有公开路径走得到。
+     - 修法：`clocale_lconv` 先调 `clocale_check_layout`，不符时抛 `io_error`，不再是 `noexcept`。构造 `"C"` 仍不自检。自检的 static 每个模块
+       一份，注释与 CHANGELOG 的"每个进程一次"改为"每个模块一次"。
+     - 用例 `ClocaleWrapperWindows.TheLconvOfCIsReadOnceTheLayoutIsChecked` 只覆盖布局相符的情形；不符的情形只有探针
+       （`.review/tmp/C/p1_c_layout.cpp`，Wine `/MD`：改前崩溃，改后抛 `io_error`），CI 上没有布局不同的 UCRT。
+184. **`copyable_mutex` 不转发限时加锁**（B-S1，PR #669）：用例与类说明都把 `std::timed_mutex` 当作可用的 `TMutex`，包装后却不满足 TimedLockable。
+     加 `try_lock_for`、`try_lock_until`、`try_lock_shared_for`、`try_lock_shared_until`，`TMutex` 有哪个就有哪个，与 `try_lock` 一样先
+     重建 fork 前的锁。写成模板，没有包含 `<chrono>`，免得带进每个流头文件。属新功能，CHANGELOG 列在"新增"。用例
+     `CopyableMutex.TimedFlavorForwardsTheTimedLocks`、`ATimedLockAnotherThreadHeldAtForkIsUsableInTheChild`（后者在 glibc 与 macOS 上跑）。
+185. **`prefix_tree` 要求 `std::char_traits<CharT>`，说明没写**（A-S1，PR #669，只补文档）：标准只为 `char`、`wchar_t`、`char8_t`、`char16_t`、
+     `char32_t` 提供它。`add(std::basic_string_view<CharT>, …)` 是普通成员函数，只要实例化 `prefix_tree<unsigned char, …>` 这个类就要用到，与调不调用
+     `add` 无关；libc++ 对这样的类型或是弃用（`-Werror` 下是错误），或是没有。
+     - 第一版改了代码：向量构造自己找结尾的 NUL，再调迭代器版 `add`。这只解决"没有"的那种 libc++；Xcode 26.6 的 libc++ 是"弃用"，
+       macos-clang 作业编译失败，于是撤回（`ec6e005e`）。
+     - 要让类本身不碰 `char_traits`，得把 `add` 写成带占位参数的模板，维护者认为不值得：库内的树都用标准字符类型。
+186. **include、平台判断与排版**（B-S3、E-S1–E-S5，PR #669）：
+     - `posix/fork_backend.h` 的 `<array>`、`<cstddef>` 移到 `__linux__` 分支，只有那里用到；`posix/clocale_backend.h` 的 macOS 分支补上
+       `<cstddef>`。
+     - 共享库模式钉住模块的判断（`iov2_export.h`、`src/iov2_objects.cpp`）补上 `defined(__unix)`，与平台后端一致；此前只定义 `__unix` 的平台上不钉。
+     - `iov2_export.h` 的 `@lang` 补 `@endif`，术语统一为"发布模式 / distribution mode"（README 同改）；`common/` 统一用 `@throw`，
+       `#pragma once` 之后空一行，重排残留的短行合并。
+
+### 确认无误
+
+- A：`lru_cache` 遇用户特化的 `std::hash` 全部碰撞（容量 1、3、5、7、65537、`SIZE_MAX`，4 个种子 × 3000–4000 次随机操作）与参考模型逐步一致；
+  `put(k, *get(k))`、键或值引用正被驱逐的项都安全；`±0.0` 视为同一个键；`const` 值、`reference_wrapper` 值、带 `const` 成员的键都能用。
+  g++、clang++（libstdc++、libc++）ASan/UBSan `bad=0`。
+- A：`prefix_tree` 的同值与异值重复键、前缀键、空键、非 ASCII 输入都合契约；两个 `max_match` 重载不会歧义（`ichannel_iterator` 没有
+  `operator--`）；`steps_back` 转回 `difference_type` 不会截断（读码）。库内用法满足前置条件：`ori_facet_buf` 在锁下使用 `lru_cache`，timeio 不会给
+  树加空键或异值的重复键（读码）。
+- B：`copyable_mutex` 与 `lock_guard`、`unique_lock`、`scoped_lock`、`shared_lock`、`condition_variable_any` 配合正确。vfork、posix_spawn、popen 的
+  子进程只 exec，不运行 IOv2 代码。fork 进行中登记或注销回调不会让 prepare 与 parent 失配：glibc `register-atfork.c` 以 `lastrun` 跳过
+  中途登记的回调，而登记了回调的模块都被钉住。
+- B：`sing_temp` 有退出钩子时，CAS 与并发 `init` 交错仍只执行一次钩子；`exit`、`quick_exit` 与 @warning 一致；销毁后在同一存储上重建
+  按 [basic.life]/8 透明替换。`copyable_atomic` 的自赋值、拷贝与移动语义与注释一致。
+- C：条目 175 之后的 Windows 后端，三点分配失败扫描（`.review/tmp/C/alloc3/p8_alloc3.cpp`，改写导入表，六种操作，首点全量、后两点各在前一点
+  之后 12 次以内）158688 次 `bad=0`；每进程第一次构造（含自检）的单点 290 次、两点 1728 次也是 0，自检抛出后下次构造会重做。只在 Wine
+  `/MT` 上跑过。
+- C：8 个线程同时第一次构造、跨线程复制与移动共享句柄，结果与参照相同，引用计数归一；成功、拒绝、复制之后 errno 都不变；条目 176 的 `'A'`
+  往返检查在 037、500（EBCDIC）、932、20127 上不误拒；POSIX 的 `posix_locale_scope` 嵌套、异常展开、空句柄都正确。
+- D：`stamp_steps_t` 对 `signed char` 到 `__int128` 及两家标准库的整数类差值都选对；分段回滚的边界（净步数 0、±1、±M、±(M+1)、2M、3M+7 等，
+  M 为差值类型最大值）96 例全部回到起点，clang-cl + MSVC STL 相同；`-Wconversion`、`-Wsign-conversion`、`-Wuseless-cast`、clang-cl `/W4` 在头文件里
+  零警告。
+- E：11 个文件的 include 没有缺失或多余，分组与字母序正确；没有行尾空白、连续空行、CRLF、制表符与错拼；注释里引用的名字都存在。
+
+### 与旧条目的出入
+
+- 条目 170 说"`int` 时越过 `INT_MAX` 是有符号溢出（同一根因）"，读来像已一并修好：Windows x86 上 `ptrdiff_t` 就是 `int`，计数没有放宽
+  （2^31 步不现实，不改代码）。（D）
+- 条目 175 说"每进程第一次构造时自检一次，不符即抛"，有三处不准：自检每个模块各做一次；构造 `"C"` 不自检（条目 183）；布局相符时也曾因
+  用户改过的格式误判（条目 178）。自检项目也已按条目 178 改过。（C）
+- 条目 165 已记下 macOS 的 libc++ 弃用 `char_traits<unsigned char>`，条目 185 的第一版又踩了一次，见「方法提示」。
+
 ## 本清单未覆盖的范围
 
 第五轮（2026-12-09，基于 `fc7edb4a`）结束时写下，第六轮（2026-12-12，基于 `d305b01c`）接手后改写：做完的项已删去，第六轮新产生的
@@ -2636,6 +2744,10 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
 加载器锁限制（条目 175 之后不存在）；只做了一部分的（十）`deof()`、（十）流级扫描已在原项里注明。确认 5 项、存疑 4 项都已处理（条目 170–177）。
 报告与探针已并入第十二轮各条目，条目里的 `.review/` 路径只是当时的出处。
 
+第十三轮（2026-12-22，基于 `292bda17`，A–D 按文件分工，E 看全部）新产生的方向放在各段末尾并标「（十三）」；（八）（十二）的 clocale 三点
+分配失败一项做完，已删去。确认 9 项、存疑 12 项都已处理（条目 178–186）。报告与探针已并入第十三轮各条目，条目里的 `.review/` 路径只是当时的
+出处。
+
 **需真机**
 
 - 条目 93 的白名单语法：第六轮真机 `grammar6`（六类 × 每类 5 万）已无问题；UCRT 终止的确切机制没有源码定不下来，修法已不依赖它。
@@ -2645,8 +2757,9 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
 - （六）条目 113 依赖 UCRT 未公开的行为：每线程只记一个名字、设另一个有名字的 locale 即冲掉。只在 Server 2022、2025（`windows-2022`、
   `windows-latest`）与 Wine 11 上验证；将来 UCRT 改了，最多退回条目 113 之前的表现。Windows 10/11 客户端、更早的 UCRT 未查。（十二）条目 175
   之后只剩 `ctype_name()` 的候选核对（`clocale_forget_parsed`）依赖它。
-- （十二）条目 175 读 UCRT 未公开的 `__crt_locale_data`：布局依据 SDK 10.0.10240 到 10.0.26100 的 UCRT 源码，CI 只在 windows-2022、windows-2025
-  上跑；Windows 10/11 客户端、更早或将来的 UCRT 未查。布局变了时每进程第一次构造即抛 `io_error`（自检），不会读错数据。
+- （十二）条目 175 读 UCRT 未公开的 `__crt_locale_data`：布局依据 SDK 10.0.10240 到 10.0.26100 的 UCRT 源码，CI 在 windows-2022、windows-2025
+  上跑，32 位布局由 windows-msvc-x86 作业覆盖；Windows 10/11 客户端、更早或将来的 UCRT 未查，arm64 没有 CI，只按与 x64 同为 LLP64 推断。布局
+  变了时，每个模块第一次构造有名字的 locale 即抛 `io_error`（自检），读 `"C"` 的 `lconv` 也先自检（条目 183），不会读错数据。
 - 条目 95 的标记页：arm64 4K 页内核已在第六轮真机核实；x86_64 的 fedora、alpine 容器各配置已在第七轮照下面的描述重写探针跑过（条目 129）；
   16K/64K 页内核仍缺机器（Ampere/Graviton 的 64K 内核、Asahi 16K）。探针用仓库真头文件，再写时照此：
   - `mark_probe.cpp`：打印 `fork_mark_storage` 的 `/proc/self/maps` 行；另一线程持锁时 fork 三轮，早登记（构造函数优先级 101）的子进程
@@ -2691,6 +2804,8 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
 - （十二）arm64 真机跑 `copyable_mutex` 的 `stress.cpp`，可作补充，已不是唯一证据。
   - 内存序已由 TSan 与 GenMC（RC11/IMM/ARMv8）的变异对照关闭。
   - qemu-user 在 x86 宿主上无意义：TSO 宿主只会出现 TSO 允许的重排。
+- （十三）系统级"Beta: 使用 Unicode UTF-8 提供全球语言支持"打开后，条目 178 的自检能否通过：修法按 NLS 当场给的代码页比较，预期通过，没有
+  实测。Wine 模拟不了，CI runner 不能重启，要用能重启的虚拟机：打开设置、重启，构造 `en-US`、`de-DE`、`""`，应都不抛。
 
 **本机可做、未做**
 
@@ -2714,8 +2829,6 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
   不在四类内）；`sing_temp` 在 Windows DLL + header-only 多模块下的行为（`iov2_export.h` 的 @warning 已把它排除在契约外）。
 - （七）Wine 自带的 builtin `ucrtbase.dll`（`/MD`）有 LC_ALL 读回名簿记错误与 EBCDIC 乱码，`ALongCompositeNameBuilds`、
   `AnEbcdicCodePageIsNamedInAscii` 等 5 条用例在其下失败或退出，属环境问题；将来若在 Wine `/MD` 下跑 CI，需排除这几条。
-- （八）clocale Windows 后端的多点分配失败：条目 130 的用例覆盖任意两点、间隔 30 以内，三点及以上没扫。（十二）条目 175 之前的后端已在
-  真 UCRT 上做过宽度内穷举（第十二轮「确认无误」）；之后的后端没有再穷举三点。
 - （八）`lru_cache` 的"大缓存扩容时分配失败"在仓库里没有用例（`alloc_failure/test_lru_cache_alloc_failure.cpp` 只用容量 4；eb3b0dc9 删去的
   `ALargeCacheStaysConsistentWhenARehashThrows` 等原先覆盖）；第八、十二轮由探针跑过，无问题。是否补用例待维护者定，改写
   `.review/tmp/A/p2_big_rehash.cpp` 时注意条目 160 的 Valgrind 跳过条件。
@@ -2748,6 +2861,10 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
 - （十二）B 的 GenMC 模型（`.review/tmp/B/genmc/`）没有覆盖"子进程里比 IOv2 早登记的回调 fork 或加锁"这条单线程路径。
   - 以后改 `catch_up_fork` 或 prepare 的写序，可在 `m2_parent.c` 上加线程复跑：`podman run --rm -v $PWD:/w:Z docker.io/genmc/genmc genmc --rc11 -- /w/m2_parent.c`。
 - （十二）GCC 16 的 libasan：多线程进程 fork 出的子进程再起线程、线程退出时，会卡在分配器区域锁上（`AsanThread::Destroy → … → Semaphore::Wait`）。与 IOv2 无关，可报上游。
+- （十三）条目 175 的自检在函数内 static 的初始化里做，其间首次 `_wcreate_locale` 可能经 UCRT 的 `try_get_*` 去 `LoadLibraryExW`，要拿加载器锁；
+  若同一模块的另一线程正持有加载器锁并进入同一个自检，就会互等。只是读码推测，本机构造不出这个时序，没有列为问题。
+- （十三）条目 186 给只定义 `__unix` 的平台补了钉住模块的分支，手头没有这样的平台，未运行验证。
+- （十三）D 的 stamp 探针（分段回滚边界、整数类差值、警告）没有在 libc++ 上跑；条目 181 的用例由 macOS CI 覆盖。
 
 **方法提示**
 
@@ -2831,4 +2948,10 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
   `--config-file`，免得 shell 引号出错。
 - （十二）条目 175 之后，以 `/MD` 在 Wine 下运行的程序构造有名字的 locale 都抛 `io_error`（Wine 的 ucrtbase 布局不同）。本机 Windows 构建用
   `/MT`、`/MTd`；涉及 `/MD` 的现象（如条目 172 的挂住）只能上 CI 或真机。
+- （十三）用到非标准字符类型的 `char_traits`（`unsigned char` 等）时，libc++ 有两种：弃用（Xcode 26.6）与没有（本机解包的 23.1.6）。不要按
+  `_LIBCPP_VERSION` 分辨：条目 185 以 `>= 190000` 当作"没有"，Xcode 26.6 也满足。推送前两种都查：
+  - 本机解包的 libc++ 直接用，即"没有"。
+  - 复制一份，给 `__fwd/string.h` 里 `char_traits` 的主模板声明加 `__attribute__((__deprecated__("…")))`，即"弃用"；以
+    `-nostdinc++ -isystem <副本> -Werror -fsyntax-only` 编译改到的测试，能复现 macOS CI 的那个错误。
+- （十三）Windows 上要核对 UCRT 给的格式数据，期望值取自 NLS 当场的回答，不要写死：用户缺省 locale 的数据带着用户自己的设置（条目 178）。
 - 审查的中间产物放在不受版本控制的 `.review/`，一轮处理完即并入本笔记并删除；下一轮的探针按各条目与本节的描述重写。
