@@ -776,6 +776,69 @@ TEST(ClocaleWrapperWindowsDeathTest, AThreadStoppedInTheLayoutCheckBlocksNoOther
 #if IOV2_TEST_WINDOWS
 namespace
 {
+// GetLocaleInfoEx as the wrapper calls it, giving a thousands separator the CRT does not have
+// while told to: what the layout check reads then differs, as where the user changes it between
+// the check's two readings.
+std::atomic<bool> g_other_separator{true};
+
+int WINAPI other_separator_get_locale_info(LPCWSTR name, LCTYPE type, LPWSTR data, int size)
+{
+    if (g_other_separator && (type & 0xFFFF) == LOCALE_STHOUSAND && size > 1)
+    {
+        data[0] = L'x';
+        data[1] = L'\0';
+        return 2;
+    }
+    return g_real_get_locale_info(name, type, data, size);
+}
+
+bool german_is_built()
+{
+    try
+    {
+        const clocale_wrapper loc("de-DE");
+        return true;
+    }
+    catch (const io_error&)
+    {
+        return false;
+    }
+}
+
+// Builds a locale while the layout check says no and once it says yes, and ends the process: 0 if
+// it was refused, refused again and then built, 2 if there was no import to redirect, 3 if it was
+// built at first, 4 if it was the second time, 5 if it was refused to the end.
+[[noreturn]] void build_once_the_layout_matches()
+{
+    if (iov2_test::redirect_import(GetModuleHandleW(nullptr), "GetLocaleInfoEx",
+                                   reinterpret_cast<void*>(&other_separator_get_locale_info),
+                                   reinterpret_cast<void**>(&g_real_get_locale_info)) == 0)
+        std::_Exit(2);
+    if (german_is_built())
+        std::_Exit(3);
+    if (german_is_built())
+        std::_Exit(4);
+    g_other_separator = false;
+    std::_Exit(german_is_built() ? 0 : 5);
+}
+}
+#endif
+
+// A layout check that says no is asked again: en-US's formats are read from the UCRT and from NLS
+// one after the other, and a user changing them in between makes them differ. That "no" used to be
+// kept, and every named locale was refused from then on.
+TEST(ClocaleWrapperWindowsDeathTest, ALayoutCheckThatFailedIsAskedAgain)
+{
+#if IOV2_TEST_WINDOWS
+    EXPECT_EXIT(build_once_the_layout_matches(), testing::ExitedWithCode(0), "");
+#else
+    GTEST_SKIP() << "the UCRT only";
+#endif
+}
+
+#if IOV2_TEST_WINDOWS
+namespace
+{
 // The user's default locale the CRT is told of, in place of the system's.
 const wchar_t* g_user_default = L"";
 decltype(&GetProcAddress) g_real_get_proc_address = nullptr;
