@@ -297,7 +297,7 @@ namespace IOv2::FacetHelper
      * 退回刚读过的 `k` 个字符 `units[0..k)`。双向迭代器后退；有 `putbackc` 的迭代器（IOv2 的
      * `ichannel_iterator`，压回区不设上限）按逆序压回；其他迭代器无法退回。压回途中 `putbackc`
      * 抛出（压回区扩容时内存耗尽）时，`units` 末尾的几个已压回，其余（较早读的）丢失：输入从已读部分
-     * 中间接着读。
+     * 中间接着读。双向迭代器的 `difference_type` 须能表示 `k`（不超过标点的长度），更窄的不支持。
      * @endif
      * @lang{EN}
      * Puts back the `k` characters just read, `units[0..k)`. A bidirectional iterator steps
@@ -305,7 +305,8 @@ namespace IOv2::FacetHelper
      * unbounded) has them pushed back in reverse order; any other iterator cannot. If
      * `putbackc` throws partway (the putback area running out of memory as it grows), the
      * last of `units` are back and the rest, read earlier, are lost: the input resumes
-     * partway into what was read.
+     * partway into what was read. A bidirectional iterator's `difference_type` has to hold `k`
+     * (at most the length of the punctuation); a narrower one is not supported.
      * @endif
      *
      * @return
