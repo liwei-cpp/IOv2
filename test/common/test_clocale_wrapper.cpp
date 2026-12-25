@@ -796,19 +796,19 @@ FARPROC WINAPI get_proc_address(HMODULE module, LPCSTR name)
     return g_real_get_proc_address(module, name);
 }
 
-// The name NLS has for LC_CTYPE of what the CRT makes of ""; empty if it refuses.
-std::wstring crt_user_default()
+// What the CRT makes of ""; every name empty if it refuses.
+detail::clocale_identity crt_user_default()
 {
     detail::clocale_forget_parsed();
     const detail::clocale_crt_locale loc = detail::clocale_crt_create(LC_ALL, L"");
     if (!loc)
         return {};
-    return detail::clocale_identity_of(detail::clocale_data_of(loc.get())).nls[detail::clocale_category_index(LC_CTYPE)];
+    return detail::clocale_identity_of(detail::clocale_data_of(loc.get()));
 }
 
 // Resolves "" with each locale as the user's default, and ends the process: 0 if all was well, 1
 // with the reason on stderr if not, 77 if the CRT asks for the user's default some other way.
-[[noreturn]] void resolve_user_defaults_without_an_ansi_code_page()
+[[noreturn]] void resolve_user_defaults()
 {
     void* unused = nullptr;
     for (const HMODULE module : {GetModuleHandleW(nullptr), GetModuleHandleW(L"ucrtbase.dll"),
@@ -826,7 +826,7 @@ std::wstring crt_user_default()
         std::fprintf(stderr, "%s\n", what.c_str());
         res = 1;
     };
-    // Whether loc's name builds its LC_CTYPE again, in another thread and for another user.
+    // Whether loc's name builds its LC_CTYPE again, in another thread and with user as the default.
     const auto builds_again = [](const clocale_wrapper& loc, const wchar_t* user) {
         g_user_default = user;
         bool again = false;
@@ -843,21 +843,24 @@ std::wstring crt_user_default()
         }).join();
         return again;
     };
-    // hi, ka and hy are neutral locales the CRT finds first for their names, "Hindi_India.1252"
-    // and so on; "Ewe_Ghana.1252" it does not read back at all.
-    for (const wchar_t* user : {L"hi-IN", L"ka-GE", L"hy-AM", L"ee-GH"})
+    // The first four have no ANSI code page, ru-RU and ja-JP another than an English system's. The
+    // CRT's names for them parse into neutral locales, "Hindi_India.1252" into hi, or, as
+    // "Ewe_Ghana.1252", into none; de-DE's gives it back on such a system.
+    for (const wchar_t* user : {L"hi-IN", L"ka-GE", L"hy-AM", L"ee-GH", L"ru-RU", L"ja-JP", L"de-DE"})
     {
         std::string name;
         for (const wchar_t c : std::wstring_view(user))
             name += static_cast<char>(c);   // ASCII
         g_user_default = user;
-        if (IsValidLocaleName(user) == FALSE || crt_user_default() != user)
+        const detail::clocale_identity by_crt = crt_user_default();
+        if (IsValidLocaleName(user) == FALSE || by_crt.nls[detail::clocale_category_index(LC_CTYPE)] != user)
             continue;
         ++seen;
         try
         {
+            // The CRT's own locale, its code page included: the wide standard streams encode by it.
             const clocale_wrapper loc("");
-            if (identity_of(loc).nls[detail::clocale_category_index(LC_CTYPE)] != user)
+            if (!(identity_of(loc) == by_crt))
                 fail(name + ": built as another locale");
             const std::string native = detail::clocale_native_name(LC_CTYPE);
             if (native != loc.ctype_name())
@@ -870,7 +873,7 @@ std::wstring crt_user_default()
                 if (oem.handle()->ctype_bcp47 != user || oem.handle()->ctype_cp != 850U)
                     fail(name + ": " + given + " is built as another locale");
             }
-            if (!builds_again(loc, L"en-US"))
+            if (!builds_again(loc, user))
                 fail(name + ": " + loc.ctype_name() + " does not build it again");
         }
         catch (const std::exception& e)
@@ -896,16 +899,18 @@ std::wstring crt_user_default()
 }
 #endif
 
-// Locales such as hi-IN have no ANSI code page; the CRT gives them the system's. Its name for one
-// parses into the neutral locale (hi), and the BCP-47 name, which does give the locale back, was
-// not tried, for want of an ANSI code page to compare: a user with such a default got io_error from
-// "" and "C" for the initial locale. The system's setting is left alone: the CRT is handed the
-// default in its place. CI runs TheNativeNameBuildsALocale under the setting itself too.
-TEST(ClocaleWrapperWindowsDeathTest, AUserDefaultWithoutAnAnsiCodePageIsBuilt)
+// The CRT gives the user's default locale the system's code page, whatever the locale's own: ru-RU
+// is built with 1252 on an English system. Its name for that, "Russian_Russia.1252", parses into
+// the neutral ru, and the BCP-47 name gives the locale's own code page (UTF-8 if it has none, as
+// hi-IN), so no name was found and such a user got io_error from "" and "C" for the initial
+// locale. The system's setting is left alone: the CRT is handed the default in its place. That
+// does not take with every CRT, and under Wine the CRT gives ru-RU 1251, so CI runs these tests
+// with the setting itself switched too.
+TEST(ClocaleWrapperWindowsDeathTest, AUserDefaultWithTheSystemsCodePageIsBuilt)
 {
 #if IOV2_TEST_WINDOWS
     int code = -1;
-    EXPECT_EXIT(resolve_user_defaults_without_an_ansi_code_page(),
+    EXPECT_EXIT(resolve_user_defaults(),
                 [&code](int status) { code = status; return status == 0 || status == 77; }, "");
     if (code == 77)
         GTEST_SKIP() << "this CRT's user default cannot be replaced, or it knows none of the locales";

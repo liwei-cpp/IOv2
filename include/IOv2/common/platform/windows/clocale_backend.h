@@ -25,9 +25,10 @@
  * `Ewe_Togo.utf8`，重新解析得英文数据）。所以 `clocale_settle` 先让 CRT 解析一个别的名字冲掉这份
  * 记忆（`clocale_forget_parsed`，同样只是 `_wcreate_locale`），再用 `_wcreate_locale` 解析候选名，
  * 看是否得到同一个 `LC_CTYPE`（`clocale_identity`：各类别的 NLS 名与代码页），依次试 CRT 的读回名、
- * 调用方的名字、BCP-47 写法（`clocale_bcp47_name`）与三字母缩写写法，都不行就拒绝构造。解析
- * 调用方的名字之前也先冲掉，同一个名字在哪个线程里构造都得到同一个 locale。冲掉的是调用线程的这份
- * 记忆，与调用方自己调 `_wcreate_locale` 或 `setlocale` 时一样。
+ * 调用方的名字、BCP-47 写法（`clocale_bcp47_name`）与三字母缩写写法，以 `""` 构造时最后再试只写
+ * 代码页的写法（`.1252`，即用户缺省 locale 加这个代码页），都不行就拒绝构造。解析调用方的名字之前也
+ * 先冲掉，同一个名字在哪个线程里构造都得到同一个 locale。冲掉的是调用线程的这份记忆，与调用方自己调
+ * `_wcreate_locale` 或 `setlocale` 时一样。
  *
  * CRT 内部分配失败由 errno 判别：UCRT 每次分配失败都把 errno 设成 `ENOMEM`，事后不清掉。这样的
  * 一次 `_wcreate_locale` 可能返回空指针，可能只设上部分类别，也可能各类别都设上了、读回名一切正常
@@ -46,11 +47,10 @@
  * 名字没有一段超过 38 个字符）。`ctype_name()` 报的 `LC_CTYPE` 名字是窄的，由
  * `clocale_pick_ctype_name` 选一个 CRT 读得回、合乎 `clocale_simple_name_core` 的写法，而且只选
  * 纯 ASCII 的：CRT 按调用线程的代码页把窄名字转成宽字符，含非 ASCII 字符的名字（如
- * `Norwegian Bokmål_Norway`）换一个代码页的线程就不认，甚至被当作无效参数而终止进程；四个候选
- * （读回名、调用方的名字、BCP-47 写法、三字母缩写写法）都不成的 locale 拒绝构造。同样的
- * 道理，调用方给的窄名字一进来就由 `clocale_widen_name` 照 CRT 的转法转成宽字符，该代码页下不
- * 合法的字节序列在这里拒绝，此后只用宽名字；只有纯 ASCII 的名字例外，不论线程代码页都按 ASCII
- * 逐字节加宽（与 CRT 只在 EBCDIC 代码页下不同）。
+ * `Norwegian Bokmål_Norway`）换一个代码页的线程就不认，甚至被当作无效参数而终止进程；上面这些
+ * 候选都不成的 locale 拒绝构造。同样的道理，调用方给的窄名字一进来就由 `clocale_widen_name` 照
+ * CRT 的转法转成宽字符，该代码页下不合法的字节序列在这里拒绝，此后只用宽名字；只有纯 ASCII 的名字
+ * 例外，不论线程代码页都按 ASCII 逐字节加宽（与 CRT 只在 EBCDIC 代码页下不同）。
  *
  * 解析时还一并保存 `LC_CTYPE` 与 `LC_COLLATE` 的 BCP-47 名字（如 `en-US`，取自内部结构的
  * `locale_name`，即 `___lc_locale_name_func` 报的那一份），供 facet 后端调用 `LCMapStringEx`、
@@ -61,8 +61,8 @@
  * `LC_CTYPE` 不接受的代码页。没有 NLS 名字的类别（`"C"`）代码页记作 0。
  *
  * `clocale_native_name` 供 `ori_facet_buf` 解析初始 locale：取 `_wcreate_locale(LC_ALL, L"")`
- * 的结果，即 `setlocale(LC_ALL, "")` 会得到的用户缺省 locale 加 ANSI 代码页（UCRT 不读环境变量，
- * 各类别都一样），名字的写法与 `ctype_name()` 相同。它同样不改线程、不起线程。
+ * 的结果，即 `setlocale(LC_ALL, "")` 会得到的用户缺省 locale 加系统的 ANSI 代码页（UCRT 不读环境
+ * 变量，各类别都一样），名字的写法与 `ctype_name()` 相同。它同样不改线程、不起线程。
  * @endif
  * @lang{EN}
  * Windows (UCRT) backend of `clocale_wrapper`.
@@ -94,7 +94,8 @@
  * (`clocale_forget_parsed`, a `_wcreate_locale` as well), then parses a candidate with
  * `_wcreate_locale` and checks that the `LC_CTYPE` is the same (`clocale_identity`: each
  * category's NLS name and code page), trying the CRT's name, the caller's, a BCP-47 spelling
- * (`clocale_bcp47_name`) and the three-letter abbreviated one in turn, and the locale is
+ * (`clocale_bcp47_name`) and the three-letter abbreviated one in turn, then, for a locale built
+ * from `""`, the code page alone (`.1252`, the user's default locale in it), and the locale is
  * refused if none does. The caller's name, too, is parsed after the CRT is made to forget, so
  * that a name builds the same locale in every thread. What is forgotten is the calling thread's
  * memory, as when the caller calls `_wcreate_locale` or `setlocale` itself.
@@ -126,9 +127,8 @@
  * back and `clocale_simple_name_core` lets it through, and in ASCII only: the CRT widens a
  * narrow name with the calling thread's code page, so a name with non-ASCII characters
  * (`Norwegian Bokmål_Norway`) names no locale in a thread of another code page, or is even taken
- * for an invalid parameter that ends the process; a locale none of the four candidates (the name
- * read back, the caller's name, the BCP-47 spelling and the three-letter abbreviated one) names
- * is refused. For the same reason a narrow name the caller gives is widened on the way in by
+ * for an invalid parameter that ends the process; a locale none of the candidates above names is
+ * refused. For the same reason a narrow name the caller gives is widened on the way in by
  * `clocale_widen_name`, as the CRT would widen it, a byte sequence that code page does not allow
  * refused there, and the name used wide from then on; only an ASCII name is read as ASCII, byte
  * for byte, whatever the thread's code page (which differs from the CRT in an EBCDIC code page
@@ -145,9 +145,9 @@
  * `LC_CTYPE` refuses. A category with no NLS name (`"C"`) has code page 0.
  *
  * `clocale_native_name` is for `ori_facet_buf`'s initial locales: what `_wcreate_locale(LC_ALL,
- * L"")` gives, as `setlocale(LC_ALL, "")` would -- the user's default locale with the ANSI code
- * page (the UCRT reads no environment variable, so every category is the same) -- spelled as
- * `ctype_name()` is. It too switches no thread and starts none.
+ * L"")` gives, as `setlocale(LC_ALL, "")` would -- the user's default locale with the system's
+ * ANSI code page (the UCRT reads no environment variable, so every category is the same) --
+ * spelled as `ctype_name()` is. It too switches no thread and starts none.
  * @endif
  */
 
@@ -588,15 +588,12 @@ inline std::wstring_view clocale_category_name(std::wstring_view all_read_back, 
 // all_read_back, spelled with its NLS name, a BCP-47 one, as the CRT takes it: "C" for "C"; the
 // NLS name alone when the category's code page is the locale's ANSI one; with ".utf8" when it
 // is UTF-8; empty for any other code page, which no such spelling carries (the CRT takes no
-// other suffix after a BCP-47 name), and for a locale NLS does not know. A locale without an ANSI
-// code page (hi-IN, ka-GE) gets the system's from the CRT: the NLS name alone then too, whatever
-// the code page, for clocale_settle to check. LC_CTYPE's and LC_COLLATE's code pages are the
-// CRT's; the other categories' are the ones their names end in, the ANSI one for a name ending
-// in none. A stand-in where the CRT's own name does not give the locale back (clocale_settle): on
-// Windows Server 2022 and 2025 it gives the very locale for every one of those found ("en-SH" for
-// "English_St Helena, Ascension, Tristan da Cunha.1252", "bin" for "Edo_Nigeria.1252"). A user's
-// default such as hi-IN goes by it too: the CRT's "Hindi_India.1252" parses into the neutral
-// "hi". Its names are short and in ASCII.
+// other suffix after a BCP-47 name), and for a locale NLS does not know. LC_CTYPE's and
+// LC_COLLATE's code pages are the CRT's; the other categories' are the ones their names end in,
+// the ANSI one for a name ending in none. A stand-in where the CRT's own name does not give the
+// locale back (clocale_settle): on Windows Server 2022 and 2025 it gives the very locale for
+// every one of those found ("en-SH" for "English_St Helena, Ascension, Tristan da Cunha.1252",
+// "bin" for "Edo_Nigeria.1252"). Its names are short and in ASCII.
 inline std::wstring clocale_bcp47_name(const clocale_identity& id, std::wstring_view all_read_back, std::size_t i)
 {
     const std::wstring_view name = clocale_category_name(all_read_back, i);
@@ -612,7 +609,7 @@ inline std::wstring clocale_bcp47_name(const clocale_identity& id, std::wstring_
     if (cp == 65001U)
         return nls + L".utf8";
     const unsigned int ansi = clocale_ansi_code_page(nls.c_str());
-    if (ansi == 0 || cp.value_or(ansi) == ansi)
+    if (ansi != 0 && cp.value_or(ansi) == ansi)
         return nls;
     return {};
 }
@@ -786,17 +783,26 @@ inline clocale_ctype_spellings clocale_ctype_spellings_of(const clocale_identity
 // LC_CTYPE's name for ctype_name(), which can be handed back to clocale_create: the first of
 // the CRT's name, the simple name the caller gave without its modifier (given_core; newer
 // Windows reports quc as "K'iche'_Guatemala.1252", which it does not take back), the BCP-47
-// spelling ("en-SH", "nb-NO.utf8"), the abbreviated one ("NOR_NOR.850") and what a composite name
-// gave LC_CTYPE (given_part; last, as ".1252" there is another locale once the user's default is)
-// that clocale_settle finds giving the locale's LC_CTYPE, of those in ASCII and shaped as
+// spelling ("en-SH", "nb-NO.utf8"), the abbreviated one ("NOR_NOR.850"), what a composite name
+// gave LC_CTYPE (given_part) and, where the caller gave "", the code page alone (".1252") that
+// clocale_settle finds giving the locale's LC_CTYPE, of those in ASCII and shaped as
 // clocale_simple_name_core lets through: clocale_create refuses any other, and the CRT reads a
 // narrow name with the calling thread's code page, so "Norwegian Bokmål_Norway" spelled in one
 // code page names no locale, or is an invalid parameter, in a thread of another. Empty if none
 // does: no name ctype_name() could report gives the locale back, and clocale_create refuses it.
 // std::bad_alloc if the CRT fails to allocate.
+//
+// The code page alone is the user's default locale in that code page, which is what "" is: the
+// CRT gives it the system's code page whatever the locale's own (ru-RU 1252 on an English
+// system), and neither its name for that, "Russian_Russia.1252", which parses into the neutral
+// ru, nor "ru-RU", which has 1251, gives it back. It comes last, as given_part does: it is another
+// locale once the user's default is.
 inline std::string clocale_pick_ctype_name(const clocale_ctype_spellings& spellings, std::wstring_view given_core,
                                            std::wstring_view given_part, const clocale_identity& id)
 {
+    std::wstring code_page_alone;
+    if (given_core.empty() && given_part.empty())
+        code_page_alone = id.ctype_cp == 65001 ? L".utf8" : L'.' + std::to_wstring(id.ctype_cp);
     const auto usable = [](std::wstring_view name) {
         if (name.empty() || !std::ranges::all_of(name, [](wchar_t c) { return c < 0x80; }))
             return std::wstring_view();
@@ -805,7 +811,7 @@ inline std::string clocale_pick_ctype_name(const clocale_ctype_spellings& spelli
     };
     const std::optional<std::wstring> settled = clocale_settle(
         {usable(spellings.read_back), usable(given_core), usable(spellings.bcp47), usable(spellings.abbreviated),
-         usable(given_part)},
+         usable(given_part), usable(code_page_alone)},
         id);
     if (!settled)
         return {};
@@ -973,14 +979,13 @@ inline bool clocale_ctype_is_utf8(clocale_handle loc) noexcept
     return loc->ctype_cp == 65001U;
 }
 
-// The locale setlocale(category, "") gives: the user's default locale with its ANSI code page,
-// or the system's if it has none, the same for every category since the UCRT reads no environment
-// variable for it. Named as ctype_name() names LC_CTYPE, so that the CRT takes the name back;
-// "C" if the CRT refuses, or if no name does (not seen, with any of a system's locales as the
-// default: its BCP-47 spelling gets the same code page from the CRT). Read off
-// _wcreate_locale(LC_ALL, L""), the calling thread's locale left alone and no thread started, as
-// clocale_create builds a locale. io_error if the UCRT's locale data is not laid out as this
-// backend reads it, std::bad_alloc if the CRT fails to allocate.
+// The locale setlocale(category, "") gives: the user's default locale with the system's ANSI code
+// page, the same for every category since the UCRT reads no environment variable for it. Named as
+// ctype_name() names LC_CTYPE, so that the CRT takes the name back; "C" if the CRT refuses, or if
+// no name gives the locale back (not expected: the code page alone names the user's default in
+// it). Read off _wcreate_locale(LC_ALL, L""), the calling thread's locale left alone and no thread
+// started, as clocale_create builds a locale. io_error if the UCRT's locale data is not laid out
+// as this backend reads it, std::bad_alloc if the CRT fails to allocate.
 inline std::string clocale_native_name(int /*category*/)
 {
     clocale_check_layout();

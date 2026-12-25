@@ -782,10 +782,10 @@ jobs:
             shared_preset: windows-msvc-installed-shared
             # The locale-name cases again with the user's format locale set to each:
             # quc, which Server 2025 reports by a narrow name the CRT cannot read
-            # back, and hi-IN, which has no ANSI code page and whose CRT name reads
-            # back as another locale. What "" resolves to there still has to build,
-            # and be named so it does.
-            user_locales: quc-Latn-GT hi-IN
+            # back, and those the CRT gives the system's code page, not their own:
+            # hi-IN, which has no ANSI one, ru-RU (1251) and ja-JP (932). What ""
+            # resolves to there still has to build, and be named so it does.
+            user_locales: quc-Latn-GT hi-IN ru-RU ja-JP
             # The public headers after a <windows.h> included without NOMINMAX,
             # as a user's code may have it.
             windows_h: true
