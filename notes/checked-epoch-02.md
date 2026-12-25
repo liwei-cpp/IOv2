@@ -6,6 +6,9 @@
 每轮一节，按时间追加在末尾；条目编号整期连续；行号以写作时为准，会漂移。每轮的完整报告先写在
 仓库根目录的 `issues.md`，并入本清单后删除。
 
+**第十四轮之后停用，只供检索**（2026-12-25）：审查改按 `rules.md` 与 `review-*.md` 的流程进行，第十四轮的确认问题、存疑与"确认无误"由
+`/review-decide` 归档到 `notes/review/common/`，不再编号写进本清单；以后各轮也写在 `notes/review/<模块>/`。
+
 ---
 
 ## 第一轮（2026-11-29，基于 `ff6ed1b2`）：`common/`
@@ -2715,6 +2718,26 @@ PR #658 之前就有。确认 9 项、存疑 12 项，都已处理（条目 178�
   用户改过的格式误判（条目 178）。自检项目也已按条目 178 改过。（C）
 - 条目 165 已记下 macOS 的 libc++ 弃用 `char_traits<unsigned char>`，条目 185 的第一版又踩了一次，见「方法提示」。
 
+---
+
+## 第十四轮（2026-12-24，基于 `4ad7b395`）：`common/`
+
+问题、存疑与"确认无误"由 `/review-decide` 归档到 `notes/review/common/`，这里只更正旧条目，免得检索时被误导。
+
+### 与旧条目的出入
+
+- 条目 51 说 `sing_temp` 单例在插件卸载后悬空"在 glibc 上不可触发（12 种组合）"：插件首建单例、又加 `-fvisibility-inlines-hidden` 构建时可以触发（存疑 E-S1）。
+- 条目 88 盘点自移动赋值时漏了 `stamp_input_iterator` 的 steppable_back 特化（D-1）；现在的说明把它列为例外。
+- 条目 116 说 `""` 的代码页是 ANSI 默认的，"BCP-47 写法总能表达"：不成立，那是系统的代码页，不是该 locale 自己的（C-2）。现在最后还试只写代码页的名字
+  （`".1252"`）。
+- 条目 129 的"prepare 与 parent 回调次数始终相等"、条目 147 以 prepare 回调开头的 `catch_up` 解决早登记回调先 `fork`：都只在 glibc 上成立，musl 上不成立（B-1，
+  已写明不支持）。
+- 条目 175 的"持有加载器锁时也可以构造"：当时若与另一线程的第一次构造重叠，会互等（C-1）；`919ef5b1` 之后才成立。
+- 条目 181 没有写 `rollback()` 抛出后重试的前提：抛出的那一步须没有移动底层迭代器（D-2）。
+- 第十三轮「确认无误」A 的"`steps_back` 转回 `difference_type` 不会截断（读码）"：差值类型比回退的步数窄时会截断（A-1）；现在的说明要求它装得下。
+- `checked-epoch-01.md` 第 724 条 C 说不经过 `iov2_export.h` 的头文件"不构成崩溃路径"：只含这些头文件的插件卸载时曾把 `libiov2` 一起带走，之后宿主 `fork` 即崩溃
+  （E-1，`1e46e18d` 修）。同一文件里"`tie_graph_mutex()::m` 没有守卫变量"也不再成立（存疑 B-S2/E-S2）。
+
 ## 本清单未覆盖的范围
 
 第五轮（2026-12-09，基于 `fc7edb4a`）结束时写下，第六轮（2026-12-12，基于 `d305b01c`）接手后改写：做完的项已删去，第六轮新产生的
@@ -2748,6 +2771,13 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
 分配失败一项做完，已删去。确认 9 项、存疑 12 项都已处理（条目 178–186）。报告与探针已并入第十三轮各条目，条目里的 `.review/` 路径只是当时的
 出处。
 
+第十四轮（2026-12-24，基于 `4ad7b395`，A–E 按文件分工）新产生的方向放在各段末尾并标「（十四）」。确认的 7 项都已处理（PR #672，2026-12-25 合入：
+E-1 `1e46e18d`、C-1 `919ef5b1`、C-2 `b7471a00` 与 `024e121f` 改了代码，A-1、B-1、D-1、D-2 只写文档 `d075fc60`），存疑 6 项未处理；两者都不并入编号条目，
+归档到 `notes/review/common/`。因此了结的（十四）各项也已删去：C-1 在真 Windows、E-1 在真 macOS 上的验证，C-1、C-2、E-1 的用例，修后重跑
+`crt_alloc_failure`。本轮做完的旧项已删去：条目 95 标记页的 16K/64K 页内核与（六）（七）的 aarch64 COPY 重定位、`p_align`（qemu-system
+真内核与 bookworm 容器，都通过）、（八）没有 gold、（十）支持下限 GCC 15 与 Clang 19、（十二）`threadlocale.obj` 变体的流与完整 facet、（十二）早登记回调的
+单线程路径（引出 B-1）、（十三）自检与加载器锁互等（造出来了，即 C-1）、（十三）stamp 探针在 libc++ 上跑；只做了一部分的在原项里注明。
+
 **需真机**
 
 - 条目 93 的白名单语法：第六轮真机 `grammar6`（六类 × 每类 5 万）已无问题；UCRT 终止的确切机制没有源码定不下来，修法已不依赖它。
@@ -2760,20 +2790,6 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
 - （十二）条目 175 读 UCRT 未公开的 `__crt_locale_data`：布局依据 SDK 10.0.10240 到 10.0.26100 的 UCRT 源码，CI 在 windows-2022、windows-2025
   上跑，32 位布局由 windows-msvc-x86 作业覆盖；Windows 10/11 客户端、更早或将来的 UCRT 未查，arm64 没有 CI，只按与 x64 同为 LLP64 推断。布局
   变了时，每个模块第一次构造有名字的 locale 即抛 `io_error`（自检），读 `"C"` 的 `lconv` 也先自检（条目 183），不会读错数据。
-- 条目 95 的标记页：arm64 4K 页内核已在第六轮真机核实；x86_64 的 fedora、alpine 容器各配置已在第七轮照下面的描述重写探针跑过（条目 129）；
-  16K/64K 页内核仍缺机器（Ampere/Graviton 的 64K 内核、Asahi 16K）。探针用仓库真头文件，再写时照此：
-  - `mark_probe.cpp`：打印 `fork_mark_storage` 的 `/proc/self/maps` 行；另一线程持锁时 fork 三轮，早登记（构造函数优先级 101）的子进程
-    回调读标记（应为 0，即内核已清零），第 3 轮在早登记回调里加被持有的锁，子进程、孙进程各加一次锁。末行打印
-    `RESULT PASS|FAIL mark=page|none fails=N`。
-  - `plugin.cpp` + `unload_host.cpp`：50 轮 `dlopen(RTLD_LOCAL)` → 插件加一次锁 → fork（子进程查插件状态、标记非 0）→ `dlclose` →
-    `RTLD_NOLOAD` 查是否卸载 → `mincore` 查标记页是否解除映射。宿主不含 IOv2。
-  - 配置：主程序 g++/clang、PIE 与否、`-static`、`-fuse-ld=gold`、`-fuse-ld=lld`；插件 g++ `-fvisibility=hidden -fno-gnu-unique`、clang 默认、
-    clang hidden、g++ 默认。
-  - 判定：主程序都应 `mark=page fails=0`，maps 行为匿名映射（偏移 0、设备 `00:00`、inode 0），早登记回调看到 0。`mark=none` 不是错误（退回
-    比进程号），64K 页时 storage 恰好一页，大于 64K 的页应得 `mark=none`。`fails>0`，或 `mark=page` 而早登记回调看到非 0，才是问题。
-    插件在条目 110 钉住之后 `unloaded=0` 是预期，`mark_made`、`anonymous`、`kids_ok` 应都是 50。
-- （六）arm64 上 64 KiB 对齐的 `fork_mark_storage` 经 libiov2.so 的 COPY 重定位进主程序后对齐能否保住（保不住则标记页 `madvise` 失败、
-  退回比进程号，属降级）。第七轮 x86_64 上 bfd、gold、lld 实测保住，aarch64 只做了 clang + lld 的交叉链接（条目 129），运行仍待真机。
 - （六）条目 116 的缩写写法：真机上只试了 nb-NO（`.850`、ISCII）。Wine 上第七轮已枚举 1184 个 locale，建成的 101 个 `bad=0`（条目 128）；
   真机统计见下面（七）一项。
 - （六）条目 106–108 的用例在 MSVC STL 上只用 clang-cl + xwin `/MT` 在 Wine 下跑过；cl.exe 与 `/MD` 未跑，可与其它真机项同批。
@@ -2784,16 +2800,16 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
     `.review/tmp/E/p1_sent.cpp` 又跑一遍，各 97/97），只剩 cl.exe；`W == optional<W>` 在各编译器上本就分歧，只记录不判。
   - 条目 106–108 与存疑 M-S1 的单文件版（不依赖 googletest）。M-S2 与 `prefix_tree` 的可抛键注入随条目 123 失效：这样的键已不满足
     `unordered_key`。
-- （七）条目 95、110 的 arm64 补充：aarch64 上 GNU ld、gold 与 g++ 在 PIE 下是否产生 COPY 重定位（第七轮只用 clang + lld 交叉链接看过：
-  非 PIE 有 `R_AARCH64_COPY` 且 64 KiB 对齐，PIE 走 GOT），4.x 内核加载 PIE 时 `p_align` 不生效的情形。
 - （七）hppa 等以函数描述符表示函数指针的 glibc 架构上，`pin_image_of(&prepare)` 拿到的可能是 ld.so 管理的描述符地址而非模块内地址，
   钉不住插件；只是读码推测，没有机器。
 - （八）条目 130 以 errno 判别分配失败，所依据的 UCRT 行为已在 windows-2022、windows-2025 的 `/MT`、`/MD` 上实测，runner 的用户区域都是
-  en-US（新套件另在用户缺省 quc-Latn-GT 下跑过）。其它用户缺省、自定义 locale，以及 Windows 10/11 客户端未测；`UcrtErrno.*` 可原样复用。
+  en-US（新套件另在用户缺省 quc-Latn-GT 下跑过）。自定义 locale 与 Windows 10/11 客户端未测；`UcrtErrno.*` 可原样复用。（十四）其它用户缺省与
+  自定义格式在 Wine `/MT` 上跑过：1184 个用户缺省没有一次误报，de-DE、ja-JP 与两套自定义格式下的注入 `bad=0`；真机未跑。
 - （八）第八轮 B 的 `p2_inject.cpp`（lru_cache 逐点注入，不依赖 googletest）可与上面 cl.exe 各项同批（`p1b_min.cpp` 在条目 131 之后已编译不过）：
   只剩 cl `/MT`、`/MD`、`/MTd`。clang-cl 的三种 CRT 第十轮已跑（`.review/tmp/A/p2_inject.cpp`，`/MT`、`/MD` 各 1342 点、`/MTd` 1052 点，`bad=0`）。
 - （十）条目 158 的上游修复 llvm#229174 合并后，用新版 clang-cl 复跑条目 158 里的程序（本机 xwin + Wine 即可），并看 #233752
-  是否随之关闭。跨翻译单元的情形（#233752 所说）本轮未测。
+  是否随之关闭。（十四）2026-12-24 查：两者都还开着，#229174 未合并；本机 clang-cl 23.1.6 上条目 158 的程序仍然出错。跨翻译单元的情形已测，也会
+  发生，且取决于目标文件的链接次序。
 - （十一）条目 169 的卡死只在 Linux 上以注入延迟演示过，macOS 真机上没有复现；改后只由 CI 编译并跑用例。真机上可照
   `.review/tmp/C/f1_guard_fork.cpp` 的做法，在 `clocale_load_mutex()` 的首次构造里注入延迟后 fork，比较改前改后子进程是否卡住。
   （十二）Linux 镜像已按当前代码复跑（`.review/tmp/C/f169/probe.cpp`：改后 PASS、改前 HANG），只差 macOS 真机。
@@ -2806,6 +2822,12 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
   - qemu-user 在 x86 宿主上无意义：TSO 宿主只会出现 TSO 允许的重排。
 - （十三）系统级"Beta: 使用 Unicode UTF-8 提供全球语言支持"打开后，条目 178 的自检能否通过：修法按 NLS 当场给的代码页比较，预期通过，没有
   实测。Wine 模拟不了，CI runner 不能重启，要用能重启的虚拟机：打开设置、重启，构造 `en-US`、`de-DE`、`""`，应都不抛。
+- （十四）C-2（用户缺省 locale 的代码页与系统的不同）：修后的代码在真机上只把用户区域切到 quc-Latn-GT、hi-IN、ru-RU、ja-JP 跑过（CI 的 windows-msvc
+  作业），没有枚举全部。修前在真机上枚举过（分支 `probe/user-default`，运行 51842214153，`/MT`、`/MD` 一致）：系统代码页 1252 时，Server 2025 上 927 个里
+  拒绝 223 个，2022 上 871 个里 211 个。再枚举时照「方法提示」替换 `GetUserDefaultLocaleName`，预期拒绝数为 0。系统代码页不是 1252 的机器没有测。
+- （十四）C-D2：`reg add "HKCU\Control Panel\International" /v sCurrency /d xxxxxxxxxxxxxxxx /f` 后构造任一有名字的 locale，看真机的 NLS 给不给 16 个字符以上的值。
+- （十四）D 的 stamp 探针（逐点抛出、视图迭代器、判定表、随机模型）没有在 cl.exe 上跑；`wchar_t` 转换通道的随机模型没有在 MSVC STL 上跑（Wine 下 `.utf8` locale
+  不可用，且 Windows 的 `wchar_t` 是 16 位，四字节字符的期望值要改成代理对）。
 
 **本机可做、未做**
 
@@ -2830,9 +2852,8 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
 - （七）Wine 自带的 builtin `ucrtbase.dll`（`/MD`）有 LC_ALL 读回名簿记错误与 EBCDIC 乱码，`ALongCompositeNameBuilds`、
   `AnEbcdicCodePageIsNamedInAscii` 等 5 条用例在其下失败或退出，属环境问题；将来若在 Wine `/MD` 下跑 CI，需排除这几条。
 - （八）`lru_cache` 的"大缓存扩容时分配失败"在仓库里没有用例（`alloc_failure/test_lru_cache_alloc_failure.cpp` 只用容量 4；eb3b0dc9 删去的
-  `ALargeCacheStaysConsistentWhenARehashThrows` 等原先覆盖）；第八、十二轮由探针跑过，无问题。是否补用例待维护者定，改写
-  `.review/tmp/A/p2_big_rehash.cpp` 时注意条目 160 的 Valgrind 跳过条件。
-- （八）本机没有 gold：条目 95 标记页探针的 `-fuse-ld=gold` 一组第八轮未跑（第七轮在容器里跑过）。
+  `ALargeCacheStaysConsistentWhenARehashThrows` 等原先覆盖）；第八、十二、十四轮由探针跑过（第十四轮三种标准库各约 85 万个注入点），无问题。是否补用例
+  待维护者定，补时注意条目 160 的 Valgrind 跳过条件。
 - （八）`test/common/crt_alloc_failure/`（条目 130）在 debug 预设下因迭代器调试只跑 errno 两项，ASan 下只跑不注入的一项，这两种构建
   里 clocale 后端的分配失败路径没有覆盖。导入表注入（改写 `HeapAlloc`/`HeapReAlloc` 的导入项，`/MD` 时连 `ucrtbase.dll` 的一起改）比顶替
   `_malloc_base` 更贴近实际：失败时 UCRT 自己的 `_malloc_base` 照常设 errno。今后 Windows 上的分配失败注入都用这种做法（见「方法提示」）。
@@ -2850,21 +2871,33 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
   U+0304）。只看到现象，归 `cvt/` 的审查。
 - （十）流级提取的逐位置扫描（`.review/tmp/E/p3_stream.cpp`）没有在 libc++、MSVC STL 上跑；带消毒器的只跑了时间 3 个 locale、数值与货币 1 个。
   （十二）经过 stamp 的 `%E` 路径已在 libc++、MSVC STL 上跑过（第十二轮「确认无误」）；数值与货币提取不经 stamp，仍没跑。
-- （十）支持下限 GCC 15、Clang 19 本机没有，第十轮全部在 g++ 16.2、clang++ 23.1 上跑；可用容器补。
 - （十一）真库的全量 MSan 构建被未插桩的 libstdc++/glibc 误报淹没（B 试过，约 30 万条），条目 159、161 的证据都来自真头文件的探针与同序的
   镜像。要在真库上跑 MSan，得连同 MSan 插桩的 libc++ 一起构建。
 - （十二）构建 `iov2.dll` 本身不需要 zlib、Botan（只有测试需要）：`cmake -S . -DIOV2_BUILD_SHARED=ON` 加 cl + Ninja 即可。审查员 C 以为要 `/MD` 版依赖，所以没在本机构建；真机探针在 runner 上现场构建。
 - （十二）Windows 后端在 ASan 下的分配失败路径只在 Linux mock 上跑过，而且是条目 175 之前的后端；clang-cl `/fsanitize=address` 要 Windows 版
   compiler-rt，本机没有。CI 的 windows-msvc-asan 作业跑 `crt_alloc_failure` 时只跑不注入的一项（见上面（八））。
-- （十二）`test/common/threadlocale/` 只覆盖构造、复制、读 facet 数据、`"C"` 下格式化与 `clocale_ops` 转换；流与完整 facet 的
-  `threadlocale.obj` 变体没有。条目 175 之后库不切换线程，预期同样不受影响。
-- （十二）B 的 GenMC 模型（`.review/tmp/B/genmc/`）没有覆盖"子进程里比 IOv2 早登记的回调 fork 或加锁"这条单线程路径。
+- （十二）B 的 GenMC 模型（`.review/tmp/B/genmc/`）：
   - 以后改 `catch_up_fork` 或 prepare 的写序，可在 `m2_parent.c` 上加线程复跑：`podman run --rm -v $PWD:/w:Z docker.io/genmc/genmc genmc --rc11 -- /w/m2_parent.c`。
 - （十二）GCC 16 的 libasan：多线程进程 fork 出的子进程再起线程、线程退出时，会卡在分配器区域锁上（`AsanThread::Destroy → … → Semaphore::Wait`）。与 IOv2 无关，可报上游。
-- （十三）条目 175 的自检在函数内 static 的初始化里做，其间首次 `_wcreate_locale` 可能经 UCRT 的 `try_get_*` 去 `LoadLibraryExW`，要拿加载器锁；
-  若同一模块的另一线程正持有加载器锁并进入同一个自检，就会互等。只是读码推测，本机构造不出这个时序，没有列为问题。
-- （十三）条目 186 给只定义 `__unix` 的平台补了钉住模块的分支，手头没有这样的平台，未运行验证。
-- （十三）D 的 stamp 探针（分段回滚边界、整数类差值、警告）没有在 libc++ 上跑；条目 181 的用例由 macOS CI 覆盖。
+- （十三）条目 186 给只定义 `__unix` 的平台补了钉住模块的分支，手头没有这样的平台。（十四）在 Linux 上以 `-U__unix__ -U__linux__ -D__unix=1` 近似编译并运行
+  （共享库、插件、`fork_backend.h`），分支走得到，`dlclose` 后模块仍在；真平台仍没有。
+- （十四）A-1、B-1 只在文档里写明限制，代码没改，也没有用例。将来若要支持 B-1 的情形（musl 上早登记的子进程回调里先 `fork`），用例要先 `malloc` 再 fork
+  （否则卡在 musl 自己的锁上），而 CI 没有 musl 作业。
+- （十四）自定义格式下"每个模块第一次构造"的分配失败注入没有做。
+- （十四）"子进程回调里再 fork"只在 glibc 2.36、2.44 与 musl 1.2.6 上跑通；macOS、bionic、FreeBSD 的登记表在嵌套 fork 时是否执行全部 prepare 回调没有查。glibc 2.31、
+  2.35 上有几组卡住，归因于 glibc 自己的登记表锁（依据条目 157），没有另做不含 IOv2 的对照。
+- （十四）aarch64 的装载与标记页用的是 `libiov2.so` 的镜像（只含 fork 记录与 `pin_module_of`），真库没有在 aarch64 上构建过；模块钉住的 15 种装载方式也没有在
+  aarch64 与 glibc 2.31 以前的版本上跑。
+- （十四）条目 51 说 `sing_temp` 单例在插件卸载后悬空"在 glibc 上不可触发"：插件首建单例、又以 `-fvisibility-inlines-hidden` 构建时有反例（E-S1）。Xcode 默认开这个开关，macOS 上没有跑。
+- （十四）`iov2.dll` 自己被卸载的情形没有验证：Windows 没有 fork 回调，E-1 的后果不适用，还有没有别的悬空登记没有查。
+- （十四）CI 的 clang 一格实际用的是 Debian 带进来的 libstdc++ 14.2 头文件，不是 `gcc:15` 的 15（`gcc15.Dockerfile:10`、`ci.yml:128–129` 的注释与此不符）；要覆盖
+  "Clang 19 + libstdc++ 15"得加 `--gcc-install-dir`。本轮在容器里以这个组合跑过 `test/common/`，`io/`、`facet/`、`cvt/` 没有跑。是否改 CI 由维护者定。
+- （十四）`facet/facet_helper.h:320` 的 `step_back` 与 A-1 同型（把 `k` 一次转成迭代器的差值类型），要千位分隔符或小数点长过 127 个字符才出错；只读了码。
+- （十四）yi_US、yi_US.cp1255 的 `timeio_conf` 在 `wchar_t`、`char8_t`、`char32_t` 上构造失败（"code_cvt::get fail: invalid external sequence"），`char` 上成功。没有查是 glibc 的数据
+  还是 `code_cvt` 的问题，归 `cvt/`。
+- （十四）`io/`、`facet/` 里带守卫的函数内静态量与 `fork` 重叠（B-S2/E-S2 的 `tie_graph_mutex()`，另有 `facet/messages.h:300` 的 `empty_msgid`）没有逐个排查，归那几层的审查。
+- （十四）状态依赖编码（结尾带移位序列）的通道与 stamp 的随机模型没有跑。
+- （十四）macOS 上 `LC_ALL`/`LANG` 指向缺类别的 locale（如 `UTF-8`）时，以 `""` 构造仍抛 `io_error`，直接给该名字却能建；与系统的 `setlocale(LC_ALL, "")` 一致，只读了码。
 
 **方法提示**
 
@@ -2954,4 +2987,11 @@ header-only 变体一项随条目 159 了结（记录里已没有析构非平凡
   - 复制一份，给 `__fwd/string.h` 里 `char_traits` 的主模板声明加 `__attribute__((__deprecated__("…")))`，即"弃用"；以
     `-nostdinc++ -isystem <副本> -Werror -fsyntax-only` 编译改到的测试，能复现 macOS CI 的那个错误。
 - （十三）Windows 上要核对 UCRT 给的格式数据，期望值取自 NLS 当场的回答，不要写死：用户缺省 locale 的数据带着用户自己的设置（条目 178）。
+- （十四）不改系统设置也能测别的用户缺省 locale：静态 UCRT 经 `GetProcAddress` 取 `GetUserDefaultLocaleName`，改写导入表里的 `GetProcAddress`，遇到这个名字就交出自己的
+  函数，即可把任意 locale 当成用户缺省，逐个枚举。C-2 就是这样查出来的。**但代码页的结论不能取自 Wine**：Wine 上 `""` 用该 locale 自己的 ANSI 代码页，真机上用
+  系统的（`GetACP()`）。C-2 因此把范围误判成"没有 ANSI 代码页的 locale"，第一版修法在 Wine 上全部通过、在真机上无效。同一个程序在真机上也能这样枚举。
+- （十四）16K、64K 页的 arm64 内核不需要真机：`qemu-system-aarch64`（TCG）直接引导发行版的内核（Ubuntu 的 `generic-64k`、Debian 的 `arm64-16k`），探针静态编译后由
+  自写的 `/init` 逐个运行。`qemu-user` 不行，它对任何 `madvise` 都返回 0 且不清零。TCG 也不能说明内存序。
+- （十四）复核"不经过某头文件"一类结论时，先用 `-M` 列出探针实际包含的头文件：`copyable_mutex.h` 会间接带进 `iov2_export.h`，插件因此被钉住，E-1 第一次复核就这样误判为
+  没有复现。同理，Debian trixie 的 `libbotan-3` 带 `STB_GNU_UNIQUE` 符号，会把 `libiov2` 一起留在内存里；g++ 编的 `libiov2` 自己也有。查卸载要用 clang 编、不带 Botan 的库。
 - 审查的中间产物放在不受版本控制的 `.review/`，一轮处理完即并入本笔记并删除；下一轮的探针按各条目与本节的描述重写。
