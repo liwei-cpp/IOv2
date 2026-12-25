@@ -22,6 +22,11 @@
  * On macOS the pin must leave a plugin the host loaded with RTLD_LOCAL hidden: a dlopen without
  * RTLD_LOCAL makes dyld take a loaded image out of hiding, its weak definitions then merged into
  * those of every image loaded later.
+ *
+ * In shared mode libiov2 registers the handlers as well, and pins itself. A plugin whose IOv2
+ * headers do not reach iov2_export.h (those of device/, say) is not pinned, and closing it
+ * unloaded the library with it, its handlers left behind as above. helpers/test_library_host.cpp
+ * loads such a plugin, in a process that links no IOv2 to keep the library loaded.
  */
 #include <support/platform_macros.h>
 
@@ -48,10 +53,26 @@
 #endif
 #endif
 
-#if defined(IOV2_TEST_FORK_ARM64E_HOST)
+#if defined(IOV2_TEST_FORK_ARM64E_HOST) || defined(IOV2_TEST_LIBRARY_HOST)
 #include <spawn.h>
+#include <sys/wait.h>
 
 extern char** environ;
+
+namespace
+{
+// Runs the host on the plugin and waits for it; its wait status, or -1 if it could not be run.
+int run_host(std::string host, std::string plugin)
+{
+    char* argv[] = {host.data(), plugin.data(), nullptr};
+    pid_t pid = 0;
+    int status = 0;
+    if (::posix_spawn(&pid, host.c_str(), nullptr, nullptr, argv, environ) != 0
+        || ::waitpid(pid, &status, 0) != pid)
+        return -1;
+    return status;
+}
+}
 #endif
 
 TEST(ForkUnload, AForkAfterAPluginIsUnloadedGivesAHealthyChild)
@@ -155,14 +176,21 @@ TEST(ForkUnload, AnArm64ePluginIsPinnedToo)
 #if !defined(IOV2_TEST_FORK_ARM64E_HOST)
     GTEST_SKIP() << "needs a Mac that runs arm64e programs, and the release or debug mode";
 #else
-    char host[] = IOV2_TEST_FORK_ARM64E_HOST;
-    char plugin[] = IOV2_TEST_FORK_ARM64E_PLUGIN;
-    char* argv[] = {host, plugin, nullptr};
-    pid_t pid = 0;
-    ASSERT_EQ(::posix_spawn(&pid, host, nullptr, nullptr, argv, environ), 0);
-    int status = 0;
-    ASSERT_EQ(::waitpid(pid, &status, 0), pid);
+    const int status = run_host(IOV2_TEST_FORK_ARM64E_HOST, IOV2_TEST_FORK_ARM64E_PLUGIN);
+    ASSERT_NE(status, -1) << "the arm64e host could not be run";
     ASSERT_TRUE(WIFEXITED(status)) << "the arm64e host died of signal " << WTERMSIG(status);
     EXPECT_EQ(WEXITSTATUS(status), 0) << "the arm64e host says why above";
+#endif
+}
+
+TEST(ForkUnload, TheLibraryStaysLoadedAfterAnUnpinnedPlugin)
+{
+#if !defined(IOV2_TEST_LIBRARY_HOST)
+    GTEST_SKIP() << "needs fork() and the installed shared library";
+#else
+    const int status = run_host(IOV2_TEST_LIBRARY_HOST, IOV2_TEST_DEVICE_PLUGIN);
+    ASSERT_NE(status, -1) << "the host could not be run";
+    ASSERT_TRUE(WIFEXITED(status)) << "the host died of signal " << WTERMSIG(status);
+    EXPECT_EQ(WEXITSTATUS(status), 0) << "the host says why above";
 #endif
 }

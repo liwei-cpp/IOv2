@@ -23,7 +23,7 @@
  * 登记的回调无法注销，它所在的模块就得一直留在内存里。macOS 卸载模块时不注销它的回调；glibc
  * 注销，但不等待正在进行的 `fork`，那次 `fork` 仍可能执行到已解除映射的模块。POSIX 后端于是在
  * header-only 模式下把登记回调的模块钉住（macOS 与 glibc；musl 从不卸载模块）；共享库模式下
- * 各模块已由 `iov2_export.h` 钉住。
+ * 登记回调的消费者模块已由 `iov2_export.h` 钉住，libiov2 自己由 POSIX 后端钉住。
  * @endif
  * @lang{EN}
  * Platform-selection entry point for registering `fork()` handlers. Each backend provides, in
@@ -53,7 +53,8 @@
  * macOS does not drop a module's handlers as it unloads the module; glibc does, but does not
  * wait for a `fork` under way, which may still run the unmapped module. So in header-only mode
  * the POSIX backend pins a module registering the handlers (on macOS and glibc; musl never
- * unloads a module); in shared mode `iov2_export.h` already pins every module.
+ * unloads a module); in shared mode `iov2_export.h` has pinned a consumer module registering
+ * them, and the POSIX backend pins libiov2 itself.
  * @endif
  */
 

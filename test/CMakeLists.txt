@@ -287,6 +287,35 @@ if(NOT WIN32 AND NOT IOV2_TEST_CONSUMER STREQUAL "installed-shared")
   endif()
 endif()
 
+# In shared mode the library registers the fork handlers too, and has to pin itself: a plugin
+# that includes only headers iov2_export.h is not among is not pinned, and closing it would
+# unload the library with it. The suite links the library, so a host that does not loads the
+# plugin. A g++-built libiov2.so stays loaded anyway, for its STB_GNU_UNIQUE symbols; one built
+# by clang, and macOS's, does not. --no-as-needed: the plugin uses no symbol of the library.
+if(NOT WIN32 AND IOV2_TEST_CONSUMER STREQUAL "installed-shared")
+  add_library(test_plugin_device_only MODULE
+      "${CMAKE_CURRENT_SOURCE_DIR}/common/fork_unload/plugins/test_plugin_device_only.cpp")
+  target_link_libraries(test_plugin_device_only PRIVATE iov2_test_subject iov2_test_options)
+  target_include_directories(test_plugin_device_only PRIVATE ${IOV2_TEST_SUBJECT_INCLUDE_DIRS})
+  target_compile_options(test_plugin_device_only PRIVATE
+      $<$<CXX_COMPILER_ID:GNU>:-fno-gnu-unique>)
+  target_link_options(test_plugin_device_only PRIVATE
+      $<$<NOT:$<PLATFORM_ID:Darwin>>:LINKER:--no-as-needed>)
+  set_target_properties(test_plugin_device_only PROPERTIES
+      LIBRARY_OUTPUT_DIRECTORY "${IOV2_TEST_BIN_DIR}")
+  add_executable(test_library_host
+      "${CMAKE_CURRENT_SOURCE_DIR}/common/fork_unload/helpers/test_library_host.cpp")
+  target_link_libraries(test_library_host PRIVATE iov2_test_options ${CMAKE_DL_LIBS})
+  target_include_directories(test_library_host PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_compile_definitions(test_library_host PRIVATE ${IOV2_TEST_PLUGIN_DEFS})
+  set_target_properties(test_library_host PROPERTIES
+      RUNTIME_OUTPUT_DIRECTORY "${IOV2_TEST_BIN_DIR}")
+  add_dependencies(test_common_fork_unload test_plugin_device_only test_library_host)
+  target_compile_definitions(test_common_fork_unload PRIVATE
+      IOV2_TEST_LIBRARY_HOST="$<TARGET_FILE:test_library_host>"
+      IOV2_TEST_DEVICE_PLUGIN="$<TARGET_FILE:test_plugin_device_only>")
+endif()
+
 # A singleton of the user's own, used from the program and from a plugin, both built with
 # -fvisibility-inlines-hidden; clang also gets -fvisibility-inlines-hidden-static-local-var,
 # which Apple clang implies, so that Linux hides what macOS does. The program exports its

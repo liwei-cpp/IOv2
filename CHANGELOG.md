@@ -311,8 +311,12 @@
   dyld 却在 `dlclose` 时真正卸载插件，此后每次 `fork` 的子进程都跳进已解除映射的地址（SIGSEGV），
   宿主自己不用 IOv2 也一样。现在这样的模块在 macOS 上载入后不可卸载，与共享库模式相同。Linux 上
   glibc 卸载模块时注销它的回调，但不等待正在进行的 `fork`，见上面 Linux 插件卸载一条。
+- 共享库模式下，`libiov2` 不再随插件一起卸载，宿主此后 `fork` 不再因此崩溃。库自己也登记
+  `pthread_atfork` 回调；只包含 `device/`、`cvt/` 等头文件的插件不会被钉住，`dlclose` 它时库的引用
+  归零，也被卸载，留下上面两条所说的后果：macOS 上此后每次 `fork` 的子进程崩溃，glibc 上与卸载同时进行的 `fork`
+  偶发崩溃。现在 `libiov2` 登记回调前先钉住自己。g++ 编出的 `libiov2.so` 本来就卸不掉，不受影响。
 - macOS 上，包含 IOv2、被宿主以 `RTLD_LOCAL` 载入的插件，不再被 IOv2 改为全局。这样的插件载入时，
-  IOv2 再 `dlopen` 它一次，使它不可卸载（共享库模式，以及上一条的 header-only 模式）；这次 `dlopen`
+  IOv2 再 `dlopen` 它一次，使它不可卸载（共享库模式，以及上面所说的 header-only 模式）；这次 `dlopen`
   不带 `RTLD_LOCAL`，dyld 遇到这种调用会把原本隐藏的映像改为全局。于是 `dlsym(RTLD_DEFAULT, …)`
   能找到插件的符号，之后载入的映像合并弱定义（inline 变量、模板实例等）时也会用上插件里的那份：两个
   插件带着同一个库的不同版本时，一个会读到另一个的数据。宿主本来以全局方式载入的插件不受影响；Linux
@@ -1332,9 +1336,16 @@ have no release line of their own.
   a host that does not use IOv2 itself. Such a module now cannot be unloaded on macOS once
   loaded, as in shared mode. glibc drops a module's handler as it unloads the module, but does
   not wait for a `fork` under way; see the Linux plugin unloading entry above.
+- In shared-library mode `libiov2` is no longer unloaded along with a plugin, which made a later
+  `fork` in the host crash. The library registers `pthread_atfork` handlers too, while a plugin
+  that includes only headers such as those of `device/` and `cvt/` is not pinned, and closing it
+  dropped the last reference to the library and unloaded it too. The rest is as for the plugins
+  above: on macOS the child of every later `fork` crashed, and on glibc, now and then, a `fork`
+  under way during the unloading. `libiov2` now pins itself before it registers the handlers. A
+  `libiov2.so` built by g++ could not be unloaded anyway, and is unaffected.
 - On macOS, a plugin that includes IOv2 and that the host loaded with `RTLD_LOCAL` is no longer
   made global by IOv2. As such a plugin loads, IOv2 opens it once more with `dlopen`, so that it
-  cannot be unloaded (in shared mode, and in header-only mode as in the entry above); that
+  cannot be unloaded (in shared mode, and in header-only mode as described above); that
   `dlopen` lacked `RTLD_LOCAL`, and on such a call dyld takes a hidden image out of hiding.
   `dlsym(RTLD_DEFAULT, …)` then found the plugin's symbols, and images loaded later merged their
   weak definitions (inline variables, template instantiations and the like) with the plugin's:
