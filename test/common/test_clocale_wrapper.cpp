@@ -46,6 +46,8 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>   // WideCharToMultiByte, to narrow as the CRT does
+
+#include <support/import_redirect.h>
 #endif
 
 using namespace IOv2;
@@ -698,6 +700,73 @@ TEST(ClocaleWrapperWindowsDeathTest, TheLayoutCheckTakesTheUsersOwnEnUsFormats)
             },
             testing::ExitedWithCode(0), "");
     }
+#else
+    GTEST_SKIP() << "the UCRT only";
+#endif
+}
+
+#if IOV2_TEST_WINDOWS
+namespace
+{
+// GetLocaleInfoEx as the wrapper calls it, stopping the thread given in its first call until let go.
+std::atomic<DWORD> g_stopped_thread{0};
+HANDLE g_stopped = nullptr;   // set once that thread has stopped
+HANDLE g_let_go = nullptr;
+decltype(&GetLocaleInfoEx) g_real_get_locale_info = nullptr;
+
+int WINAPI stopping_get_locale_info(LPCWSTR name, LCTYPE type, LPWSTR data, int size)
+{
+    DWORD self = GetCurrentThreadId();
+    if (g_stopped_thread.compare_exchange_strong(self, 0))
+    {
+        SetEvent(g_stopped);
+        WaitForSingleObject(g_let_go, INFINITE);
+    }
+    return g_real_get_locale_info(name, type, data, size);
+}
+
+// Builds a locale while another thread is stopped in the layout check, and ends the process: 0 if
+// it was built, 2 if there was no import to redirect, 3 if the first thread did not stop, 4 if
+// the second waited for it.
+[[noreturn]] void build_while_the_layout_check_is_stopped()
+{
+    g_stopped = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g_let_go = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (iov2_test::redirect_import(GetModuleHandleW(nullptr), "GetLocaleInfoEx",
+                                   reinterpret_cast<void*>(&stopping_get_locale_info),
+                                   reinterpret_cast<void**>(&g_real_get_locale_info)) == 0)
+        std::_Exit(2);
+    std::thread first([] {
+        g_stopped_thread = GetCurrentThreadId();
+        const clocale_wrapper loc("en-US");
+    });
+    if (WaitForSingleObject(g_stopped, 30'000) != WAIT_OBJECT_0)
+        TerminateProcess(GetCurrentProcess(), 3);
+    const HANDLE built = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    std::thread second([built] {
+        const clocale_wrapper loc("de-DE");
+        SetEvent(built);
+    });
+    if (WaitForSingleObject(built, 30'000) != WAIT_OBJECT_0)
+        TerminateProcess(GetCurrentProcess(), 4);
+    SetEvent(g_let_go);
+    first.join();
+    second.join();
+    std::_Exit(0);
+}
+}
+#endif
+
+// A thread stopped inside the layout check keeps no other from building a locale. The check used
+// to run in the initialization of a local static: a second thread waited for the first to finish
+// it, and where that one held the loader lock (DllMain, a DLL's static initialization) and the
+// first needed it, for the UCRT to look up its NLS functions, neither went on. A thread
+// ExitProcess had ended inside the check left every later construction waiting too. In a fresh
+// process, as Windows' death tests are, where the check has not passed yet.
+TEST(ClocaleWrapperWindowsDeathTest, AThreadStoppedInTheLayoutCheckBlocksNoOther)
+{
+#if IOV2_TEST_WINDOWS
+    EXPECT_EXIT(build_while_the_layout_check_is_stopped(), testing::ExitedWithCode(0), "");
 #else
     GTEST_SKIP() << "the UCRT only";
 #endif
