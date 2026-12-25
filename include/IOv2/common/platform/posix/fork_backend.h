@@ -5,14 +5,14 @@
  * @file fork_backend.h
  * @lang{ZH}
  * 登记 `fork()` 回调的 POSIX 后端：`pthread_atfork`，进程号取自 `getpid()`，fork 标记页在
- * Linux 上是 fork 记录里整页对齐的成员，用 `MADV_WIPEONFORK`。macOS 与 glibc 上 header-only
- * 模式下，先把回调所在的模块钉住。
+ * Linux 上是 fork 记录里整页对齐的成员，用 `MADV_WIPEONFORK`。macOS 与 glibc 上，header-only
+ * 模式的模块与 libiov2 自己登记前，先把回调所在的模块钉住。
  * @endif
  * @lang{EN}
  * POSIX backend for registering `fork()` handlers: `pthread_atfork`, with the process id
  * from `getpid()` and, on Linux, a fork mark page from `MADV_WIPEONFORK`, a page-aligned
- * member of the fork record. On macOS and glibc in
- * header-only mode the modules holding the handlers are pinned first.
+ * member of the fork record. On macOS and glibc a module in header-only mode, and libiov2
+ * itself, pins the modules holding the handlers before registering them.
  * @endif
  */
 
@@ -42,7 +42,7 @@
 #include <link.h>
 #endif
 
-#if defined(__APPLE__) && !defined(IOV2_SHARED)
+#if defined(__APPLE__) && (!defined(IOV2_SHARED) || defined(IOV2_EXPORTS))
 #include <cstdint>
 #include <cstring>
 
@@ -53,10 +53,10 @@
 
 namespace IOv2::detail
 {
-#if defined(__APPLE__) && !defined(IOV2_SHARED)
+#if defined(__APPLE__) && (!defined(IOV2_SHARED) || defined(IOV2_EXPORTS))
 /**
  * @lang{ZH}
- * 钉住 `addr` 所在的映像，使它不可卸载（macOS，header-only 模式）。
+ * 钉住 `addr` 所在的映像，使它不可卸载（macOS，header-only 模式，以及 libiov2 自己）。
  *
  * Apple 的 libpthread 只把 `pthread_atfork` 的回调追加进进程级数组，不记来自哪个映像，也没有
  * 删除的接口；dyld 却会在 `dlclose` 时真正卸载 dylib 与 bundle。登记过回调的模块一旦卸载，此后
@@ -72,7 +72,8 @@ namespace IOv2::detail
  * @endif
  *
  * @lang{EN}
- * Pins the image holding `addr`, so that it cannot be unloaded (macOS, header-only mode).
+ * Pins the image holding `addr`, so that it cannot be unloaded (macOS, header-only mode, and
+ * libiov2 itself).
  *
  * Apple's libpthread appends a `pthread_atfork` handler to a process-wide array, recording
  * neither the image it came from nor offering a way to remove it, while dyld does unload a
@@ -133,10 +134,11 @@ inline void pin_image_of(const void* addr) noexcept
 /**
  * @lang{ZH}
  * 钉住 `addr` 所在的模块，使它不可卸载（glibc）。两种模式共用这一份：header-only 模式下由
- * 下面的 `register_fork_handlers` 调用；共享库模式下由 `pin_module_of`（`src/iov2_objects.cpp`）
- * 调用，在库里编译，消费者模块的头文件里虽有它却不调用，用不到 libdl。
+ * 下面的 `register_fork_handlers` 调用；共享库模式下只在库里调用，由 `register_fork_handlers`
+ * 钉住库自己，由 `pin_module_of`（`src/iov2_objects.cpp`）钉住消费者模块，后者的头文件里虽有
+ * 它却不调用，用不到 libdl。
  *
- * header-only 模式下为什么要钉：glibc 卸载模块时注销它登记的回调，却不等待正在进行的
+ * 登记回调的模块为什么要钉：glibc 卸载模块时注销它登记的回调，却不等待正在进行的
  * `fork`：`fork` 在调用每个回调之前释放登记表的锁，`dlclose` 注销回调时不等它。另一线程的
  * `fork` 已取到本模块的回调、尚未执行完时模块解除映射，那次 `fork` 就执行到已解除映射的代码，
  * 宿主进程崩溃，崩在与模块无关的线程里。钉住后模块永不卸载，回调一直有效。这是 glibc 2.36 起，
@@ -159,11 +161,12 @@ inline void pin_image_of(const void* addr) noexcept
  *
  * @lang{EN}
  * Pins the module holding `addr`, so that it cannot be unloaded (glibc). Both modes share this
- * one: in header-only mode `register_fork_handlers` below calls it; in shared mode
- * `pin_module_of` (`src/iov2_objects.cpp`) does, compiled into the library, so a consumer
- * module's headers have it without calling it, and need no libdl.
+ * one: in header-only mode `register_fork_handlers` below calls it; in shared mode only the
+ * library does, `register_fork_handlers` to pin the library itself and `pin_module_of`
+ * (`src/iov2_objects.cpp`) to pin a consumer module, whose headers have it without calling it,
+ * and need no libdl.
  *
- * Why header-only mode pins: glibc drops a module's handlers as it unloads the module, but
+ * Why a module that registers handlers is pinned: glibc drops a module's handlers as it unloads the module, but
  * does not wait for a `fork` under way: `fork` releases the handler table's lock before it
  * calls each handler, and `dlclose` does not wait for it as it drops them. Should the module
  * be unmapped while another thread's `fork` has taken one of its handlers and not finished it,
@@ -208,13 +211,15 @@ inline void pin_image_of(const void* addr) noexcept
 #endif
 
 // Has the handlers run around every later fork(); returns pthread_atfork's result. On macOS
-// and glibc in header-only mode the module holding each handler is pinned first; pin and
-// registration take the same addresses, so the modules pinned are the ones the registered
-// handlers live in. Pinned before registering, a module never has a handler registered while
-// it can still be unloaded.
+// and glibc the module holding each handler is pinned first, in header-only mode and in libiov2
+// itself (IOV2_EXPORTS), which a plugin that includes no header reaching iov2_export.h, and so
+// is not pinned, would otherwise take with it as it is unloaded; a consumer of libiov2 that gets
+// here has been pinned by iov2_export.h. Pin and registration take the same addresses, so the
+// modules pinned are the ones the registered handlers live in. Pinned before registering, a
+// module never has a handler registered while it can still be unloaded.
 inline int register_fork_handlers(void (*prepare)(), void (*parent)(), void (*child)()) noexcept
 {
-#if (defined(__APPLE__) || defined(__GLIBC__)) && !defined(IOV2_SHARED)
+#if (defined(__APPLE__) || defined(__GLIBC__)) && (!defined(IOV2_SHARED) || defined(IOV2_EXPORTS))
     // A function pointer becomes an object pointer only through reinterpret_cast.
     // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast)
     pin_image_of(reinterpret_cast<const void*>(prepare));

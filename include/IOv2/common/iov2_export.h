@@ -53,9 +53,10 @@
  *
  * `IOV2_EXPORTS` 区分“我正在构建这个库”与“我在使用这个库”，只能在构建库时定义，各平台
  * 都是如此。Windows 上它决定 `IOV2_API` 展开为导出还是导入；各平台上，只有没定义它的消费者
- * 模块才定义 `s_module_pin`，把自己钉住、不可卸载（理由见下文关于它的 `@warning`）。
- * 消费者模块误定义它，在 ELF/Mach-O 上照样能编译、能链接，但模块不再被钉住，卸载后库里的
- * 缓存悬空。
+ * 模块才定义 `s_module_pin`，把自己钉住、不可卸载（理由见下文关于它的 `@warning`）；库自己在
+ * macOS 与 glibc 上由 `platform/posix/fork_backend.h` 在登记 fork 回调时钉住。
+ * 消费者模块误定义它，在 ELF/Mach-O 上照样能编译、能链接，但 `s_module_pin` 不再钉住模块，
+ * 卸载后库里的缓存悬空。
  *
  * @warning `IOV2_SHARED` 必须在同一次链接的所有翻译单元中“要么都定义、要么都不
  *          定义”。混用会导致一边 inline 定义、一边 extern 声明，属于 ODR 违规。
@@ -133,9 +134,10 @@
  * library", and is defined only when building the library, on every platform. On
  * Windows it decides whether `IOV2_API` exports or imports; on every platform, only a
  * consumer module, one without it, defines `s_module_pin`, which pins that module so it
- * is never unloaded (see its `@warning` below for why). A consumer that defines it
- * anyway still compiles and links on ELF/Mach-O, but its module is no longer pinned, and
- * unloading it leaves the library's caches dangling.
+ * is never unloaded (see its `@warning` below for why); the library itself is pinned on macOS
+ * and glibc by `platform/posix/fork_backend.h`, as it registers its fork handlers. A consumer
+ * that defines it anyway still compiles and links on ELF/Mach-O, but `s_module_pin` no longer
+ * pins its module, and unloading it leaves the library's caches dangling.
  *
  * @warning `IOV2_SHARED` must be defined (or left undefined) consistently across
  *          every translation unit in a single link. Mixing the two would pair an

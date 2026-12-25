@@ -294,8 +294,8 @@ inline void copyable_mutex_catch_up_fork() noexcept
  * 进行。
  *
  * 共享库模式下各模块各登记一次。这无害：prepare 与 parent 回调成对增减 `forking`，子进程里
- * 第一个执行的子进程回调做完事后清零，其余的什么都不做；包含 IOv2 头文件的模块载入后不可
- * 卸载（见 `iov2_export.h`），登记的回调地址一直有效。header-only 模式下，登记回调的模块同样
+ * 第一个执行的子进程回调做完事后清零，其余的什么都不做；包含本头文件的模块载入后不可卸载
+ * （见 `iov2_export.h`），libiov2 自己也是，登记的回调地址一直有效。header-only 模式下，登记回调的模块同样
  * 不可卸载：macOS 与 glibc 上由后端钉住（glibc 卸载模块时虽注销其回调，却不等待正在进行的
  * `fork`，见 `platform/posix/fork_backend.h`），musl 从不卸载模块。这样的插件 `dlclose` 后仍留在
  * 内存里，再以同一路径 `dlopen` 得到的仍是这一份；要载入新版本，换一个文件名。
@@ -308,8 +308,9 @@ inline void copyable_mutex_catch_up_fork() noexcept
  *
  * In shared mode every module registers them once. That is harmless: the prepare and parent
  * handlers raise and lower `forking` in pairs, and in a child the first child handler to run
- * does the work and clears it, the rest doing nothing; a module that includes IOv2 headers
- * cannot be unloaded (see `iov2_export.h`), so the registered handlers stay mapped. In
+ * does the work and clears it, the rest doing nothing; a module that includes this header
+ * cannot be unloaded (see `iov2_export.h`), nor can libiov2 itself, so the registered handlers
+ * stay mapped. In
  * header-only mode a module registering the handlers cannot be unloaded either: on macOS and
  * glibc the backend pins it (glibc drops a module's handlers as it unloads it, but does not wait
  * for a `fork` under way; see `platform/posix/fork_backend.h`), and musl never unloads a module.
