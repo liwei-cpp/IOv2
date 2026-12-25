@@ -32,6 +32,13 @@
 它们是写给审查者的底稿，而不是面向使用者的文档：结论对应写作时的代码，条目中的行号
 会随代码改动漂移，引用的探针源码也不一定保留。每个文件开头说明了它的范围与读法。
 
+### `rules.md` 与 `review-*`
+
+**审查流程**：供 Claude Code 使用的四个审查命令（`review-full.md`、`review-diff.md`、
+`review-decide.md`、`review-rework.md`）和它们共用的规则 `rules.md`，用来判断代码是否已经
+可以停止审查。`review-install.sh` 把命令装进本地的 `.claude/commands/`；用法见
+`review-usage.md`。各模块的契约与审查状态由这些命令写入 `review/<模块>/`。
+
 ### `upstream-bugs/`
 
 **跟踪相关系统的状态**：IOv2 在所依赖或与之交互的项目（GCC、LLVM 等）中发现并上报
@@ -75,6 +82,16 @@ They are reviewers' worksheets, not user documentation: each conclusion refers t
 the code as it was when written, line numbers drift as the code changes, and the
 probe sources they mention are not necessarily kept. Each file's opening section
 explains its scope and how to read it.
+
+### `rules.md` and `review-*`
+
+The **review process**: four review commands for Claude Code (`review-full.md`,
+`review-diff.md`, `review-decide.md`, `review-rework.md`) and the rules they
+share, `rules.md`, for judging whether the code has reached the point where
+review can stop. `review-install.sh` installs the commands into the local
+`.claude/commands/`; `review-usage.md` explains how to use them. The commands
+write each module's contracts and review state to `review/<module>/`. They are
+written in Chinese.
 
 ### `upstream-bugs/`
 
