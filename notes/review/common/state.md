@@ -20,14 +20,15 @@
 
 | 文件（`include/IOv2/common/` 下） | 全量轮数 | 已审到（commit） |
 |---|---|---|
-| `clocale_wrapper.h` | 14 | `4ad7b395` |
+| `clocale_wrapper.h` | 14 | `844b94a6` |
 | `platform/clocale_backend.h` | 14 | `4ad7b395` |
 | `platform/posix/clocale_backend.h` | 14 | `4ad7b395` |
-| `platform/windows/clocale_backend.h` | 2（重写后；重写前 12） | `4ad7b395` |
+| `platform/windows/clocale_backend.h` | 2（重写后；重写前 12） | `844b94a6` |
 | `platform/env_backend.h`、`platform/posix/env_backend.h`、`platform/windows/env_backend.h` | 13（第五轮没看） | `4ad7b395` |
-| `copyable_mutex.h` | 14 | `4ad7b395` |
-| `iov2_export.h` | 14 | `4ad7b395` |
-| `platform/fork_backend.h`、`platform/posix/fork_backend.h`、`platform/windows/fork_backend.h` | 12（第三轮起才有） | `4ad7b395` |
+| `copyable_mutex.h` | 14 | `844b94a6` |
+| `iov2_export.h` | 14 | `844b94a6` |
+| `platform/fork_backend.h`、`platform/posix/fork_backend.h` | 12（第三轮起才有） | `844b94a6` |
+| `platform/windows/fork_backend.h` | 12（第三轮起才有） | `4ad7b395` |
 | `lru_cache.h` | 14 | `4ad7b395` |
 | `prefix_tree.h` | 14 | `4ad7b395` |
 | `stamp_input_iterator.h` | 14 | `4ad7b395` |
@@ -39,6 +40,8 @@
 
 - `4ad7b395` 之后的代码改动只有 `windows/clocale_backend.h` 23 行、`posix/fork_backend.h` 3 行。`clocale_wrapper.h`、`copyable_mutex.h`、
   `iov2_export.h`、`platform/fork_backend.h`、`prefix_tree.h`、`stamp_input_iterator.h` 只改了注释，其余文件没有改动。
+  这 26 行代码已由 `20261225-1456-review-diff-common` 审完；还停在 `4ad7b395` 的文件，到 `844b94a6` 为止代码没有变化。
+- `844b94a6` 之后处理该次审查的 P3：头文件只改注释，另有 `windows/clocale_backend.h` 一处折行，没有代码要审。
 - `windows/clocale_backend.h` 在第十二、十三轮之间重写（175，697 行代码改了 381 行），按规则从那时起重新计数。
 
 ## 轮次记录
@@ -61,24 +64,25 @@
 | 第十二轮 2026-12-20 | 全量 | 全部 | `447c936a` | 未定级，确认 5 | | | 未知 |
 | 第十三轮 2026-12-22 | 全量 | 全部 | `292bda17` | 0 | 1（178，clocale） | 6 | 0/1/0 |
 | 第十四轮 2026-12-24 | 全量 | 全部 | `4ad7b395` | 1（190，fork） | 1（187，clocale） | 6 | 1/1/0 |
+| 20261225-1456-review-diff-common | diff | `windows/clocale_backend.h`、`clocale_wrapper.h`、`posix/fork_backend.h`、`platform/fork_backend.h`、`copyable_mutex.h`、`iov2_export.h`；`4ad7b395..844b94a6` | `844b94a6` | 0 | 0 | 0 | 0/0/0 |
 
 ## 覆盖表
 
-依据是第十二至十四轮的记录；"运行"指已运行验证。
+依据是第十二至十四轮与 `20261225-1456-review-diff-common`（下称 1456）的记录；"运行"指已运行验证。
 
 | 单元 | 检查项 | 状态 |
 |---|---|---|
-| clocale | 分配失败、中途抛出 | 运行：`crt_alloc_failure` 与三点注入；修后已重跑 |
-| | 并发首次使用 | 运行：8 线程同时首次构造；187–189 的改动未经独立审查 |
-| | 加载器锁、静态初始化与析构、卸载 | 运行：`io.objects.loader_lock`、`threadlocale` 套件 |
+| clocale | 分配失败、中途抛出 | 运行：`crt_alloc_failure` 与三点注入；1456 补了首次构造时的 288 点（该套件到不了布局自检里的分配点） |
+| | 并发首次使用 | 运行：真机 2 × 150 个进程，各 16 线程同时首次构造；自检从"不符"变为"相符"时 8 线程并发。原子标志用 relaxed 足够：仅读码，因为它不发布别的数据 |
+| | 加载器锁、静态初始化与析构、卸载 | 运行：`io.objects.loader_lock`、`threadlocale` 套件；1456 对照了首个线程停在自检里时，`DllMain` 与 `ExitProcess` 途中的构造。cl.exe 下标志没有守卫：仅读码 |
 | | `fork` | 运行（Linux 镜像）；macOS 真机只跑用例，接受风险（169） |
-| | 名字与格式的边界值 | 运行：真机枚举过；修后的用户缺省区域还没有枚举，见待办 |
+| | 名字与格式的边界值 | 运行：真机枚举全部用户缺省区域，Server 2022（871 个）、2025（927 个）拒绝数都是 0；系统代码页换成 65001、932、936、1251、1256、874、1258 也是 0，名字都交得回，用户区域改变后代码页不变（1456） |
 | | 平台 | 运行：glibc 2.31、2.44，macOS，Server 2022、2025，x86；Windows 10/11 客户端接受风险，因为自检不符时只会抛异常 |
 | | 重入 | 不适用：不调用用户代码 |
 | fork 与模块钉住 | 分配失败、`TMutex` 构造抛出 | 运行；析构里再次抛出已接受（202） |
 | | 回调里再加锁、再 `fork` | 运行：glibc 19 组；macOS 接受风险（204） |
 | | 并发与内存序 | 运行：TSan、GenMC |
-| | 静态析构、卸载 | 运行：15 种装载方式，`fork_unload` 套件；`iov2.dll` 仅读码，因为源码里没有进程级登记 |
+| | 静态析构、卸载 | 运行：15 种装载方式，`fork_unload` 套件；`iov2.dll` 仅读码，因为源码里没有进程级登记。`libiov2` 钉住自己（1456）：glibc 2.31、2.35、2.36、2.44 上改前卸载、改后留下，另有删除、改名、`chroot`、memfd 等情形；macOS 只有 CI 上一种情形，改前失败没有对照，库文件改名、删除后仍钉得住仅读码 |
 | | 边界值（嵌套 fork 计数、进程号相同） | 运行（71、140） |
 | | 平台 | 运行：glibc 2.31–2.44，macOS，4K/16K/64K 页内核 |
 | lru_cache | 分配失败；重入；移动与自移动；容量边界；三种标准库 | 运行 |
@@ -119,7 +123,6 @@
 
 | 内容 | 用户影响 | 何时做 |
 |---|---|---|
-| 在真机上枚举全部用户缺省区域，预期拒绝数为 0。程序与工作流在 `.review/tmp/r14fix/probe-user-default/` | 仍被拒的区域，用户写 `clocale_wrapper("")` 就抛异常，标准流退成 `"C"` | 现在，随 clocale 的 `/review-diff` |
 | 打开系统的"Beta: 使用 Unicode UTF-8"后，构造 `en-US`、`de-DE`、`""`，应都不抛（178） | 若自检误判，开了这个设置的用户，所有有名字的 locale 都抛异常 | 有能重启的 Windows 虚拟机时 |
 | 用新的 clang-cl 复跑条目 158 的程序 | 同一翻译单元里静态对象先于 inline 变量初始化，会用到没建好的单例 | clang-cl 升级到含 llvm#229174 的版本时 |
 
@@ -132,3 +135,4 @@
 | 2026-12-25 | 全部 | 审查改按 `notes/rules.md` 进行，`checked-epoch-02.md` 停用 |
 | 2026-12-25 | fork 与模块钉住 | 解除第十四轮 E-1（190）引起的 HOLD：收紧契约为"登记 fork 回调之前必须已经钉住"，不改设计；审完 `1e46e18d` 的 3 行即可判断终止 |
 | 2026-12-25 | clocale、fork 与模块钉住、lru_cache、sing_temp | 接受 200–204 五条为已知风险，代码不改 |
+| 2026-12-25 | fork 与模块钉住 | 钉住失败时不报错、照样登记 fork 回调，代码不改，写进契约（20261225-1456-review-diff-common-G1） |
