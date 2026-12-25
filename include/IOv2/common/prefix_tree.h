@@ -12,6 +12,7 @@
  */
 
 #pragma once
+
 #include <IOv2/common/iochannel_defs.h>
 #include <IOv2/common/metafunctions.h>
 
@@ -235,7 +236,12 @@ public:
         {
             if (strs[i] == nullptr)
                 throw std::runtime_error("prefix_tree: null pointer in input vector");
-            add(strs[i], static_cast<TValue>(i));
+            // Not as a basic_string_view: from LLVM 19 on, libc++ has no std::char_traits for
+            // unsigned char, int and the like.
+            const CharT* end = strs[i];
+            while (!(*end == CharT()))
+                ++end;
+            add(strs[i], end, static_cast<TValue>(i));
         }
     }
 

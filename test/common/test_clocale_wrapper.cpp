@@ -761,6 +761,20 @@ TEST(ClocaleWrapperWindows, EverySystemLocaleIsTheOneSetlocaleGives)
 #endif
 }
 
+// "C" is built without the layout check, which reading its lconv makes up for.
+TEST(ClocaleWrapperWindows, TheLconvOfCIsReadOnceTheLayoutIsChecked)
+{
+#if IOV2_TEST_WINDOWS
+    const clocale_wrapper c("C");
+    static_assert(!noexcept(detail::clocale_lconv(c.handle())));
+    const lconv& data = detail::clocale_lconv(c.handle());
+    EXPECT_STREQ(data.decimal_point, ".");
+    EXPECT_STREQ(data.thousands_sep, "");
+#else
+    GTEST_SKIP() << "the UCRT only";
+#endif
+}
+
 // The CRT does not know "POSIX", so neither does the wrapper.
 TEST(ClocaleWrapperWindows, PosixIsNotAName)
 {

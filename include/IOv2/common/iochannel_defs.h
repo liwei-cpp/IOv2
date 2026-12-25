@@ -12,6 +12,7 @@
  */
 
 #pragma once
+
 #include <IOv2/common/metafunctions.h>
 #include <IOv2/device/device_concepts.h>
 

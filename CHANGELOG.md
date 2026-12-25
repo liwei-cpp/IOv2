@@ -23,6 +23,8 @@
   `collate`、`timeio` 的配置类改用它，不再是 `clocale_wrapper` 的友元。
 - `clocale_wrapper::ctype_name()`：本 locale 的 `LC_CTYPE` 类别解析后的名字，即原来 `name()`
   报的那个，名字取自哪个类别从函数名上就看得出。
+- `copyable_mutex<TMutex>` 转发限时加锁 `try_lock_for()`、`try_lock_until()`、`try_lock_shared_for()`、
+  `try_lock_shared_until()`，`TMutex` 有哪个就有哪个（如 `std::timed_mutex`、`std::shared_timed_mutex`）。
 
 #### 变更
 
@@ -52,7 +54,7 @@
   名字才算复合名字，末尾可以有一个 `;`。此前 CRT 只要有一个类别认得就接受，缺的和不认得的类别沿用
   调用线程原来的 locale：`"LC_CTYPE=C"` 的结果随调用线程而变，含不认得类别的名字悄悄得到别的 locale。
 - Windows 上，`clocale_wrapper` 读 UCRT 未公开的内部数据 `__crt_locale_data`（Windows SDK 10.0.10240 到
-  10.0.26100 的 UCRT 源码里布局相同），每个进程第一次构造时核对一次，不符时构造抛 `io_error`。Wine 自带的
+  10.0.26100 的 UCRT 源码里布局相同），每个模块第一次构造时核对一次，不符时构造抛 `io_error`。Wine 自带的
   `ucrtbase.dll` 布局不同：以动态 CRT（`/MD`）在 Wine 下运行的程序，构造有名字的 locale 与解析用户缺省
   locale 都抛 `io_error`；静态链接 UCRT（`/MT`）的程序不受影响。共享库模式下 `clocale_wrapper` 的内部
   结构随之改变，已在上面「共享库模式不兼容」一条之列。
@@ -875,6 +877,9 @@ have no release line of their own.
   no longer friends of `clocale_wrapper`.
 - `clocale_wrapper::ctype_name()`: the resolved name of this locale's `LC_CTYPE` category,
   the one `name()` reported, now saying in its own name which category that is.
+- `copyable_mutex<TMutex>` forwards the timed locks `try_lock_for()`, `try_lock_until()`,
+  `try_lock_shared_for()` and `try_lock_shared_until()`, whichever `TMutex` has
+  (`std::timed_mutex`, `std::shared_timed_mutex`).
 
 #### Changed
 
@@ -920,7 +925,7 @@ have no release line of their own.
   quietly got another locale.
 - On Windows, `clocale_wrapper` reads the UCRT's undocumented internal `__crt_locale_data` (laid
   out the same in the UCRT sources of every Windows SDK from 10.0.10240 to 10.0.26100), checked
-  once per process at the first construction, which throws `io_error` if it does not match.
+  once per module at the first construction, which throws `io_error` if it does not match.
   Wine's own `ucrtbase.dll` lays it out otherwise: a program running under Wine with the dynamic
   CRT (`/MD`) throws `io_error` building a named locale or resolving the user's default one; one
   linking the UCRT statically (`/MT`) does not. In shared mode the internal structure behind

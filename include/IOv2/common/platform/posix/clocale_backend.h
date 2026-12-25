@@ -56,6 +56,7 @@
 #include <IOv2/common/copyable_mutex.h>
 #include <IOv2/common/iov2_export.h>
 
+#include <cstddef>
 #include <cwchar>
 #include <mutex>
 #include <xlocale.h>

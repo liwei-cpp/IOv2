@@ -96,7 +96,7 @@
 #include <string>
 #include <unordered_map>
 
-#if defined(__unix__) || defined(__APPLE__)
+#if defined(__unix__) || defined(__unix) || defined(__APPLE__)
 #include <dlfcn.h>
 #endif
 
@@ -335,7 +335,7 @@ IOV2_API copyable_mutex<std::mutex>& clocale_load_mutex()
 }
 #endif
 
-#if defined(__unix__) || defined(__APPLE__)
+#if defined(__unix__) || defined(__unix) || defined(__APPLE__)
 IOV2_API void pin_module_of(const void* addr) noexcept
 {
 #if defined(__GLIBC__)

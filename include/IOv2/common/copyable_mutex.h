@@ -342,7 +342,8 @@ namespace IOv2
  * `io_mutex()` 上再次加锁时必须用递归形态，否则同一线程自锁死锁。只要 `TMutex`
  * 满足 `BasicLockable`/`Lockable`，本包装即照样满足，可直接用于 `std::lock_guard`、
  * `std::unique_lock`、`std::scoped_lock` 等。`TMutex` 提供 `lock_shared()` 一族时（如
- * `std::shared_mutex`）也照样转发，可用于 `std::shared_lock`。
+ * `std::shared_mutex`）也照样转发，可用于 `std::shared_lock`；提供 `try_lock_for()` 等限时加锁时
+ * （如 `std::timed_mutex`、`std::shared_timed_mutex`）同样转发。
  *
  * **跨 `fork()` 可用**（POSIX）：`fork()` 只把调用它的线程带进子进程，别的线程持有的锁在
  * 子进程里永远不会释放——裸用 `std::mutex` 时，子进程一加锁就永久阻塞，例如多线程程序
@@ -352,8 +353,8 @@ namespace IOv2
  * 时的静态析构）；在比 IOv2 更早登记的 `pthread_atfork` 子进程回调里加锁也是如此（只有一种
  * 例外：没有 fork 标记页（Linux 内核早于 4.14、沙箱拒绝 `MADV_WIPEONFORK`、页大于 64 KiB 等），
  * 又 fork 进另一个 PID 命名空间、子进程号恰与父进程相同时，这样的回调里加锁不受保护）。这一切
- * 靠程序启动时登记的 `pthread_atfork` 回调；登记失败时本类不报错，此后
- * fork 出的子进程里与裸用 `TMutex` 相同。glibc 只在内存不足时登记失败；macOS 的登记表有上限
+ * 靠程序启动时登记的 `pthread_atfork` 回调；登记失败时本类不报错，此后 fork 出的子进程里与裸用
+ * `TMutex` 相同。glibc 只在内存不足时登记失败；macOS 的登记表有上限
  * （`vm_page_size / 24` 项，x86_64 上 170、arm64 上 682，登记永不删除），header-only 模式下每个
  * 使用 IOv2 的模块各占一项，表被程序里别的登记占满时 IOv2 的登记也失败（返回 `ENOMEM`）。
  * 回调登记在载入该模块的那份 libc 里：经 glibc 的 `dlmopen` 载入另一链接命名空间的模块，登记进
@@ -399,7 +400,8 @@ namespace IOv2
  * `BasicLockable`/`Lockable`, so does this wrapper, so it drops directly into
  * `std::lock_guard`, `std::unique_lock`, `std::scoped_lock`, etc. When `TMutex` has the
  * `lock_shared()` family (`std::shared_mutex`, say), those are forwarded too, so it works
- * with `std::shared_lock`.
+ * with `std::shared_lock`; and so are the timed locks, `try_lock_for()` and the like, when it
+ * has them (`std::timed_mutex`, `std::shared_timed_mutex`).
  *
  * **Usable across `fork()`** (POSIX): `fork()` takes only the calling thread into the child,
  * so a lock another thread held is never released there -- with a bare `std::mutex` the
@@ -409,15 +411,14 @@ namespace IOv2
  * destroys without locking is rebuilt first as well (a libc++ `std::shared_mutex` or
  * `std::timed_mutex` some thread was waiting on at the fork would otherwise wait forever, as
  * it is destroyed, for a thread that did not come along -- in the static destructors the
- * child runs on `exit()`, say); so it is, too, when
- * the lock is taken in a `pthread_atfork` child handler registered before IOv2's (with one
- * exception: where there is no fork mark page -- a Linux kernel older than 4.14, a sandbox
- * refusing `MADV_WIPEONFORK`, pages larger than 64 KiB and the like -- a fork into another PID
- * namespace that gives the child its parent's process id leaves a lock in such a handler
- * unprotected). All this
- * rests on `pthread_atfork` handlers registered at program start; if registration fails,
- * this class does not report it, and in the children of later forks it behaves as a bare
- * `TMutex`. glibc fails to register only when out of memory; macOS caps its table
+ * child runs on `exit()`, say); so it is, too, when the lock is taken in a `pthread_atfork`
+ * child handler registered before IOv2's (with one exception: where there is no fork mark
+ * page -- a Linux kernel older than 4.14, a sandbox refusing `MADV_WIPEONFORK`, pages larger
+ * than 64 KiB and the like -- a fork into another PID namespace that gives the child its
+ * parent's process id leaves a lock in such a handler unprotected). All this rests on
+ * `pthread_atfork` handlers registered at program start; if registration fails, this class
+ * does not report it, and in the children of later forks it behaves as a bare `TMutex`. glibc
+ * fails to register only when out of memory; macOS caps its table
  * (`vm_page_size / 24` entries, 170 on x86_64 and 682 on arm64, never removed), in
  * header-only mode every module using IOv2 takes an entry, and once other registrations in
  * the program fill the table, IOv2's fails too (with `ENOMEM`). The handlers go to the libc
@@ -483,6 +484,19 @@ public:
         refresh_after_fork();
         return m_mutex.try_lock();
     }
+    // The timed locks take any type TMutex's do, which spares every stream header <chrono>.
+    template <typename TDuration>
+    bool try_lock_for(const TDuration& rel_time) requires requires (TMutex& m) { m.try_lock_for(rel_time); }
+    {
+        refresh_after_fork();
+        return m_mutex.try_lock_for(rel_time);
+    }
+    template <typename TTimePoint>
+    bool try_lock_until(const TTimePoint& abs_time) requires requires (TMutex& m) { m.try_lock_until(abs_time); }
+    {
+        refresh_after_fork();
+        return m_mutex.try_lock_until(abs_time);
+    }
 
     void lock_shared() requires requires (TMutex& m) { m.lock_shared(); }
     {
@@ -497,6 +511,20 @@ public:
     {
         refresh_after_fork();
         return m_mutex.try_lock_shared();
+    }
+    template <typename TDuration>
+    bool try_lock_shared_for(const TDuration& rel_time)
+        requires requires (TMutex& m) { m.try_lock_shared_for(rel_time); }
+    {
+        refresh_after_fork();
+        return m_mutex.try_lock_shared_for(rel_time);
+    }
+    template <typename TTimePoint>
+    bool try_lock_shared_until(const TTimePoint& abs_time)
+        requires requires (TMutex& m) { m.try_lock_shared_until(abs_time); }
+    {
+        refresh_after_fork();
+        return m_mutex.try_lock_shared_until(abs_time);
     }
 
 private:

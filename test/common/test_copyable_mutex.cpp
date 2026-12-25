@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <concepts>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -107,6 +108,27 @@ namespace
 static_assert(!has_try_lock<copyable_mutex<basic_lockable_only>>);
 static_assert(has_try_lock<copyable_mutex<>>);
 static_assert(has_try_lock<copyable_mutex<std::recursive_mutex>>);
+
+// 限时加锁同样只在 TMutex 有时才有。
+namespace
+{
+    template <typename M>
+    concept has_timed_locks = requires (M& m, std::chrono::milliseconds d, std::chrono::steady_clock::time_point t)
+    { { m.try_lock_for(d) } -> std::same_as<bool>; { m.try_lock_until(t) } -> std::same_as<bool>; };
+
+    template <typename M>
+    concept has_shared_timed_locks = requires (M& m, std::chrono::milliseconds d, std::chrono::steady_clock::time_point t)
+    { { m.try_lock_shared_for(d) } -> std::same_as<bool>; { m.try_lock_shared_until(t) } -> std::same_as<bool>; };
+}
+
+static_assert(!has_timed_locks<copyable_mutex<>>);
+static_assert(!has_timed_locks<copyable_mutex<std::shared_mutex>>);
+static_assert(has_timed_locks<copyable_mutex<std::timed_mutex>>);
+static_assert(has_timed_locks<copyable_mutex<std::recursive_timed_mutex>>);
+static_assert(has_timed_locks<copyable_mutex<std::shared_timed_mutex>>);
+static_assert(!has_shared_timed_locks<copyable_mutex<std::timed_mutex>>);
+static_assert(!has_shared_timed_locks<copyable_mutex<std::shared_mutex>>);
+static_assert(has_shared_timed_locks<copyable_mutex<std::shared_timed_mutex>>);
 
 // 默认构造会抛的 TMutex（如 boost::mutex 抛 thread_resource_error）：包装的三个构造照实不是
 // noexcept，抛出的异常传到调用方，而不是 std::terminate。
@@ -406,6 +428,42 @@ TEST(CopyableMutex, SharedFlavorForwardsTheSharedLocks)
     m.unlock();
 }
 
+// TMutex 有限时加锁时照样转发，可用于 std::unique_lock、std::shared_lock 的限时构造。
+TEST(CopyableMutex, TimedFlavorForwardsTheTimedLocks)
+{
+    using namespace std::chrono_literals;
+    // Runs f in another thread, as the one holding a lock may not ask for it again.
+    const auto elsewhere = [](auto f) {
+        bool res = false;
+        std::thread([&] { res = f(); }).join();
+        return res;
+    };
+
+    copyable_mutex<std::timed_mutex> m;
+    {
+        const std::unique_lock lock(m, 1s);
+        ASSERT_TRUE(lock.owns_lock());
+        EXPECT_FALSE(elsewhere([&] { return m.try_lock_for(1ms); }));
+        EXPECT_FALSE(elsewhere([&] { return m.try_lock_until(std::chrono::steady_clock::now() + 1ms); }));
+    }
+    EXPECT_TRUE(m.try_lock_until(std::chrono::steady_clock::now() + 1s));
+    m.unlock();
+
+    copyable_mutex<std::shared_timed_mutex> s;
+    {
+        const std::shared_lock lock(s, 1s);
+        ASSERT_TRUE(lock.owns_lock());
+        EXPECT_FALSE(elsewhere([&] { return s.try_lock_for(1ms); }));   // a writer has to wait
+        EXPECT_TRUE(elsewhere([&] {                                     // readers share it
+            const std::shared_lock other(s, std::chrono::steady_clock::now() + 1s);
+            return other.owns_lock();
+        }));
+    }
+    EXPECT_TRUE(s.try_lock_for(1s));
+    EXPECT_FALSE(elsewhere([&] { return s.try_lock_shared_for(1ms); }));
+    s.unlock();
+}
+
 // ---------------------------------------------------------------------------
 // 8. 跨 fork()：fork 时另一线程持有的锁，在子进程里仍能加锁。fork() 只把调用它的线程
 //    带进子进程，裸 std::mutex 在子进程里会永久阻塞（多线程程序 fork 后 exec 失败、
@@ -499,6 +557,27 @@ TEST(CopyableMutex, ALockAnotherThreadHeldAtForkIsUsableInTheChild)
         SCOPED_TRACE("std::shared_mutex");
         check_exclusive_held_across_fork<copyable_mutex<std::shared_mutex>>();
     }
+#else
+    GTEST_SKIP() << "needs fork()";
+#endif
+}
+
+// 限时加锁也是子进程里的第一次加锁，同样先重建：否则等到超时，加不上。
+TEST(CopyableMutex, ATimedLockAnotherThreadHeldAtForkIsUsableInTheChild)
+{
+#if IOV2_TEST_LINUX_GLIBC || IOV2_TEST_MACOS
+    using mutex_type = copyable_mutex<std::shared_timed_mutex>;
+    const auto check = [](auto take) {
+        mutex_type m;
+        while_another_thread_holds(m, [](auto& x) { x.lock(); }, [](auto& x) { x.unlock(); }, [&] {
+            EXPECT_TRUE(child_gets_through([&] { return take(m); }));
+        });
+    };
+    constexpr std::chrono::milliseconds wait{100};
+    check([=](mutex_type& m) { return m.try_lock_for(wait); });
+    check([=](mutex_type& m) { return m.try_lock_until(std::chrono::steady_clock::now() + wait); });
+    check([=](mutex_type& m) { return m.try_lock_shared_for(wait); });
+    check([=](mutex_type& m) { return m.try_lock_shared_until(std::chrono::steady_clock::now() + wait); });
 #else
     GTEST_SKIP() << "needs fork()";
 #endif
