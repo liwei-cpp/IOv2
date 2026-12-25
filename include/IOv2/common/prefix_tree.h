@@ -40,7 +40,9 @@ namespace IOv2
  * 做最长前缀匹配的前缀树（Trie），用于 IOv2 内部组件。
  *
  * @tparam CharT 字符类型，满足 `unordered_key`：哈希与 `==` 不抛出，结果分别就是 `std::size_t`
- *               与 `bool`
+ *               与 `bool`。还须有 `std::char_traits<CharT>`：`char`、`wchar_t`、`char8_t`、
+ *               `char16_t`、`char32_t` 自带，程序自己的类型须特化它；`unsigned char` 等没有标准的
+ *               特化，libc++ 上编译不过或报弃用
  * @tparam TValue 与字符串关联的值类型，必须可复制（`add` 与 `max_match` 复制赋值它）、可比较
  *
  * @note 此类供内部使用，不提供完整的公共接口（如 remove、clear、size）。
@@ -71,7 +73,11 @@ namespace IOv2
  * A prefix tree (trie) for longest-prefix matching, used by IOv2's internal components.
  *
  * @tparam CharT Character type, satisfying `unordered_key`: its hash and `==` do not throw,
- *               and yield `std::size_t` and `bool` themselves
+ *               and yield `std::size_t` and `bool` themselves. It needs a
+ *               `std::char_traits<CharT>` too: `char`, `wchar_t`, `char8_t`, `char16_t` and
+ *               `char32_t` have one, and a program's own type has to specialize it; the standard
+ *               has none for `unsigned char` and the like, which on libc++ do not compile or are
+ *               reported as deprecated
  * @tparam TValue Value type associated with strings, must be copyable (`add` and `max_match`
  *                copy-assign it) and equality comparable
  *
@@ -236,12 +242,7 @@ public:
         {
             if (strs[i] == nullptr)
                 throw std::runtime_error("prefix_tree: null pointer in input vector");
-            // Not as a basic_string_view: from LLVM 19 on, libc++ has no std::char_traits for
-            // unsigned char, int and the like.
-            const CharT* end = strs[i];
-            while (!(*end == CharT()))
-                ++end;
-            add(strs[i], end, static_cast<TValue>(i));
+            add(strs[i], static_cast<TValue>(i));
         }
     }
 
