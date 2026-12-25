@@ -11,19 +11,23 @@ Windows、Wine、libc++、GenMC 的探针做法见该文件的「方法提示」
      - 根因：真机上 `""` 得到用户区域加**系统**的 ANSI 代码页；读回名（`Russian_Russia.1252`）解析成中性的 `ru`，`ru-RU` 又得到自己的 1251，候选名都对不上。
      - 范围：系统代码页 1252 时，Server 2025 上 927 个区域中 223 个，2022 上 871 个中 211 个，含 ru-RU、ja-JP、ko-KR、pl-PL。
      - 修法：以 `""` 构造时最后试只写代码页的名字（`".1252"`）；复合名里给 `LC_CTYPE` 的名字也放在最后试。`b7471a00`、`024e121f`。
-     - 放弃：`b7471a00` 第一版让没有 ANSI 代码页的也试 BCP-47 写法，只在 Wine 上有效，真机上无效，已撤掉。
-     - 测试：`AUserDefaultWithTheSystemsCodePageIsBuilt`；CI 把用户区域切到 quc-Latn-GT、hi-IN、ru-RU、ja-JP 各跑一遍。
-     - 未做：修后没有在真机上枚举全部区域（见 `state.md` 待办）。
+     - 放弃：`b7471a00` 第一版让没有 ANSI 代码页的也试 BCP-47 写法，只在本机有效，真机上无效，已撤掉。本机链接的是 2015 年的 UCRT，
+       它对 `""` 用 locale 自己的代码页；起初误以为是 Wine 的缘故。
+     - 测试：`AUserDefaultWithTheSystemsCodePageIsBuilt`；CI 把用户区域切到 quc-Latn-GT、hi-IN、ru-RU、ja-JP 各跑一遍，`/MD` 的普通步骤里它是跳过的。
+     - 修后真机枚举（`20261225-1456-review-diff-common`）：Server 2022 的 871 个、2025 的 927 个区域，拒绝数都是 0。
+     - 没有仓库用例：系统代码页为 65001 时报 `".utf8"`，只有上面那次真机探针证明。改 `clocale_pick_ctype_name` 时要重跑。
 188. **Windows：布局自检放在函数内 `static` 的初始化里，与持有加载器锁的线程互等而死锁**（C-1，P2，修复引入 `e0daa756`）
      - 根因：初始化期间 UCRT 惰性解析 NLS 函数，要拿加载器锁；持锁的另一线程进入同一模块的自检，等初始化完成。
      - 修法：改为原子标志，自检通过才记下，几个线程同时算无害。`919ef5b1`。测试 `AThreadStoppedInTheLayoutCheckBlocksNoOther`。
      - 定 P2：要 `/MT`、本模块此前没建过有名字的 locale、约 1 ms 内恰有线程持加载器锁进入本模块。修前的死锁只在 Wine 上复现过。
 189. **Windows：自检途中用户改了 en-US 的格式，"不符"被缓存到模块卸载**（存疑 C-D1，P2，修复引入 `15eeb5e0`）：随 188 了结，现在只记"相符"。`919ef5b1`。
+     测试 `ALayoutCheckThatFailedIsAskedAgain`（diff 审查后补）。
 190. **共享库模式下 `libiov2` 登记了 fork 回调却没有钉住自己**（E-1，P0，原有遗漏，2.0.0 起就有）
      - 正常用法：macOS 上的插件只包含 `device/` 或 `cvt/` 的头文件，链接 `libiov2`；宿主 `dlclose` 它之后调用 `fork`。
      - 后果：`libiov2` 随插件卸载，子进程执行已解除映射的代码。glibc 上要 `dlclose` 与 `fork` 重叠；g++ 编的库因 `STB_GNU_UNIQUE` 不受影响。
      - 修法：`posix/fork_backend.h` 的三处条件加上 `defined(IOV2_EXPORTS)`，库登记回调前先钉住自己。`1e46e18d`。
-     - 测试：`ForkUnload.TheLibraryStaysLoadedAfterAnUnpinnedPlugin`（只在 installed-shared 配置，Linux 与 macOS 的 CI 都跑）。
+     - 测试：`ForkUnload.TheLibraryStaysLoadedAfterAnUnpinnedPlugin`（只在 installed-shared 配置）。**只有 macOS 的 CI 能查出回退**：Linux 的 CI 用 g++
+       建库，本来就不会卸载，修前也通过。改 `posix/fork_backend.h` 的 `__GLIBC__` 一支时，要用 clang++ 建库手工跑一遍。
 191. **`prefix_tree::max_match` 把回退步数截成 `difference_type`**（A-1，P2，原有遗漏）：只有差值为 `signed char`、`short` 的自定义迭代器配超长键才走得到。
      只写文档，写明不支持；`facet_helper.h` 的 `step_back` 同样写明。`d075fc60`。放弃分段后退：为没有人用的迭代器加分支不值得。
 192. **`stamp_input_iterator` 的 steppable_back 特化不防自移动赋值**（D-1，P2，修复引入 `9e1a5c87`）：库内唯一的使用者 timeio 不触发。

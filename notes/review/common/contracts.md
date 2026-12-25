@@ -22,6 +22,7 @@
   - header-only 模块与 `libiov2` 自己：`posix/fork_backend.h` 登记时钉住（glibc、macOS）。
   - 共享库模式的消费者：`copyable_mutex.h` 包含 `iov2_export.h`，由后者钉住。
   - musl 从不卸载模块；Windows 没有 fork，不登记。
+  - 钉住失败时不报错，照样登记，退回没有钉住的行为（`posix/fork_backend.h:220–231`）。glibc 上实测只在内存耗尽时失败；macOS 上没有测过。
 - 新增 fork 回调、线程或别的进程级登记时，要重新核对上面这一条。
 - 共享库模式下不要自行构造标准流、`ori_facet_buf` 的 init 对象（`sing_temp.h:174`）。
 - `sing_temp`：单例的构造、无钩子时的析构里不得构造 init，否则 `abort`；首次构造假定没有并发（`sing_temp.h:178–182`）。
@@ -49,7 +50,10 @@
 - Windows 上不要改线程的 locale，也不要用读线程 locale 的多字节函数或 `localeconv`；转换与标点走 `detail::clocale_ops`、`clocale_lconv`（175，clang-tidy 会拦）。
 - UCRT 记着本线程上次解析的 locale 名。验证名字能否往返，要先冲掉或换线程（113）。
 - 核对 UCRT 的格式数据时，期望值取自 NLS 当场的回答，不要写死：里面带着用户自己的设置（178）。
-- Wine 与真机不同：`""` 的代码页、会让 CRT 终止的名字，都必须在真机上下结论（187）。
+- 代码页的结论不能取自本机的 Wine（187）。原因在 UCRT 的版本，不在 Wine：本机交叉编译的 `/MT` 程序链接的是 xwin 的 `libucrt.lib`，
+  目标文件时间戳 2015-07（10.0.10240），不认 65001 与 `.utf8`，`""` 先用 locale 自己的代码页。经过这些路径的分支，只能由 CI 与真机证明。
+- 会让 CRT 终止的名字，也必须在真机上下结论。
+- 以 `".850"` 或复合名字 `LC_CTYPE=.850` 构造时，`ctype_name()` 报出的 `".850"` 也随用户的区域设置而变，与 `""` 的 `".1252"` 同理（`windows/clocale_backend.h:783`）。
 - `stamp_input_iterator::rollback()` 抛出后，只有抛出的那一步没有移动底层迭代器时才能再调用（`stamp_input_iterator.h:313`，194）。
 - 包装单趟、能后退的迭代器时，`stamp_input_iterator` 不支持自移动赋值（`stamp_input_iterator.h:392`，192）。
 - macOS 上 `LC_ALL=UTF-8` 这类缺类别的 locale：直接给名字能建，以 `""` 构造则抛 `io_error`，与系统的 `setlocale` 一致。

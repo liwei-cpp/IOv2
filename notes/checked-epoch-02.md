@@ -2988,8 +2988,9 @@ E-1 `1e46e18d`、C-1 `919ef5b1`、C-2 `b7471a00` 与 `024e121f` 改了代码，A
     `-nostdinc++ -isystem <副本> -Werror -fsyntax-only` 编译改到的测试，能复现 macOS CI 的那个错误。
 - （十三）Windows 上要核对 UCRT 给的格式数据，期望值取自 NLS 当场的回答，不要写死：用户缺省 locale 的数据带着用户自己的设置（条目 178）。
 - （十四）不改系统设置也能测别的用户缺省 locale：静态 UCRT 经 `GetProcAddress` 取 `GetUserDefaultLocaleName`，改写导入表里的 `GetProcAddress`，遇到这个名字就交出自己的
-  函数，即可把任意 locale 当成用户缺省，逐个枚举。C-2 就是这样查出来的。**但代码页的结论不能取自 Wine**：Wine 上 `""` 用该 locale 自己的 ANSI 代码页，真机上用
-  系统的（`GetACP()`）。C-2 因此把范围误判成"没有 ANSI 代码页的 locale"，第一版修法在 Wine 上全部通过、在真机上无效。同一个程序在真机上也能这样枚举。
+  函数，即可把任意 locale 当成用户缺省，逐个枚举。C-2 就是这样查出来的。**但代码页的结论不能取自本机的 Wine**：本机链接的
+  `libucrt.lib` 是 2015 年的 10.0.10240，`""` 用该 locale 自己的 ANSI 代码页，真机上用系统的（`GetACP()`）；差别在 UCRT 的版本，不在 Wine。C-2 因此把范围误判成
+  "没有 ANSI 代码页的 locale"，第一版修法在本机全部通过、在真机上无效。同一个程序在真机上也能这样枚举。
 - （十四）16K、64K 页的 arm64 内核不需要真机：`qemu-system-aarch64`（TCG）直接引导发行版的内核（Ubuntu 的 `generic-64k`、Debian 的 `arm64-16k`），探针静态编译后由
   自写的 `/init` 逐个运行。`qemu-user` 不行，它对任何 `madvise` 都返回 0 且不清零。TCG 也不能说明内存序。
 - （十四）复核"不经过某头文件"一类结论时，先用 `-M` 列出探针实际包含的头文件：`copyable_mutex.h` 会间接带进 `iov2_export.h`，插件因此被钉住，E-1 第一次复核就这样误判为
