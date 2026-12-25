@@ -807,7 +807,8 @@ detail::clocale_identity crt_user_default()
 }
 
 // Resolves "" with each locale as the user's default, and ends the process: 0 if all was well, 1
-// with the reason on stderr if not, 77 if the CRT asks for the user's default some other way.
+// with the reason on stderr if not, 77 if nothing failed but the CRT took none of them as the
+// user's default (it asks for that some other way, or does not know them).
 [[noreturn]] void resolve_user_defaults()
 {
     void* unused = nullptr;
@@ -894,7 +895,7 @@ detail::clocale_identity crt_user_default()
         fail(std::string("LC_CTYPE=.1252 for en-US: ") + e.what());
     }
     std::fflush(stderr);
-    std::_Exit(seen == 0 ? 77 : res);
+    std::_Exit(res != 0 ? res : seen == 0 ? 77 : 0);
 }
 }
 #endif
@@ -904,8 +905,9 @@ detail::clocale_identity crt_user_default()
 // the neutral ru, and the BCP-47 name gives the locale's own code page (UTF-8 if it has none, as
 // hi-IN), so no name was found and such a user got io_error from "" and "C" for the initial
 // locale. The system's setting is left alone: the CRT is handed the default in its place. That
-// does not take with every CRT, and under Wine the CRT gives ru-RU 1251, so CI runs these tests
-// with the setting itself switched too.
+// does not take with every ucrtbase.dll (/MD), where the test is skipped, and an old UCRT gives
+// ru-RU 1251 (10.0.10240, which the xwin builds link), so CI runs these tests with the setting
+// itself switched too.
 TEST(ClocaleWrapperWindowsDeathTest, AUserDefaultWithTheSystemsCodePageIsBuilt)
 {
 #if IOV2_TEST_WINDOWS
