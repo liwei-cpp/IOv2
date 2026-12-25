@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <support/import_redirect.h>
 #include <support/platform_macros.h>
 
 #if IOV2_TEST_WINDOWS
@@ -19,7 +20,6 @@
 #include <windows.h>
 
 #include <atomic>
-#include <cstring>
 
 namespace iov2_test::crt_heap
 {
@@ -82,48 +82,14 @@ namespace iov2_test::crt_heap
             return fail_now() ? nullptr : real_realloc(heap, flags, block, size);
         }
 
-        // Points module's import of fn at replacement; the first original found is kept.
-        inline int redirect(HMODULE module, const char* fn, void* replacement, void** original)
-        {
-            auto* const base = reinterpret_cast<BYTE*>(module);
-            const auto* const dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-            const auto* const nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
-            const IMAGE_DATA_DIRECTORY imports = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-            if (imports.VirtualAddress == 0)
-                return 0;
-            int found = 0;
-            for (auto* d = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + imports.VirtualAddress); d->Name != 0; ++d)
-            {
-                const auto* names = reinterpret_cast<const IMAGE_THUNK_DATA*>(
-                    base + (d->OriginalFirstThunk != 0 ? d->OriginalFirstThunk : d->FirstThunk));
-                auto* slots = reinterpret_cast<IMAGE_THUNK_DATA*>(base + d->FirstThunk);
-                for (; names->u1.AddressOfData != 0; ++names, ++slots)
-                {
-                    if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal))
-                        continue;
-                    const auto* by_name = reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData);
-                    if (std::strcmp(reinterpret_cast<const char*>(by_name->Name), fn) != 0)
-                        continue;
-                    DWORD protection = 0;
-                    if (!VirtualProtect(&slots->u1.Function, sizeof(slots->u1.Function), PAGE_READWRITE, &protection))
-                        continue;
-                    if (*original == nullptr)
-                        *original = reinterpret_cast<void*>(slots->u1.Function);
-                    slots->u1.Function = reinterpret_cast<ULONG_PTR>(replacement);
-                    VirtualProtect(&slots->u1.Function, sizeof(slots->u1.Function), protection, &protection);
-                    ++found;
-                }
-            }
-            return found;
-        }
-
         inline int redirect_heap(HMODULE module)
         {
             if (module == nullptr)
                 return 0;
-            return redirect(module, "HeapAlloc", reinterpret_cast<void*>(&hooked_alloc), reinterpret_cast<void**>(&real_alloc))
-                 + redirect(module, "HeapReAlloc", reinterpret_cast<void*>(&hooked_realloc),
-                            reinterpret_cast<void**>(&real_realloc));
+            return redirect_import(module, "HeapAlloc", reinterpret_cast<void*>(&hooked_alloc),
+                                   reinterpret_cast<void**>(&real_alloc))
+                 + redirect_import(module, "HeapReAlloc", reinterpret_cast<void*>(&hooked_realloc),
+                                   reinterpret_cast<void**>(&real_realloc));
         }
     }
 
