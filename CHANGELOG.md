@@ -210,7 +210,8 @@
   线程拷贝、`clocale_user` 都抛 `io_error`，`ctype_name()` 报出的名字交回构造也抛；`"ZZZ_TGO"`（埃维语、多哥）读回
   `"Ewe_Togo.utf8"`，换个线程会解析成英文数据的另一个 locale，拷贝与 `clocale_user` 便悄悄切到它。用户缺省 locale
   为 en-SH 时以 `""` 构造同样如此。现在构造时先让 CRT 忘掉、再交回候选名，确认得到同一个 locale（各类别的 NLS 名
-  与代码页），依次试 CRT 的读回名、构造时给的名字、BCP-47 写法（`"en-SH"`、`"asa.utf8"`），都不行时抛 `io_error`；
+  与代码页），依次试 CRT 的读回名、构造时给的名字、BCP-47 写法（`"en-SH"`、`"asa.utf8"`），以 `""` 构造时最后再试只写
+  代码页的写法（英文系统上用户缺省 locale 为 ru-RU 时是 `".1252"`，即当前用户的缺省 locale 加这个代码页），都不行时抛 `io_error`；
   `ctype_name()` 同样挑选，并且只挑本类构造接受的形状（Wine 上 `"ZZZ_MMR"` 读回的 `"_Myanmar (Burma).936"` 不再
   报出）。原在 per-thread 模式、locale 是这种名字的线程，构造任何 wrapper 都抛 `std::bad_alloc` 且线程已被改掉，
   `clocale_user` 结束后线程停在它切换到的 locale。现在调用线程已在 per-thread 模式时，先在临时起的线程上确认它
@@ -1182,9 +1183,11 @@ have no release line of their own.
   that one without a word. A wrapper built from `""` with en-SH as the user's default was the
   same. Construction now makes the CRT forget before handing a candidate back, and checks that
   the locale is the same (each category's NLS name and code page), trying the CRT's name, the
-  name given and a BCP-47 spelling (`"en-SH"`, `"asa.utf8"`) in turn; if none does, it throws
-  `io_error`. `ctype_name()` is picked the same way, of the shapes this class takes only (on
-  Wine, `"ZZZ_MMR"`'s `"_Myanmar (Burma).936"` is no longer reported). A thread in per-thread
+  name given and a BCP-47 spelling (`"en-SH"`, `"asa.utf8"`) in turn, and for `""` last the code
+  page alone (`".1252"` with ru-RU as the user's default on an English system: the current user's
+  default locale in that code page); if none does, it throws `io_error`. `ctype_name()` is
+  picked the same way, of the shapes this class takes only (on Wine, `"ZZZ_MMR"`'s
+  `"_Myanmar (Burma).936"` is no longer reported). A thread in per-thread
   mode in such a locale got `std::bad_alloc` from building any wrapper, its locale changed all
   the same, and was left on a `clocale_user`'s locale when that ended. Now, when the calling
   thread is in per-thread mode, a thread started for the purpose first makes sure it can be put
