@@ -1,0 +1,132 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "https://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh">
+<head>
+<meta http-equiv="Content-Type" content="text/xhtml;charset=UTF-8"/>
+<meta http-equiv="X-UA-Compatible" content="IE=11"/>
+<meta name="generator" content="Doxygen 1.14.0"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>IOv2: IOv2::unordered_key 概念参考</title>
+<link href="tabs.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="jquery.js"></script>
+<script type="text/javascript" src="dynsections.js"></script>
+<script type="text/javascript" src="clipboard.js"></script>
+<link href="navtree.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="navtreedata.js"></script>
+<script type="text/javascript" src="navtree.js"></script>
+<script type="text/javascript" src="cookie.js"></script>
+<link href="search/search.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="search/searchdata.js"></script>
+<script type="text/javascript" src="search/search.js"></script>
+<link href="doxygen.css" rel="stylesheet" type="text/css" />
+</head>
+<body>
+<div id="top"><!-- do not remove this div, it is closed by doxygen! -->
+<div id="titlearea">
+<table cellspacing="0" cellpadding="0">
+ <tbody>
+ <tr id="projectrow">
+  <td id="projectalign">
+   <div id="projectname">IOv2
+   </div>
+  </td>
+ </tr>
+ </tbody>
+</table>
+</div>
+<!-- end header part -->
+<!-- 制作者 Doxygen 1.14.0 -->
+<script type="text/javascript">
+var searchBox = new SearchBox("searchBox", "search/",'.html');
+</script>
+<script type="text/javascript">
+$(function() { codefold.init(); });
+</script>
+<script type="text/javascript" src="menudata.js"></script>
+<script type="text/javascript" src="menu.js"></script>
+<script type="text/javascript">
+$(function() {
+  initMenu('',true,false,'search.php','搜索',true);
+  $(function() { init_search(); });
+});
+</script>
+<div id="main-nav"></div>
+</div><!-- top -->
+<div id="side-nav" class="ui-resizable side-nav-resizable">
+  <div id="nav-tree">
+    <div id="nav-tree-contents">
+      <div id="nav-sync" class="sync"></div>
+    </div>
+  </div>
+  <div id="splitbar" style="-moz-user-select:none;" 
+       class="ui-resizable-handle">
+  </div>
+</div>
+<script type="text/javascript">
+$(function(){initNavTree('conceptIOv2_1_1unordered__key.html','',''); });
+</script>
+<div id="container">
+<div id="doc-content">
+<!-- window showing the filter options -->
+<div id="MSearchSelectWindow"
+     onmouseover="return searchBox.OnSearchSelectShow()"
+     onmouseout="return searchBox.OnSearchSelectHide()"
+     onkeydown="return searchBox.OnSearchSelectKey(event)">
+</div>
+
+<!-- iframe showing the search results (closed by default) -->
+<div id="MSearchResultsWindow">
+<div id="MSearchResults">
+<div class="SRPage">
+<div id="SRIndex">
+<div id="SRResults"></div>
+<div class="SRStatus" id="Loading">载入中...</div>
+<div class="SRStatus" id="Searching">搜索中...</div>
+<div class="SRStatus" id="NoMatches">未找到</div>
+</div>
+</div>
+</div>
+</div>
+
+<div class="header">
+  <div class="headertitle"><div class="title">IOv2::unordered_key 概念参考</div></div>
+</div><!--header-->
+<div class="contents">
+
+<p><code>#include &lt;<a class="el" href="metafunctions_8h_source.html">metafunctions.h</a>&gt;</code></p>
+<h2 id="header-conceptdef" class="groupheader">概念定义</h2>
+<div class="fragment"><div class="line"><span class="keyword">template</span>&lt;<span class="keyword">typename</span> T&gt;</div>
+<div class="line"><span class="keyword">concept </span><a class="code hl_concept" href="conceptIOv2_1_1unordered__key.html">IOv2::unordered_key</a> =  std::equality_comparable&lt;T&gt;</div>
+<div class="line">                         &amp;&amp; std::default_initializable&lt;std::hash&lt;T&gt;&gt;</div>
+<div class="line">                         &amp;&amp; std::is_nothrow_copy_constructible_v&lt;std::hash&lt;T&gt;&gt;</div>
+<div class="line">                         &amp;&amp; std::is_nothrow_move_constructible_v&lt;std::hash&lt;T&gt;&gt;</div>
+<div class="line">                         &amp;&amp; std::is_nothrow_copy_assignable_v&lt;std::hash&lt;T&gt;&gt;</div>
+<div class="line">                         &amp;&amp; std::is_nothrow_move_assignable_v&lt;std::hash&lt;T&gt;&gt;</div>
+<div class="line">                         &amp;&amp; std::is_nothrow_swappable_v&lt;std::hash&lt;T&gt;&gt;</div>
+<div class="line">                         &amp;&amp; <span class="keyword">requires</span> (<span class="keyword">const</span> std::hash&lt;T&gt;&amp; h, <span class="keyword">const</span> T&amp; a, <span class="keyword">const</span> T&amp; b) {</div>
+<div class="line">                                { h(a) } <span class="keyword">noexcept</span> -&gt; std::same_as&lt;std::size_t&gt;;</div>
+<div class="line">                                { a == b } <span class="keyword">noexcept</span> -&gt; std::same_as&lt;bool&gt;;</div>
+<div class="line">                            }</div>
+<div class="ttc" id="aconceptIOv2_1_1unordered__key_html"><div class="ttname"><a href="conceptIOv2_1_1unordered__key.html">IOv2::unordered_key</a></div><div class="ttdef"><b>定义</b> metafunctions.h:388</div></div>
+</div><!-- fragment --><a name="details" id="details"></a><h2 id="header-details" class="groupheader">详细描述</h2>
+<div class="textblock"><p>判断类型 T 能否作为本库无序结构（<span class="tt">lru_cache</span>、<span class="tt">prefix_tree</span>）的键：以 <span class="tt">std::hash&lt;T&gt;</span> 求 哈希，以 <span class="tt">==</span> 判等。<span class="tt">std::equal_to&lt;T&gt;</span> 的特化不起作用。</p>
+<p>要求 T 可判等，<span class="tt">std::hash&lt;T&gt;</span> 可默认构造；经 <span class="tt">const std::hash&lt;T&gt;&amp;</span> 以 <span class="tt">const T&amp;</span> 调用 不抛出、结果就是 <span class="tt">std::size_t</span>，两个 <span class="tt">const T&amp;</span> 的 <span class="tt">==</span> 不抛出、结果就是 <span class="tt">bool</span>。没有特化 的 <span class="tt">std::hash&lt;T&gt;</span> 是被禁用的特化，不满足本概念。<span class="tt">std::hash&lt;T&gt;</span> 对象自身的拷贝、移动（构造 与赋值）和交换也不得抛出；不声明这些成员、也没有数据成员的特化自然满足。</p>
+<p>比标准库对无序容器键的要求严：哈希与判等可能抛出、或结果要经转换的键，各家标准库的处理 不一（libstdc++ 在 noexcept 函数里重算哈希而终止进程，MSVC STL 扩容中途抛出即清空整个 表，结果为浮点时转换越界是未定义行为），本库不为它们各写一套应对，一律不收。哈希对象的 拷贝、移动或交换抛出时，移动到一半的 <span class="tt">std::unordered_map</span> 状态不定（可能指向已释放的节点）， 同样不收。算术与字符类型、枚举、指针、<span class="tt">std::string</span>、<span class="tt">std::filesystem::path</span> 等都满足 （本概念不查哈希与 <span class="tt">==</span> 是否一致：libstdc++ 上 <span class="tt">path("/") == path("//")</span> 为真，哈希却不同， 只有纯斜杠的拼写如此，这是 libstdc++ 的缺陷）；标准库里也有不满足的，因其哈希的调用没有 声明为 <span class="tt">noexcept</span>，各家不一：如 <span class="tt">std::unique_ptr</span>、<span class="tt">std::vector&lt;bool&gt;</span>，libstdc++ 上还有 <span class="tt">std::optional</span>、<span class="tt">std::variant</span>。</p>
+<p>不要求可拷贝：只能移动的类型同样可以作为无序容器的键。需要拷贝键的使用者应另行约束。</p>
+<dl class="tparams"><dt>模板参数</dt><dd>
+  <table class="tparams">
+    <tr><td class="paramname">T</td><td>要检查的类型 </td></tr>
+  </table>
+  </dd>
+</dl>
+</div></div><!-- contents -->
+</div><!-- doc-content -->
+</div><!-- container -->
+<!-- start footer part -->
+<div id="nav-path" class="navpath"><!-- id is needed for treeview function! -->
+  <ul>
+    <li class="navelem"><a href="namespaceIOv2.html">IOv2</a></li><li class="navelem"><a href="conceptIOv2_1_1unordered__key.html">unordered_key</a></li>
+    <li class="footer">制作者 <a href="https://www.doxygen.org/index.html"><img class="footer" src="doxygen.svg" width="104" height="31" alt="doxygen"/></a> 1.14.0 </li>
+  </ul>
+</div>
+</body>
+</html>

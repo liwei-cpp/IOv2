@@ -1,0 +1,7 @@
+<map id="IOv2::detail::fork_state" name="IOv2::detail::fork_state">
+<area shape="rect" id="Node000001" title=" " alt="" coords="83,123,213,168"/>
+<area shape="rect" id="Node000002" href="$structIOv2_1_1detail_1_1fork__refresh__lock.html" title=" " alt="" coords="5,5,136,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="95,61,136,122,131,123,92,65"/>
+<area shape="rect" id="Node000003" href="$structIOv2_1_1detail_1_1fork__mark__storage.html" title=" " alt="" coords="160,5,290,50"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="205,62,164,124,160,121,200,64"/>
+</map>

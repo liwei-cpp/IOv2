@@ -1,0 +1,261 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "https://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh">
+<head>
+<meta http-equiv="Content-Type" content="text/xhtml;charset=UTF-8"/>
+<meta http-equiv="X-UA-Compatible" content="IE=11"/>
+<meta name="generator" content="Doxygen 1.14.0"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>IOv2: include/IOv2/common/sing_temp.h 源文件</title>
+<link href="tabs.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="jquery.js"></script>
+<script type="text/javascript" src="dynsections.js"></script>
+<script type="text/javascript" src="clipboard.js"></script>
+<link href="navtree.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="navtreedata.js"></script>
+<script type="text/javascript" src="navtree.js"></script>
+<script type="text/javascript" src="cookie.js"></script>
+<link href="search/search.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="search/searchdata.js"></script>
+<script type="text/javascript" src="search/search.js"></script>
+<link href="doxygen.css" rel="stylesheet" type="text/css" />
+</head>
+<body>
+<div id="top"><!-- do not remove this div, it is closed by doxygen! -->
+<div id="titlearea">
+<table cellspacing="0" cellpadding="0">
+ <tbody>
+ <tr id="projectrow">
+  <td id="projectalign">
+   <div id="projectname">IOv2
+   </div>
+  </td>
+ </tr>
+ </tbody>
+</table>
+</div>
+<!-- end header part -->
+<!-- 制作者 Doxygen 1.14.0 -->
+<script type="text/javascript">
+var searchBox = new SearchBox("searchBox", "search/",'.html');
+</script>
+<script type="text/javascript">
+$(function() { codefold.init(); });
+</script>
+<script type="text/javascript" src="menudata.js"></script>
+<script type="text/javascript" src="menu.js"></script>
+<script type="text/javascript">
+$(function() {
+  initMenu('',true,false,'search.php','搜索',true);
+  $(function() { init_search(); });
+});
+</script>
+<div id="main-nav"></div>
+</div><!-- top -->
+<div id="side-nav" class="ui-resizable side-nav-resizable">
+  <div id="nav-tree">
+    <div id="nav-tree-contents">
+      <div id="nav-sync" class="sync"></div>
+    </div>
+  </div>
+  <div id="splitbar" style="-moz-user-select:none;" 
+       class="ui-resizable-handle">
+  </div>
+</div>
+<script type="text/javascript">
+$(function(){initNavTree('sing__temp_8h_source.html','',''); });
+</script>
+<div id="container">
+<div id="doc-content">
+<!-- window showing the filter options -->
+<div id="MSearchSelectWindow"
+     onmouseover="return searchBox.OnSearchSelectShow()"
+     onmouseout="return searchBox.OnSearchSelectHide()"
+     onkeydown="return searchBox.OnSearchSelectKey(event)">
+</div>
+
+<!-- iframe showing the search results (closed by default) -->
+<div id="MSearchResultsWindow">
+<div id="MSearchResults">
+<div class="SRPage">
+<div id="SRIndex">
+<div id="SRResults"></div>
+<div class="SRStatus" id="Loading">载入中...</div>
+<div class="SRStatus" id="Searching">搜索中...</div>
+<div class="SRStatus" id="NoMatches">未找到</div>
+</div>
+</div>
+</div>
+</div>
+
+<div class="header">
+  <div class="headertitle"><div class="title">sing_temp.h</div></div>
+</div><!--header-->
+<div class="contents">
+<a href="sing__temp_8h.html">浏览该文件的文档.</a><div class="fragment"><div class="line"><a id="l00001" name="l00001"></a><span class="lineno">    1</span><span class="comment">// SPDX-FileCopyrightText: 2026 liwei &lt;liwei.cpp@gmail.com&gt;</span></div>
+<div class="line"><a id="l00002" name="l00002"></a><span class="lineno">    2</span><span class="comment">// SPDX-License-Identifier: MIT</span></div>
+<div class="line"><a id="l00003" name="l00003"></a><span class="lineno">    3</span></div>
+<div class="line"><a id="l00013" name="l00013"></a><span class="lineno">   13</span> </div>
+<div class="line"><a id="l00014" name="l00014"></a><span class="lineno">   14</span><span class="preprocessor">#pragma once</span></div>
+<div class="line"><a id="l00015" name="l00015"></a><span class="lineno">   15</span> </div>
+<div class="line"><a id="l00016" name="l00016"></a><span class="lineno">   16</span><span class="preprocessor">#include &lt;array&gt;</span></div>
+<div class="line"><a id="l00017" name="l00017"></a><span class="lineno">   17</span><span class="preprocessor">#include &lt;atomic&gt;</span></div>
+<div class="line"><a id="l00018" name="l00018"></a><span class="lineno">   18</span><span class="preprocessor">#include &lt;cstddef&gt;</span></div>
+<div class="line"><a id="l00019" name="l00019"></a><span class="lineno">   19</span><span class="preprocessor">#include &lt;cstdlib&gt;</span></div>
+<div class="line"><a id="l00020" name="l00020"></a><span class="lineno">   20</span><span class="preprocessor">#include &lt;new&gt;</span></div>
+<div class="line"><a id="l00021" name="l00021"></a><span class="lineno">   21</span><span class="preprocessor">#include &lt;type_traits&gt;</span></div>
+<div class="line"><a id="l00022" name="l00022"></a><span class="lineno">   22</span> </div>
+<div class="line"><a id="l00023" name="l00023"></a><span class="lineno">   23</span><span class="keyword">namespace </span><a class="code hl_namespace" href="namespaceIOv2.html">IOv2</a></div>
+<div class="line"><a id="l00024" name="l00024"></a><span class="lineno">   24</span>{</div>
+<div class="line"><a id="l00118" name="l00118"></a><span class="lineno">  118</span><span class="keyword">template</span> &lt;<span class="keyword">typename</span> T&gt;</div>
+<div class="line"><a id="l00119" name="l00119"></a><span class="lineno">  119</span>    <span class="keyword">requires</span> (std::is_class_v&lt;T&gt;)</div>
+<div class="foldopen" id="foldopen00120" data-start="{" data-end="};">
+<div class="line"><a id="l00120" name="l00120"></a><span class="lineno"><a class="line" href="classIOv2_1_1sing__temp.html">  120</a></span><span class="keyword">class</span> sing_temp</div>
+<div class="line"><a id="l00121" name="l00121"></a><span class="lineno">  121</span>{</div>
+<div class="line"><a id="l00122" name="l00122"></a><span class="lineno">  122</span><span class="keyword">public</span>:</div>
+<div class="line"><a id="l00161" name="l00161"></a><span class="lineno"><a class="line" href="classIOv2_1_1sing__temp.html#a4f0fc6c05f515e34dd77cac167b2e109">  161</a></span>    <span class="keyword">using </span><a class="code hl_typedef" href="classIOv2_1_1sing__temp.html#a4f0fc6c05f515e34dd77cac167b2e109">exit_hook</a> = void (*)(T*) <span class="keyword">noexcept</span>;</div>
+<div class="line"><a id="l00162" name="l00162"></a><span class="lineno">  162</span></div>
+<div class="foldopen" id="foldopen00241" data-start="{" data-end="};">
+<div class="line"><a id="l00241" name="l00241"></a><span class="lineno"><a class="line" href="structIOv2_1_1sing__temp_1_1init.html">  241</a></span>    <span class="keyword">struct </span><a class="code hl_function" href="structIOv2_1_1sing__temp_1_1init.html#a57ed0619ca01e2bb5042e0c63bea1f24">init</a></div>
+<div class="line"><a id="l00242" name="l00242"></a><span class="lineno">  242</span>    {</div>
+<div class="foldopen" id="foldopen00243" data-start="{" data-end="}">
+<div class="line"><a id="l00243" name="l00243"></a><span class="lineno"><a class="line" href="structIOv2_1_1sing__temp_1_1init.html#a57ed0619ca01e2bb5042e0c63bea1f24">  243</a></span>        <a class="code hl_function" href="structIOv2_1_1sing__temp_1_1init.html#a57ed0619ca01e2bb5042e0c63bea1f24">init</a>() noexcept</div>
+<div class="line"><a id="l00244" name="l00244"></a><span class="lineno">  244</span>        {</div>
+<div class="line"><a id="l00245" name="l00245"></a><span class="lineno">  245</span>            <span class="comment">// Here, not in the class&#39;s requires-clause: T is still incomplete where it names</span></div>
+<div class="line"><a id="l00246" name="l00246"></a><span class="lineno">  246</span>            <span class="comment">// sing_temp&lt;T&gt; as its base, and is_abstract needs a complete type.</span></div>
+<div class="line"><a id="l00247" name="l00247"></a><span class="lineno">  247</span>            <span class="keyword">static_assert</span>(!std::is_abstract_v&lt;T&gt;, <span class="stringliteral">&quot;sing_temp: T cannot be abstract&quot;</span>);</div>
+<div class="line"><a id="l00248" name="l00248"></a><span class="lineno">  248</span> </div>
+<div class="line"><a id="l00249" name="l00249"></a><span class="lineno">  249</span>            <span class="comment">// Only the first init constructs; the others only move the count.</span></div>
+<div class="line"><a id="l00250" name="l00250"></a><span class="lineno">  250</span>            <span class="comment">//</span></div>
+<div class="line"><a id="l00251" name="l00251"></a><span class="lineno">  251</span>            <span class="comment">// An init made inside T() or inside the destruction an init runs is not</span></div>
+<div class="line"><a id="l00252" name="l00252"></a><span class="lineno">  252</span>            <span class="comment">// supported, and ends the process here rather than in a null reference or a</span></div>
+<div class="line"><a id="l00253" name="l00253"></a><span class="lineno">  253</span>            <span class="comment">// double destruction further on. Neither reads the singleton. In T() the count</span></div>
+<div class="line"><a id="l00254" name="l00254"></a><span class="lineno">  254</span>            <span class="comment">// is not 0 yet there is no singleton, as s_instance is set only after T()</span></div>
+<div class="line"><a id="l00255" name="l00255"></a><span class="lineno">  255</span>            <span class="comment">// returns. With a hook the count never falls back to 0 (see ~init), so a count</span></div>
+<div class="line"><a id="l00256" name="l00256"></a><span class="lineno">  256</span>            <span class="comment">// of 0 with the singleton still there means one with no hook is being</span></div>
+<div class="line"><a id="l00257" name="l00257"></a><span class="lineno">  257</span>            <span class="comment">// destroyed: in ~T(), or in a base&#39;s destructor after sing_temp&lt;T&gt; is gone, as</span></div>
+<div class="line"><a id="l00258" name="l00258"></a><span class="lineno">  258</span>            <span class="comment">// s_instance is set to null only after the whole destruction.</span></div>
+<div class="line"><a id="l00259" name="l00259"></a><span class="lineno">  259</span>            <span class="keywordflow">if</span> (sing_temp::s_init_count.fetch_add(1) != 0)</div>
+<div class="line"><a id="l00260" name="l00260"></a><span class="lineno">  260</span>            {</div>
+<div class="line"><a id="l00261" name="l00261"></a><span class="lineno">  261</span>                <span class="keywordflow">if</span> (sing_temp::s_instance == <span class="keyword">nullptr</span>)</div>
+<div class="line"><a id="l00262" name="l00262"></a><span class="lineno">  262</span>                    std::abort();</div>
+<div class="line"><a id="l00263" name="l00263"></a><span class="lineno">  263</span>                <span class="keywordflow">return</span>;</div>
+<div class="line"><a id="l00264" name="l00264"></a><span class="lineno">  264</span>            }</div>
+<div class="line"><a id="l00265" name="l00265"></a><span class="lineno">  265</span>            <span class="keywordflow">if</span> (sing_temp::s_instance != <span class="keyword">nullptr</span>)</div>
+<div class="line"><a id="l00266" name="l00266"></a><span class="lineno">  266</span>                std::abort();</div>
+<div class="line"><a id="l00267" name="l00267"></a><span class="lineno">  267</span>            <span class="keywordflow">try</span> {</div>
+<div class="line"><a id="l00268" name="l00268"></a><span class="lineno">  268</span>                <span class="comment">// NOLINTNEXTLINE(cppcoreguidelines-owning-memory)</span></div>
+<div class="line"><a id="l00269" name="l00269"></a><span class="lineno">  269</span>                sing_temp::s_instance = ::new (sing_temp::storage()) T();</div>
+<div class="line"><a id="l00270" name="l00270"></a><span class="lineno">  270</span>            } <span class="keywordflow">catch</span> (...) {</div>
+<div class="line"><a id="l00271" name="l00271"></a><span class="lineno">  271</span>                <span class="comment">// sing_temp is designed for static initialization before main().</span></div>
+<div class="line"><a id="l00272" name="l00272"></a><span class="lineno">  272</span>                <span class="comment">// If T() throws, the singleton cannot be constructed and there is</span></div>
+<div class="line"><a id="l00273" name="l00273"></a><span class="lineno">  273</span>                <span class="comment">// no safe recovery path. Abort explicitly.</span></div>
+<div class="line"><a id="l00274" name="l00274"></a><span class="lineno">  274</span>                std::abort();</div>
+<div class="line"><a id="l00275" name="l00275"></a><span class="lineno">  275</span>            }</div>
+<div class="line"><a id="l00276" name="l00276"></a><span class="lineno">  276</span>        }</div>
+</div>
+<div class="line"><a id="l00277" name="l00277"></a><span class="lineno">  277</span> </div>
+<div class="foldopen" id="foldopen00278" data-start="{" data-end="}">
+<div class="line"><a id="l00278" name="l00278"></a><span class="lineno"><a class="line" href="structIOv2_1_1sing__temp_1_1init.html#af70d7da2316b7dca30886571664bd6b4">  278</a></span>        <a class="code hl_function" href="structIOv2_1_1sing__temp_1_1init.html#af70d7da2316b7dca30886571664bd6b4">~init</a>()</div>
+<div class="line"><a id="l00279" name="l00279"></a><span class="lineno">  279</span>        {</div>
+<div class="line"><a id="l00280" name="l00280"></a><span class="lineno">  280</span>            <span class="comment">// Only the last init runs the exit logic. Without a hook the singleton is</span></div>
+<div class="line"><a id="l00281" name="l00281"></a><span class="lineno">  281</span>            <span class="comment">// destroyed. With a hook the last init keeps its count, so the count never falls</span></div>
+<div class="line"><a id="l00282" name="l00282"></a><span class="lineno">  282</span>            <span class="comment">// back to 0: the hook runs once, and an init that comes after it, in the hook or</span></div>
+<div class="line"><a id="l00283" name="l00283"></a><span class="lineno">  283</span>            <span class="comment">// anywhere else, only moves the count above 1. The hook is read while this init</span></div>
+<div class="line"><a id="l00284" name="l00284"></a><span class="lineno">  284</span>            <span class="comment">// still holds the singleton alive.</span></div>
+<div class="line"><a id="l00285" name="l00285"></a><span class="lineno">  285</span>            <span class="keywordflow">if</span> (<span class="keyword">const</span> <a class="code hl_typedef" href="classIOv2_1_1sing__temp.html#a4f0fc6c05f515e34dd77cac167b2e109">exit_hook</a> h = sing_temp::registered_hook(); h != <span class="keyword">nullptr</span>) {</div>
+<div class="line"><a id="l00286" name="l00286"></a><span class="lineno">  286</span>                <span class="comment">// Lower the count by one unless it is 1, as one step: lowered and raised</span></div>
+<div class="line"><a id="l00287" name="l00287"></a><span class="lineno">  287</span>                <span class="comment">// again, it would pass through 0, and an init made meanwhile on another</span></div>
+<div class="line"><a id="l00288" name="l00288"></a><span class="lineno">  288</span>                <span class="comment">// thread would take that for a singleton with no hook being destroyed.</span></div>
+<div class="line"><a id="l00289" name="l00289"></a><span class="lineno">  289</span>                std::size_t n = sing_temp::s_init_count.load();</div>
+<div class="line"><a id="l00290" name="l00290"></a><span class="lineno">  290</span>                <span class="keywordflow">while</span> (n != 1 &amp;&amp; !sing_temp::s_init_count.compare_exchange_weak(n, n - 1)) {}</div>
+<div class="line"><a id="l00291" name="l00291"></a><span class="lineno">  291</span>                <span class="keywordflow">if</span> (n == 1)</div>
+<div class="line"><a id="l00292" name="l00292"></a><span class="lineno">  292</span>                    h(sing_temp::s_instance);</div>
+<div class="line"><a id="l00293" name="l00293"></a><span class="lineno">  293</span>            } <span class="keywordflow">else</span> <span class="keywordflow">if</span> (sing_temp::s_init_count.fetch_sub(1) == 1) {</div>
+<div class="line"><a id="l00294" name="l00294"></a><span class="lineno">  294</span>                sing_temp::s_instance-&gt;~T();</div>
+<div class="line"><a id="l00295" name="l00295"></a><span class="lineno">  295</span>                sing_temp::s_instance = <span class="keyword">nullptr</span>;</div>
+<div class="line"><a id="l00296" name="l00296"></a><span class="lineno">  296</span>            }</div>
+<div class="line"><a id="l00297" name="l00297"></a><span class="lineno">  297</span>        }</div>
+</div>
+<div class="line"><a id="l00298" name="l00298"></a><span class="lineno">  298</span></div>
+<div class="foldopen" id="foldopen00320" data-start="{" data-end="}">
+<div class="line"><a id="l00320" name="l00320"></a><span class="lineno"><a class="line" href="structIOv2_1_1sing__temp_1_1init.html#ac68a7485920df8a8a650f3e3ba5f3b71">  320</a></span>        [[nodiscard]] T&amp; <a class="code hl_function" href="structIOv2_1_1sing__temp_1_1init.html#ac68a7485920df8a8a650f3e3ba5f3b71">get</a>() const noexcept</div>
+<div class="line"><a id="l00321" name="l00321"></a><span class="lineno">  321</span>        {</div>
+<div class="line"><a id="l00322" name="l00322"></a><span class="lineno">  322</span>            <span class="keywordflow">return</span> *sing_temp::s_instance;</div>
+<div class="line"><a id="l00323" name="l00323"></a><span class="lineno">  323</span>        }</div>
+</div>
+<div class="line"><a id="l00324" name="l00324"></a><span class="lineno">  324</span> </div>
+<div class="line"><a id="l00325" name="l00325"></a><span class="lineno"><a class="line" href="structIOv2_1_1sing__temp_1_1init.html#aed0610ed4235418a89389d98933612f2">  325</a></span>        <a class="code hl_function" href="structIOv2_1_1sing__temp_1_1init.html#aed0610ed4235418a89389d98933612f2">init</a>(<span class="keyword">const</span> <a class="code hl_function" href="structIOv2_1_1sing__temp_1_1init.html#a57ed0619ca01e2bb5042e0c63bea1f24">init</a>&amp;) = <span class="keyword">delete</span>;</div>
+<div class="line"><a id="l00326" name="l00326"></a><span class="lineno"><a class="line" href="structIOv2_1_1sing__temp_1_1init.html#add6bc54a68d7b9367f8aef1bd151ff35">  326</a></span>        <a class="code hl_function" href="structIOv2_1_1sing__temp_1_1init.html#a57ed0619ca01e2bb5042e0c63bea1f24">init</a>&amp; <a class="code hl_function" href="structIOv2_1_1sing__temp_1_1init.html#add6bc54a68d7b9367f8aef1bd151ff35">operator=</a>(<span class="keyword">const</span> <a class="code hl_function" href="structIOv2_1_1sing__temp_1_1init.html#a57ed0619ca01e2bb5042e0c63bea1f24">init</a>&amp;) = <span class="keyword">delete</span>;</div>
+<div class="line"><a id="l00327" name="l00327"></a><span class="lineno"><a class="line" href="structIOv2_1_1sing__temp_1_1init.html#a431829eafbc43b0be5a410caab354faf">  327</a></span>        <a class="code hl_function" href="structIOv2_1_1sing__temp_1_1init.html#a431829eafbc43b0be5a410caab354faf">init</a>(<a class="code hl_function" href="structIOv2_1_1sing__temp_1_1init.html#a57ed0619ca01e2bb5042e0c63bea1f24">init</a>&amp;&amp;) = <span class="keyword">delete</span>;</div>
+<div class="line"><a id="l00328" name="l00328"></a><span class="lineno"><a class="line" href="structIOv2_1_1sing__temp_1_1init.html#a9ab75accaff37287fc42b5ac87427cb9">  328</a></span>        <a class="code hl_function" href="structIOv2_1_1sing__temp_1_1init.html#a57ed0619ca01e2bb5042e0c63bea1f24">init</a>&amp; <a class="code hl_function" href="structIOv2_1_1sing__temp_1_1init.html#a9ab75accaff37287fc42b5ac87427cb9">operator=</a>(<a class="code hl_function" href="structIOv2_1_1sing__temp_1_1init.html#a57ed0619ca01e2bb5042e0c63bea1f24">init</a>&amp;&amp;) = <span class="keyword">delete</span>;</div>
+<div class="line"><a id="l00329" name="l00329"></a><span class="lineno">  329</span>    };</div>
+</div>
+<div class="line"><a id="l00330" name="l00330"></a><span class="lineno">  330</span> </div>
+<div class="line"><a id="l00331" name="l00331"></a><span class="lineno">  331</span><span class="keyword">private</span>:</div>
+<div class="line"><a id="l00332" name="l00332"></a><span class="lineno">  332</span>    <span class="keyword">friend</span> T;</div>
+<div class="line"><a id="l00333" name="l00333"></a><span class="lineno">  333</span></div>
+<div class="line"><a id="l00358" name="l00358"></a><span class="lineno">  358</span>    <span class="keyword">explicit</span> sing_temp(<a class="code hl_typedef" href="classIOv2_1_1sing__temp.html#a4f0fc6c05f515e34dd77cac167b2e109">exit_hook</a> hook = <span class="keyword">nullptr</span>) noexcept</div>
+<div class="line"><a id="l00359" name="l00359"></a><span class="lineno">  359</span>        : m_exit_hook(hook)</div>
+<div class="line"><a id="l00360" name="l00360"></a><span class="lineno">  360</span>    {}</div>
+<div class="line"><a id="l00361" name="l00361"></a><span class="lineno">  361</span> </div>
+<div class="line"><a id="l00362" name="l00362"></a><span class="lineno">  362</span>    <a class="code hl_class" href="classIOv2_1_1sing__temp.html">~sing_temp</a>() = <span class="keywordflow">default</span>;</div>
+<div class="line"><a id="l00363" name="l00363"></a><span class="lineno">  363</span> </div>
+<div class="line"><a id="l00364" name="l00364"></a><span class="lineno">  364</span><span class="keyword">public</span>:</div>
+<div class="line"><a id="l00365" name="l00365"></a><span class="lineno"><a class="line" href="classIOv2_1_1sing__temp.html#a4fa36c44734f19e7ca7614ca6cda25d1">  365</a></span>    <a class="code hl_function" href="classIOv2_1_1sing__temp.html#a4fa36c44734f19e7ca7614ca6cda25d1">sing_temp</a>(<span class="keyword">const</span> sing_temp&amp;) = <span class="keyword">delete</span>;</div>
+<div class="line"><a id="l00366" name="l00366"></a><span class="lineno"><a class="line" href="classIOv2_1_1sing__temp.html#a33f146d7ffb1b18fb5b9851a3a5775e7">  366</a></span>    sing_temp&amp; <a class="code hl_function" href="classIOv2_1_1sing__temp.html#a33f146d7ffb1b18fb5b9851a3a5775e7">operator=</a>(<span class="keyword">const</span> sing_temp&amp;) = <span class="keyword">delete</span>;</div>
+<div class="line"><a id="l00367" name="l00367"></a><span class="lineno"><a class="line" href="classIOv2_1_1sing__temp.html#a8132edf6204a730ac284fb8e0c44de67">  367</a></span>    <a class="code hl_function" href="classIOv2_1_1sing__temp.html#a8132edf6204a730ac284fb8e0c44de67">sing_temp</a>(sing_temp&amp;&amp;) = <span class="keyword">delete</span>;</div>
+<div class="line"><a id="l00368" name="l00368"></a><span class="lineno"><a class="line" href="classIOv2_1_1sing__temp.html#a2cb3868bb4e97cb530583c17ec2bdbc4">  368</a></span>    sing_temp&amp; <a class="code hl_function" href="classIOv2_1_1sing__temp.html#a2cb3868bb4e97cb530583c17ec2bdbc4">operator=</a>(sing_temp&amp;&amp;) = <span class="keyword">delete</span>;</div>
+<div class="line"><a id="l00369" name="l00369"></a><span class="lineno">  369</span> </div>
+<div class="line"><a id="l00370" name="l00370"></a><span class="lineno">  370</span><span class="keyword">private</span>:</div>
+<div class="line"><a id="l00394" name="l00394"></a><span class="lineno">  394</span>    <a class="code hl_typedef" href="classIOv2_1_1sing__temp.html#a4f0fc6c05f515e34dd77cac167b2e109">exit_hook</a> m_exit_hook;</div>
+<div class="line"><a id="l00395" name="l00395"></a><span class="lineno">  395</span> </div>
+<div class="line"><a id="l00396" name="l00396"></a><span class="lineno">  396</span>    <span class="comment">// The singleton&#39;s hook. Read only by ~init, while the init still holds the singleton</span></div>
+<div class="line"><a id="l00397" name="l00397"></a><span class="lineno">  397</span>    <span class="comment">// alive: never in the singleton&#39;s own destruction.</span></div>
+<div class="line"><a id="l00398" name="l00398"></a><span class="lineno">  398</span>    [[nodiscard]] <span class="keyword">static</span> <a class="code hl_typedef" href="classIOv2_1_1sing__temp.html#a4f0fc6c05f515e34dd77cac167b2e109">exit_hook</a> registered_hook() noexcept</div>
+<div class="line"><a id="l00399" name="l00399"></a><span class="lineno">  399</span>    {</div>
+<div class="line"><a id="l00400" name="l00400"></a><span class="lineno">  400</span>        <span class="keywordflow">return</span> <span class="keyword">static_cast&lt;</span><span class="keyword">const </span>sing_temp&amp;<span class="keyword">&gt;</span>(*s_instance).m_exit_hook;</div>
+<div class="line"><a id="l00401" name="l00401"></a><span class="lineno">  401</span>    }</div>
+<div class="line"><a id="l00402" name="l00402"></a><span class="lineno">  402</span></div>
+<div class="line"><a id="l00426" name="l00426"></a><span class="lineno">  426</span>    <span class="keyword">inline</span> <span class="keyword">static</span> <span class="keyword">constinit</span> T* s_instance = <span class="keyword">nullptr</span>;</div>
+<div class="line"><a id="l00427" name="l00427"></a><span class="lineno">  427</span></div>
+<div class="line"><a id="l00463" name="l00463"></a><span class="lineno">  463</span>    <span class="keyword">inline</span> <span class="keyword">static</span> <span class="keyword">constinit</span> std::atomic&lt;std::size_t&gt; s_init_count{0};</div>
+<div class="line"><a id="l00464" name="l00464"></a><span class="lineno">  464</span></div>
+<div class="line"><a id="l00486" name="l00486"></a><span class="lineno">  486</span>    <span class="keyword">template</span> &lt;<span class="keyword">typename</span> U&gt;</div>
+<div class="line"><a id="l00487" name="l00487"></a><span class="lineno">  487</span>    <span class="keyword">struct </span>storage_of</div>
+<div class="line"><a id="l00488" name="l00488"></a><span class="lineno">  488</span>    {</div>
+<div class="line"><a id="l00489" name="l00489"></a><span class="lineno">  489</span>        <span class="keyword">alignas</span>(U) <span class="keyword">inline</span> <span class="keyword">static</span> <span class="keyword">constinit</span> std::array&lt;std::byte, <span class="keyword">sizeof</span>(U)&gt; buf{};</div>
+<div class="line"><a id="l00490" name="l00490"></a><span class="lineno">  490</span>    };</div>
+<div class="line"><a id="l00491" name="l00491"></a><span class="lineno">  491</span></div>
+<div class="line"><a id="l00507" name="l00507"></a><span class="lineno">  507</span>    [[nodiscard]] <span class="keyword">static</span> <span class="keywordtype">void</span>* storage() noexcept</div>
+<div class="line"><a id="l00508" name="l00508"></a><span class="lineno">  508</span>    {</div>
+<div class="line"><a id="l00509" name="l00509"></a><span class="lineno">  509</span>        <span class="keywordflow">return</span> storage_of&lt;T&gt;::buf.data();</div>
+<div class="line"><a id="l00510" name="l00510"></a><span class="lineno">  510</span>    }</div>
+<div class="line"><a id="l00511" name="l00511"></a><span class="lineno">  511</span>};</div>
+</div>
+<div class="line"><a id="l00512" name="l00512"></a><span class="lineno">  512</span>}</div>
+<div class="ttc" id="aclassIOv2_1_1sing__temp_html"><div class="ttname"><a href="classIOv2_1_1sing__temp.html">IOv2::sing_temp</a></div><div class="ttdef"><b>定义</b> sing_temp.h:121</div></div>
+<div class="ttc" id="aclassIOv2_1_1sing__temp_html_a2cb3868bb4e97cb530583c17ec2bdbc4"><div class="ttname"><a href="classIOv2_1_1sing__temp.html#a2cb3868bb4e97cb530583c17ec2bdbc4">IOv2::sing_temp::operator=</a></div><div class="ttdeci">sing_temp &amp; operator=(sing_temp &amp;&amp;)=delete</div></div>
+<div class="ttc" id="aclassIOv2_1_1sing__temp_html_a33f146d7ffb1b18fb5b9851a3a5775e7"><div class="ttname"><a href="classIOv2_1_1sing__temp.html#a33f146d7ffb1b18fb5b9851a3a5775e7">IOv2::sing_temp::operator=</a></div><div class="ttdeci">sing_temp &amp; operator=(const sing_temp &amp;)=delete</div></div>
+<div class="ttc" id="aclassIOv2_1_1sing__temp_html_a4f0fc6c05f515e34dd77cac167b2e109"><div class="ttname"><a href="classIOv2_1_1sing__temp.html#a4f0fc6c05f515e34dd77cac167b2e109">IOv2::sing_temp::exit_hook</a></div><div class="ttdeci">void(*)(T *) noexcept exit_hook</div><div class="ttdoc">退出钩子的类型：以单例指针调用、不抛出的函数指针。</div><div class="ttdef"><b>定义</b> sing_temp.h:161</div></div>
+<div class="ttc" id="aclassIOv2_1_1sing__temp_html_a4fa36c44734f19e7ca7614ca6cda25d1"><div class="ttname"><a href="classIOv2_1_1sing__temp.html#a4fa36c44734f19e7ca7614ca6cda25d1">IOv2::sing_temp::sing_temp</a></div><div class="ttdeci">sing_temp(const sing_temp &amp;)=delete</div></div>
+<div class="ttc" id="aclassIOv2_1_1sing__temp_html_a8132edf6204a730ac284fb8e0c44de67"><div class="ttname"><a href="classIOv2_1_1sing__temp.html#a8132edf6204a730ac284fb8e0c44de67">IOv2::sing_temp::sing_temp</a></div><div class="ttdeci">sing_temp(sing_temp &amp;&amp;)=delete</div></div>
+<div class="ttc" id="anamespaceIOv2_html"><div class="ttname"><a href="namespaceIOv2.html">IOv2</a></div><div class="ttdef"><b>定义</b> clocale_wrapper.h:23</div></div>
+<div class="ttc" id="astructIOv2_1_1sing__temp_1_1init_html_a431829eafbc43b0be5a410caab354faf"><div class="ttname"><a href="structIOv2_1_1sing__temp_1_1init.html#a431829eafbc43b0be5a410caab354faf">IOv2::sing_temp::init::init</a></div><div class="ttdeci">init(init &amp;&amp;)=delete</div></div>
+<div class="ttc" id="astructIOv2_1_1sing__temp_1_1init_html_a57ed0619ca01e2bb5042e0c63bea1f24"><div class="ttname"><a href="structIOv2_1_1sing__temp_1_1init.html#a57ed0619ca01e2bb5042e0c63bea1f24">IOv2::sing_temp::init::init</a></div><div class="ttdeci">init() noexcept</div><div class="ttdef"><b>定义</b> sing_temp.h:243</div></div>
+<div class="ttc" id="astructIOv2_1_1sing__temp_1_1init_html_a9ab75accaff37287fc42b5ac87427cb9"><div class="ttname"><a href="structIOv2_1_1sing__temp_1_1init.html#a9ab75accaff37287fc42b5ac87427cb9">IOv2::sing_temp::init::operator=</a></div><div class="ttdeci">init &amp; operator=(init &amp;&amp;)=delete</div></div>
+<div class="ttc" id="astructIOv2_1_1sing__temp_1_1init_html_ac68a7485920df8a8a650f3e3ba5f3b71"><div class="ttname"><a href="structIOv2_1_1sing__temp_1_1init.html#ac68a7485920df8a8a650f3e3ba5f3b71">IOv2::sing_temp::init::get</a></div><div class="ttdeci">T &amp; get() const noexcept</div><div class="ttdoc">返回本 init 对象所构造的单例的引用。</div><div class="ttdef"><b>定义</b> sing_temp.h:320</div></div>
+<div class="ttc" id="astructIOv2_1_1sing__temp_1_1init_html_add6bc54a68d7b9367f8aef1bd151ff35"><div class="ttname"><a href="structIOv2_1_1sing__temp_1_1init.html#add6bc54a68d7b9367f8aef1bd151ff35">IOv2::sing_temp::init::operator=</a></div><div class="ttdeci">init &amp; operator=(const init &amp;)=delete</div></div>
+<div class="ttc" id="astructIOv2_1_1sing__temp_1_1init_html_aed0610ed4235418a89389d98933612f2"><div class="ttname"><a href="structIOv2_1_1sing__temp_1_1init.html#aed0610ed4235418a89389d98933612f2">IOv2::sing_temp::init::init</a></div><div class="ttdeci">init(const init &amp;)=delete</div></div>
+<div class="ttc" id="astructIOv2_1_1sing__temp_1_1init_html_af70d7da2316b7dca30886571664bd6b4"><div class="ttname"><a href="structIOv2_1_1sing__temp_1_1init.html#af70d7da2316b7dca30886571664bd6b4">IOv2::sing_temp::init::~init</a></div><div class="ttdeci">~init()</div><div class="ttdef"><b>定义</b> sing_temp.h:278</div></div>
+</div><!-- fragment --></div><!-- contents -->
+</div><!-- doc-content -->
+</div><!-- container -->
+<!-- start footer part -->
+<div id="nav-path" class="navpath"><!-- id is needed for treeview function! -->
+  <ul>
+    <li class="navelem"><a href="dir_d44c64559bbebec7f509842c48db8b23.html">include</a></li><li class="navelem"><a href="dir_1157f564aec2b3a7d6bde4eba89ab805.html">IOv2</a></li><li class="navelem"><a href="dir_98a4c929f2469063f0704c3ffa090255.html">common</a></li><li class="navelem"><a href="sing__temp_8h.html">sing_temp.h</a></li>
+    <li class="footer">制作者 <a href="https://www.doxygen.org/index.html"><img class="footer" src="doxygen.svg" width="104" height="31" alt="doxygen"/></a> 1.14.0 </li>
+  </ul>
+</div>
+</body>
+</html>

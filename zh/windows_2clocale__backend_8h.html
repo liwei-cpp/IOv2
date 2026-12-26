@@ -1,0 +1,219 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "https://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh">
+<head>
+<meta http-equiv="Content-Type" content="text/xhtml;charset=UTF-8"/>
+<meta http-equiv="X-UA-Compatible" content="IE=11"/>
+<meta name="generator" content="Doxygen 1.14.0"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>IOv2: include/IOv2/common/platform/windows/clocale_backend.h 文件参考</title>
+<link href="tabs.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="jquery.js"></script>
+<script type="text/javascript" src="dynsections.js"></script>
+<script type="text/javascript" src="clipboard.js"></script>
+<link href="navtree.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="navtreedata.js"></script>
+<script type="text/javascript" src="navtree.js"></script>
+<script type="text/javascript" src="cookie.js"></script>
+<link href="search/search.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="search/searchdata.js"></script>
+<script type="text/javascript" src="search/search.js"></script>
+<link href="doxygen.css" rel="stylesheet" type="text/css" />
+</head>
+<body>
+<div id="top"><!-- do not remove this div, it is closed by doxygen! -->
+<div id="titlearea">
+<table cellspacing="0" cellpadding="0">
+ <tbody>
+ <tr id="projectrow">
+  <td id="projectalign">
+   <div id="projectname">IOv2
+   </div>
+  </td>
+ </tr>
+ </tbody>
+</table>
+</div>
+<!-- end header part -->
+<!-- 制作者 Doxygen 1.14.0 -->
+<script type="text/javascript">
+var searchBox = new SearchBox("searchBox", "search/",'.html');
+</script>
+<script type="text/javascript">
+$(function() { codefold.init(); });
+</script>
+<script type="text/javascript" src="menudata.js"></script>
+<script type="text/javascript" src="menu.js"></script>
+<script type="text/javascript">
+$(function() {
+  initMenu('',true,false,'search.php','搜索',true);
+  $(function() { init_search(); });
+});
+</script>
+<div id="main-nav"></div>
+</div><!-- top -->
+<div id="side-nav" class="ui-resizable side-nav-resizable">
+  <div id="nav-tree">
+    <div id="nav-tree-contents">
+      <div id="nav-sync" class="sync"></div>
+    </div>
+  </div>
+  <div id="splitbar" style="-moz-user-select:none;" 
+       class="ui-resizable-handle">
+  </div>
+</div>
+<script type="text/javascript">
+$(function(){initNavTree('windows_2clocale__backend_8h.html','',''); });
+</script>
+<div id="container">
+<div id="doc-content">
+<!-- window showing the filter options -->
+<div id="MSearchSelectWindow"
+     onmouseover="return searchBox.OnSearchSelectShow()"
+     onmouseout="return searchBox.OnSearchSelectHide()"
+     onkeydown="return searchBox.OnSearchSelectKey(event)">
+</div>
+
+<!-- iframe showing the search results (closed by default) -->
+<div id="MSearchResultsWindow">
+<div id="MSearchResults">
+<div class="SRPage">
+<div id="SRIndex">
+<div id="SRResults"></div>
+<div class="SRStatus" id="Loading">载入中...</div>
+<div class="SRStatus" id="Searching">搜索中...</div>
+<div class="SRStatus" id="NoMatches">未找到</div>
+</div>
+</div>
+</div>
+</div>
+
+<div class="header">
+  <div class="headertitle"><div class="title">clocale_backend.h 文件参考</div></div>
+</div><!--header-->
+<div class="contents">
+<div class="textblock"><code>#include &lt;<a class="el" href="defs_8h_source.html">IOv2/common/defs.h</a>&gt;</code><br />
+<code>#include &lt;algorithm&gt;</code><br />
+<code>#include &lt;array&gt;</code><br />
+<code>#include &lt;atomic&gt;</code><br />
+<code>#include &lt;cerrno&gt;</code><br />
+<code>#include &lt;climits&gt;</code><br />
+<code>#include &lt;clocale&gt;</code><br />
+<code>#include &lt;cstddef&gt;</code><br />
+<code>#include &lt;cstdlib&gt;</code><br />
+<code>#include &lt;cstring&gt;</code><br />
+<code>#include &lt;initializer_list&gt;</code><br />
+<code>#include &lt;limits&gt;</code><br />
+<code>#include &lt;memory&gt;</code><br />
+<code>#include &lt;new&gt;</code><br />
+<code>#include &lt;optional&gt;</code><br />
+<code>#include &lt;string&gt;</code><br />
+<code>#include &lt;string_view&gt;</code><br />
+<code>#include &lt;type_traits&gt;</code><br />
+<code>#include &lt;utility&gt;</code><br />
+</div><div class="textblock"><div class="dynheader">
+clocale_backend.h 的引用(Include)关系图:</div>
+<div class="dyncontent">
+<div class="center"><iframe scrolling="no" loading="lazy" frameborder="0" src="windows_2clocale__backend_8h__incl.svg" width="1866" height="224"><p><b>This browser is not able to show SVG: try Firefox, Chrome, Safari, or Opera instead.</b></p></iframe></div>
+</div>
+</div>
+<p><a href="windows_2clocale__backend_8h_source.html">浏览该文件的源代码.</a></p>
+<table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 id="header-nested-classes" class="groupheader"><a id="nested-classes" name="nested-classes"></a>
+类</h2></td></tr>
+<tr class="memitem:IOv2_3A_3Adetail_3A_3Aclocale_5Fidentity" id="r_IOv2_3A_3Adetail_3A_3Aclocale_5Fidentity"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structIOv2_1_1detail_1_1clocale__identity.html">IOv2::detail::clocale_identity</a></td></tr>
+<tr class="memitem:IOv2_3A_3Adetail_3A_3Awindows_5Fclocale" id="r_IOv2_3A_3Adetail_3A_3Awindows_5Fclocale"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structIOv2_1_1detail_1_1windows__clocale.html">IOv2::detail::windows_clocale</a></td></tr>
+<tr class="memitem:IOv2_3A_3Adetail_3A_3Awindows_5Fclocale_5Fdelete" id="r_IOv2_3A_3Adetail_3A_3Awindows_5Fclocale_5Fdelete"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structIOv2_1_1detail_1_1windows__clocale__delete.html">IOv2::detail::windows_clocale_delete</a></td></tr>
+<tr class="memitem:IOv2_3A_3Adetail_3A_3Aclocale_5Fucrt_5Fcategory" id="r_IOv2_3A_3Adetail_3A_3Aclocale_5Fucrt_5Fcategory"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structIOv2_1_1detail_1_1clocale__ucrt__category.html">IOv2::detail::clocale_ucrt_category</a></td></tr>
+<tr class="memitem:IOv2_3A_3Adetail_3A_3Aclocale_5Fucrt_5Fdata" id="r_IOv2_3A_3Adetail_3A_3Aclocale_5Fucrt_5Fdata"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structIOv2_1_1detail_1_1clocale__ucrt__data.html">IOv2::detail::clocale_ucrt_data</a></td></tr>
+<tr class="memitem:IOv2_3A_3Adetail_3A_3Aclocale_5Ffree_5Flocale" id="r_IOv2_3A_3Adetail_3A_3Aclocale_5Ffree_5Flocale"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structIOv2_1_1detail_1_1clocale__free__locale.html">IOv2::detail::clocale_free_locale</a></td></tr>
+<tr class="memitem:IOv2_3A_3Adetail_3A_3Aclocale_5Fctype_5Fspellings" id="r_IOv2_3A_3Adetail_3A_3Aclocale_5Fctype_5Fspellings"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structIOv2_1_1detail_1_1clocale__ctype__spellings.html">IOv2::detail::clocale_ctype_spellings</a></td></tr>
+</table><table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 id="header-namespaces" class="groupheader"><a id="namespaces" name="namespaces"></a>
+命名空间</h2></td></tr>
+<tr class="memitem:IOv2" id="r_IOv2"><td class="memItemLeft" align="right" valign="top">namespace &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2.html">IOv2</a></td></tr>
+<tr class="memitem:IOv2_3A_3Adetail" id="r_IOv2_3A_3Adetail"><td class="memItemLeft" align="right" valign="top">namespace &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html">IOv2::detail</a></td></tr>
+</table><table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 id="header-typedef-members" class="groupheader"><a id="typedef-members" name="typedef-members"></a>
+类型定义</h2></td></tr>
+<tr class="memitem:a4291d740d387efdd6e0d2087038d79f0" id="r_a4291d740d387efdd6e0d2087038d79f0"><td class="memItemLeft" align="right" valign="top">using&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a4291d740d387efdd6e0d2087038d79f0">IOv2::detail::windows_clocale_ptr</a> = std::unique_ptr&lt;<a class="el" href="structIOv2_1_1detail_1_1windows__clocale.html">windows_clocale</a>, <a class="el" href="structIOv2_1_1detail_1_1windows__clocale__delete.html">windows_clocale_delete</a>&gt;</td></tr>
+<tr class="memitem:a149a45fff9cd4a5f97a05949c58e7d6a" id="r_a149a45fff9cd4a5f97a05949c58e7d6a"><td class="memItemLeft" align="right" valign="top">using&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a149a45fff9cd4a5f97a05949c58e7d6a">IOv2::detail::clocale_crt_locale</a> = std::unique_ptr&lt;std::remove_pointer_t&lt;_locale_t&gt;, <a class="el" href="structIOv2_1_1detail_1_1clocale__free__locale.html">clocale_free_locale</a>&gt;</td></tr>
+</table><table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 id="header-func-members" class="groupheader"><a id="func-members" name="func-members"></a>
+函数</h2></td></tr>
+<tr class="memitem:aac8a485eb4bb3b9cd0b2a6920dc8f4b5" id="r_aac8a485eb4bb3b9cd0b2a6920dc8f4b5"><td class="memItemLeft" align="right" valign="top">&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#aac8a485eb4bb3b9cd0b2a6920dc8f4b5">IOv2::detail::__declspec</a> (dllimport) int __stdcall MultiByteToWideChar(unsigned int CodePage</td></tr>
+<tr class="memitem:a11d95bf653c4f1c9d08ff099f7612258" id="r_a11d95bf653c4f1c9d08ff099f7612258"><td class="memItemLeft" align="right" valign="top">constexpr std::size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a11d95bf653c4f1c9d08ff099f7612258">IOv2::detail::clocale_category_index</a> (int category) noexcept</td></tr>
+<tr class="memitem:a6521f704dd713bacdf299579cd5d4bd7" id="r_a6521f704dd713bacdf299579cd5d4bd7"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a6521f704dd713bacdf299579cd5d4bd7">IOv2::detail::clocale_same</a> (const <a class="el" href="structIOv2_1_1detail_1_1clocale__identity.html">clocale_identity</a> &amp;id, int category, const wchar_t *const *nls, unsigned int ctype_cp, unsigned int collate_cp) noexcept</td></tr>
+<tr class="memitem:a9602caf032092077a03e2f5a7a30fa91" id="r_a9602caf032092077a03e2f5a7a30fa91"><td class="memItemLeft" align="right" valign="top"><a class="el" href="structIOv2_1_1detail_1_1clocale__ucrt__data.html">clocale_ucrt_data</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a9602caf032092077a03e2f5a7a30fa91">IOv2::detail::clocale_data_of</a> (_locale_t loc) noexcept</td></tr>
+<tr class="memitem:ad48f542363ac776cf26eade7317b61f9" id="r_ad48f542363ac776cf26eade7317b61f9"><td class="memItemLeft" align="right" valign="top"><a class="el" href="structIOv2_1_1detail_1_1clocale__identity.html">clocale_identity</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#ad48f542363ac776cf26eade7317b61f9">IOv2::detail::clocale_identity_of</a> (const <a class="el" href="structIOv2_1_1detail_1_1clocale__ucrt__data.html">clocale_ucrt_data</a> &amp;data)</td></tr>
+<tr class="memitem:a18a2cc48ddefa2e7fec6c07d34bd0f8f" id="r_a18a2cc48ddefa2e7fec6c07d34bd0f8f"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a18a2cc48ddefa2e7fec6c07d34bd0f8f">IOv2::detail::clocale_data_is</a> (const <a class="el" href="structIOv2_1_1detail_1_1clocale__identity.html">clocale_identity</a> &amp;id, int category, const <a class="el" href="structIOv2_1_1detail_1_1clocale__ucrt__data.html">clocale_ucrt_data</a> &amp;data) noexcept</td></tr>
+<tr class="memitem:ac6f773663c58435f775e4939450fb65d" id="r_ac6f773663c58435f775e4939450fb65d"><td class="memItemLeft" align="right" valign="top">std::wstring&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#ac6f773663c58435f775e4939450fb65d">IOv2::detail::clocale_read_back_of</a> (const <a class="el" href="structIOv2_1_1detail_1_1clocale__ucrt__data.html">clocale_ucrt_data</a> &amp;data)</td></tr>
+<tr class="memitem:a5b1ab69a98516dfa04cb02d446050052" id="r_a5b1ab69a98516dfa04cb02d446050052"><td class="memItemLeft" align="right" valign="top"><a class="el" href="namespaceIOv2_1_1detail.html#a149a45fff9cd4a5f97a05949c58e7d6a">clocale_crt_locale</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a5b1ab69a98516dfa04cb02d446050052">IOv2::detail::clocale_crt_create</a> (int category, const wchar_t *name)</td></tr>
+<tr class="memitem:a2775a5266bf3eac1fdabab9e4119d87b" id="r_a2775a5266bf3eac1fdabab9e4119d87b"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a2775a5266bf3eac1fdabab9e4119d87b">IOv2::detail::clocale_forget_parsed</a> ()</td></tr>
+<tr class="memitem:a750237fa745495e887e7f519550b4e1f" id="r_a750237fa745495e887e7f519550b4e1f"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a750237fa745495e887e7f519550b4e1f">IOv2::detail::clocale_is_composite</a> (std::wstring_view name) noexcept</td></tr>
+<tr class="memitem:adeb5041a290fe6c79ccdb977d4b9ea16" id="r_adeb5041a290fe6c79ccdb977d4b9ea16"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#adeb5041a290fe6c79ccdb977d4b9ea16">IOv2::detail::clocale_ascii_iequals</a> (std::wstring_view s, std::wstring_view lower) noexcept</td></tr>
+<tr class="memitem:a5318ccf59d82d75dd09f976e5c40e90e" id="r_a5318ccf59d82d75dd09f976e5c40e90e"><td class="memItemLeft" align="right" valign="top">std::optional&lt; unsigned int &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a5318ccf59d82d75dd09f976e5c40e90e">IOv2::detail::clocale_code_page_of</a> (std::wstring_view name) noexcept</td></tr>
+<tr class="memitem:ae4b105dba43ee7b097f4c65ff3ca2d9c" id="r_ae4b105dba43ee7b097f4c65ff3ca2d9c"><td class="memItemLeft" align="right" valign="top">std::optional&lt; std::wstring_view &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#ae4b105dba43ee7b097f4c65ff3ca2d9c">IOv2::detail::clocale_simple_name_core</a> (std::wstring_view name) noexcept</td></tr>
+<tr class="memitem:aa43200d05d118e6db60fa1d2982fa528" id="r_aa43200d05d118e6db60fa1d2982fa528"><td class="memItemLeft" align="right" valign="top">std::optional&lt; std::wstring &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#aa43200d05d118e6db60fa1d2982fa528">IOv2::detail::clocale_composite_core</a> (std::wstring_view name)</td></tr>
+<tr class="memitem:ab47e00d655e82d1146c7a6910e5478e0" id="r_ab47e00d655e82d1146c7a6910e5478e0"><td class="memItemLeft" align="right" valign="top">std::optional&lt; std::wstring &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#ab47e00d655e82d1146c7a6910e5478e0">IOv2::detail::clocale_widen_name</a> (const std::string &amp;name)</td></tr>
+<tr class="memitem:a711576278e4ccaa000649777d6b4c0a9" id="r_a711576278e4ccaa000649777d6b4c0a9"><td class="memItemLeft" align="right" valign="top">unsigned int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a711576278e4ccaa000649777d6b4c0a9">IOv2::detail::clocale_ansi_code_page</a> (const wchar_t *nls) noexcept</td></tr>
+<tr class="memitem:a82b0abd865beee32a0208278c8c8ae96" id="r_a82b0abd865beee32a0208278c8c8ae96"><td class="memItemLeft" align="right" valign="top">std::wstring_view&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a82b0abd865beee32a0208278c8c8ae96">IOv2::detail::clocale_category_name</a> (std::wstring_view all_read_back, std::size_t i) noexcept</td></tr>
+<tr class="memitem:a0c2737093be16087de65e4b4c16c349b" id="r_a0c2737093be16087de65e4b4c16c349b"><td class="memItemLeft" align="right" valign="top">std::wstring&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a0c2737093be16087de65e4b4c16c349b">IOv2::detail::clocale_bcp47_name</a> (const <a class="el" href="structIOv2_1_1detail_1_1clocale__identity.html">clocale_identity</a> &amp;id, std::wstring_view all_read_back, std::size_t i)</td></tr>
+<tr class="memitem:a115a5bc4e2462bbd63a9cd8df1f5f6d2" id="r_a115a5bc4e2462bbd63a9cd8df1f5f6d2"><td class="memItemLeft" align="right" valign="top">std::optional&lt; std::wstring &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a115a5bc4e2462bbd63a9cd8df1f5f6d2">IOv2::detail::clocale_settle</a> (std::initializer_list&lt; std::wstring_view &gt; candidates, const <a class="el" href="structIOv2_1_1detail_1_1clocale__identity.html">clocale_identity</a> &amp;id)</td></tr>
+<tr class="memitem:afd05795759581fb70cc3457c502a2085" id="r_afd05795759581fb70cc3457c502a2085"><td class="memItemLeft" align="right" valign="top">std::wstring&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#afd05795759581fb70cc3457c502a2085">IOv2::detail::clocale_nls_item</a> (const wchar_t *nls, unsigned long item)</td></tr>
+<tr class="memitem:a2ac27a7abdc39be0eaab4feac01437c8" id="r_a2ac27a7abdc39be0eaab4feac01437c8"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a2ac27a7abdc39be0eaab4feac01437c8">IOv2::detail::clocale_layout_matches</a> ()</td></tr>
+<tr class="memitem:a24ef93eabd4a7b417e0e17d05e8b3219" id="r_a24ef93eabd4a7b417e0e17d05e8b3219"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a24ef93eabd4a7b417e0e17d05e8b3219">IOv2::detail::clocale_layout_ok</a> ()</td></tr>
+<tr class="memitem:ace7680ebaad335eeeb3072ba1bcde04e" id="r_ace7680ebaad335eeeb3072ba1bcde04e"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#ace7680ebaad335eeeb3072ba1bcde04e">IOv2::detail::clocale_check_layout</a> ()</td></tr>
+<tr class="memitem:a620838623c14e16c0fcd5ab485506b00" id="r_a620838623c14e16c0fcd5ab485506b00"><td class="memItemLeft" align="right" valign="top">const lconv &amp;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a620838623c14e16c0fcd5ab485506b00">IOv2::detail::clocale_lconv</a> (<a class="el" href="namespaceIOv2_1_1detail.html#accf1621f5d7c3a421034c1ff0569d1db">clocale_handle</a> loc)</td></tr>
+<tr class="memitem:a9722a8009a3becf4526555938e221b95" id="r_a9722a8009a3becf4526555938e221b95"><td class="memItemLeft" align="right" valign="top">std::wstring&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a9722a8009a3becf4526555938e221b95">IOv2::detail::clocale_abbreviated_spelling</a> (const <a class="el" href="structIOv2_1_1detail_1_1clocale__identity.html">clocale_identity</a> &amp;id)</td></tr>
+<tr class="memitem:a662ffc3d20be3c5c73edb3275e7389f7" id="r_a662ffc3d20be3c5c73edb3275e7389f7"><td class="memItemLeft" align="right" valign="top"><a class="el" href="structIOv2_1_1detail_1_1clocale__ctype__spellings.html">clocale_ctype_spellings</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a662ffc3d20be3c5c73edb3275e7389f7">IOv2::detail::clocale_ctype_spellings_of</a> (const <a class="el" href="structIOv2_1_1detail_1_1clocale__identity.html">clocale_identity</a> &amp;id, std::wstring_view all_read_back)</td></tr>
+<tr class="memitem:ad64553c3a33b8a4dfa5aeffd0546ad0b" id="r_ad64553c3a33b8a4dfa5aeffd0546ad0b"><td class="memItemLeft" align="right" valign="top">std::string&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#ad64553c3a33b8a4dfa5aeffd0546ad0b">IOv2::detail::clocale_pick_ctype_name</a> (const <a class="el" href="structIOv2_1_1detail_1_1clocale__ctype__spellings.html">clocale_ctype_spellings</a> &amp;spellings, std::wstring_view given_core, std::wstring_view given_part, const <a class="el" href="structIOv2_1_1detail_1_1clocale__identity.html">clocale_identity</a> &amp;id)</td></tr>
+<tr class="memitem:aff5c5bcfaff5d6314608028eee3b88e4" id="r_aff5c5bcfaff5d6314608028eee3b88e4"><td class="memItemLeft" align="right" valign="top"><a class="el" href="namespaceIOv2_1_1detail.html#accf1621f5d7c3a421034c1ff0569d1db">clocale_handle</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#aff5c5bcfaff5d6314608028eee3b88e4">IOv2::detail::clocale_create_wide</a> (const std::wstring &amp;wide)</td></tr>
+<tr class="memitem:a7e03b335f9dd9cf5b8bdd63e3a60ac07" id="r_a7e03b335f9dd9cf5b8bdd63e3a60ac07"><td class="memItemLeft" align="right" valign="top"><a class="el" href="namespaceIOv2_1_1detail.html#accf1621f5d7c3a421034c1ff0569d1db">clocale_handle</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a7e03b335f9dd9cf5b8bdd63e3a60ac07">IOv2::detail::clocale_create_c</a> ()</td></tr>
+<tr class="memitem:a1c6f4bc64b87c2c69e1c797b0111fc3f" id="r_a1c6f4bc64b87c2c69e1c797b0111fc3f"><td class="memItemLeft" align="right" valign="top"><a class="el" href="namespaceIOv2_1_1detail.html#accf1621f5d7c3a421034c1ff0569d1db">clocale_handle</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a1c6f4bc64b87c2c69e1c797b0111fc3f">IOv2::detail::clocale_create</a> (const char *name)</td></tr>
+<tr class="memitem:afb4254ea4dc31649bc398f29cbbf1e75" id="r_afb4254ea4dc31649bc398f29cbbf1e75"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#afb4254ea4dc31649bc398f29cbbf1e75">IOv2::detail::clocale_all_set</a> (const <a class="el" href="structIOv2_1_1detail_1_1clocale__ucrt__data.html">clocale_ucrt_data</a> &amp;data, std::wstring_view core, bool composite)</td></tr>
+<tr class="memitem:ac6de294209af3643ae4f6fd851b16cd6" id="r_ac6de294209af3643ae4f6fd851b16cd6"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#ac6de294209af3643ae4f6fd851b16cd6">IOv2::detail::clocale_converts</a> (_locale_t loc) noexcept</td></tr>
+<tr class="memitem:a3fa53fda552dfb4db75a4fec6fe8adc1" id="r_a3fa53fda552dfb4db75a4fec6fe8adc1"><td class="memItemLeft" align="right" valign="top"><a class="el" href="namespaceIOv2_1_1detail.html#accf1621f5d7c3a421034c1ff0569d1db">clocale_handle</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a3fa53fda552dfb4db75a4fec6fe8adc1">IOv2::detail::clocale_duplicate</a> (<a class="el" href="namespaceIOv2_1_1detail.html#accf1621f5d7c3a421034c1ff0569d1db">clocale_handle</a> loc) noexcept</td></tr>
+<tr class="memitem:af481b5ebba099053d00b707ef6408fb6" id="r_af481b5ebba099053d00b707ef6408fb6"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#af481b5ebba099053d00b707ef6408fb6">IOv2::detail::clocale_release</a> (<a class="el" href="namespaceIOv2_1_1detail.html#accf1621f5d7c3a421034c1ff0569d1db">clocale_handle</a> loc) noexcept</td></tr>
+<tr class="memitem:a45df886fd46938b029da85e558465367" id="r_a45df886fd46938b029da85e558465367"><td class="memItemLeft" align="right" valign="top">std::string&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a45df886fd46938b029da85e558465367">IOv2::detail::clocale_ctype_name</a> (<a class="el" href="namespaceIOv2_1_1detail.html#accf1621f5d7c3a421034c1ff0569d1db">clocale_handle</a> loc, const char *requested)</td></tr>
+<tr class="memitem:a068f8859b4d62348240a7aedf843b939" id="r_a068f8859b4d62348240a7aedf843b939"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a068f8859b4d62348240a7aedf843b939">IOv2::detail::clocale_ctype_is_utf8</a> (<a class="el" href="namespaceIOv2_1_1detail.html#accf1621f5d7c3a421034c1ff0569d1db">clocale_handle</a> loc) noexcept</td></tr>
+<tr class="memitem:a90e5562aac39150844930b53b6028b14" id="r_a90e5562aac39150844930b53b6028b14"><td class="memItemLeft" align="right" valign="top">std::string&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a90e5562aac39150844930b53b6028b14">IOv2::detail::clocale_native_name</a> (int)</td></tr>
+</table><table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 id="header-var-members" class="groupheader"><a id="var-members" name="var-members"></a>
+变量</h2></td></tr>
+<tr class="memitem:ae73d052538c053406afe0dc939e8594b" id="r_ae73d052538c053406afe0dc939e8594b"><td class="memItemLeft" align="right" valign="top">unsigned long&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#ae73d052538c053406afe0dc939e8594b">IOv2::detail::dwFlags</a></td></tr>
+<tr class="memitem:af2c1f6f975d1b307533f66ab2218815f" id="r_af2c1f6f975d1b307533f66ab2218815f"><td class="memItemLeft" align="right" valign="top">unsigned long const char *&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#af2c1f6f975d1b307533f66ab2218815f">IOv2::detail::lpMultiByteStr</a></td></tr>
+<tr class="memitem:afa0ba9e5067fe600992ca9ac3bd1ca9a" id="r_afa0ba9e5067fe600992ca9ac3bd1ca9a"><td class="memItemLeft" align="right" valign="top">unsigned long const char int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#afa0ba9e5067fe600992ca9ac3bd1ca9a">IOv2::detail::cbMultiByte</a></td></tr>
+<tr class="memitem:a1b50f0bbf409134a5887e3d487a40c66" id="r_a1b50f0bbf409134a5887e3d487a40c66"><td class="memItemLeft" align="right" valign="top">unsigned long const char int wchar_t *&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a1b50f0bbf409134a5887e3d487a40c66">IOv2::detail::lpWideCharStr</a></td></tr>
+<tr class="memitem:acda8f83a1a9095a6450a80510d7bcb06" id="r_acda8f83a1a9095a6450a80510d7bcb06"><td class="memItemLeft" align="right" valign="top">unsigned long const char int wchar_t int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#acda8f83a1a9095a6450a80510d7bcb06">IOv2::detail::cchWideChar</a></td></tr>
+<tr class="memitem:a4ec27ee6250f49eaf59e08869c1d5e1f" id="r_a4ec27ee6250f49eaf59e08869c1d5e1f"><td class="memItemLeft" align="right" valign="top">unsigned long&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a4ec27ee6250f49eaf59e08869c1d5e1f">IOv2::detail::LCType</a></td></tr>
+<tr class="memitem:af5312b0d33f5ffe06cee699c473bbb2b" id="r_af5312b0d33f5ffe06cee699c473bbb2b"><td class="memItemLeft" align="right" valign="top">unsigned long wchar_t *&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#af5312b0d33f5ffe06cee699c473bbb2b">IOv2::detail::lpLCData</a></td></tr>
+<tr class="memitem:ad3f11b3b29a201c972d909a6599e4183" id="r_ad3f11b3b29a201c972d909a6599e4183"><td class="memItemLeft" align="right" valign="top">unsigned long wchar_t int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#ad3f11b3b29a201c972d909a6599e4183">IOv2::detail::cchData</a></td></tr>
+<tr class="memitem:a1d0764c79bd8d5627bc204a5df101933" id="r_a1d0764c79bd8d5627bc204a5df101933"><td class="memItemLeft" align="right" valign="top">constexpr std::array&lt; std::pair&lt; std::wstring_view, int &gt;, 5 &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespaceIOv2_1_1detail.html#a1d0764c79bd8d5627bc204a5df101933">IOv2::detail::clocale_categories</a></td></tr>
+</table>
+<a name="details" id="details"></a><h2 id="header-details" class="groupheader">详细描述</h2>
+<div class="textblock"><p><span class="tt">clocale_wrapper</span> 的 Windows（UCRT）后端。</p>
+<p>UCRT 的 <span class="tt">_locale_t</span> 报不出名字，也没有 <span class="tt">uselocale</span>。于是本后端在创建时把名字解析成具体名字 并保存下来。构造在调用线程上用 <span class="tt">_wcreate_locale</span> 完成：它不改任何线程的 locale，也不起线程， 持有加载器锁时同样可用。构造所需的信息（各类别的 NLS 名、代码页、读回的名字）从 <span class="tt">_locale_t</span> 指向的 UCRT 内部结构 <span class="tt">__crt_locale_data</span> 读出（<span class="tt">clocale_ucrt_data</span>）。这个结构没有公开，但从 Windows SDK 10.0.10240 到 10.0.26100，UCRT 源码里的布局都一样；读它之前先核对，每个模块核对到相符 为止（<span class="tt">clocale_check_layout</span>），不符就抛 <span class="tt">io_error</span>。构造 <span class="tt">"C"</span> 不读它，也就不核对。核对 en-US 的格式时 比的是 NLS 当场给的值：en-US 是用户缺省 locale 时，UCRT 拿到的是用户在区域设置里改过的格式， 代码页也随系统设置而变。Wine 自带的 <span class="tt">ucrtbase.dll</span> 布局不同，会被拒绝； 静态链接 UCRT（<span class="tt">/MT</span>）的程序在 Wine 下跑的是 UCRT 自己的代码，不受影响。对象建好后不再改变， 复制只是共享它、计数加一。本后端不切换任何线程的 locale：facet 后端把 <span class="tt">_locale_t</span> 交给 UCRT 的 <span class="tt">_l</span> 函数，或读它的内部数据，或按名字调 NLS。</p>
+<p><span class="tt">ctype_name()</span> 报的名字须在任何线程里都构造得回同一个 <span class="tt">LC_CTYPE</span>。CRT 读回的名字不一定做得到： UCRT 按线程记着上一次解析的名字及其读回名，再交进其中任一个时不重新解析，于是有的读回名只在刚 解析过它的线程里收得回（真机上 <span class="tt">English_St Helena, Ascension, Tristan da Cunha.1252</span>、 <span class="tt">Edo_Nigeria.1252</span> 等，换个线程即被拒绝），有的重新解析成了另一个 locale（<span class="tt">ZZZ_TGO</span> 读回 <span class="tt">Ewe_Togo.utf8</span>，重新解析得英文数据）。所以 <span class="tt">clocale_settle</span> 先让 CRT 解析一个别的名字冲掉这份 记忆（<span class="tt">clocale_forget_parsed</span>，同样只是 <span class="tt">_wcreate_locale</span>），再用 <span class="tt">_wcreate_locale</span> 解析候选名， 看是否得到同一个 <span class="tt">LC_CTYPE</span>（<span class="tt">clocale_identity</span>：各类别的 NLS 名与代码页），依次试 CRT 的读回名、 调用方的名字、BCP-47 写法（<span class="tt">clocale_bcp47_name</span>）与三字母缩写写法，最后再试复合名字里给 <span class="tt">LC_CTYPE</span> 的名字，以 <span class="tt">""</span> 构造时则试只写代码页的写法（<span class="tt">.1252</span>，即用户缺省 locale 加这个代码页），都不行就拒绝 构造。解析调用方的名字之前也先冲掉，同一个名字在哪个线程里构造都得到同一个 locale。冲掉的是调用线程 的这份记忆，与调用方自己调 <span class="tt">_wcreate_locale</span> 或 <span class="tt">setlocale</span> 时一样。</p>
+<p>CRT 内部分配失败由 errno 判别：UCRT 每次分配失败都把 errno 设成 <span class="tt">ENOMEM</span>，事后不清掉。这样的 一次 <span class="tt">_wcreate_locale</span> 可能返回空指针，可能只设上部分类别，也可能各类别都设上了、读回名一切正常 而某类别的 NLS 数据是空的，单看结果分不出来。所以本后端只经 <span class="tt">clocale_crt_create</span> 调 <span class="tt">_wcreate_locale</span>：调用后 errno 为 <span class="tt">ENOMEM</span> 即抛 <span class="tt">std::bad_alloc</span>，不论返回了什么，于是空指针只 表示 CRT 拒绝这个名字。errno 按线程各有一份，调用方的 errno 原样还回。分配失败若发生在 Windows NLS 函数内部（走系统堆，不经 UCRT），errno 不变，仍查不出来。</p>
+<p>名字一律用宽字符的。窄名字要经代码页转换，NLS 名字里代码页表示不了的字符会换成形近的字符，交回去 CRT 就不认了：较新的 Windows 把 quc 的英文名写作 <span class="tt">Kʼicheʼ</span>（U+02BC），窄名字成了读不回的 <span class="tt">"K'iche'_Guatemala.1252"</span>。窄的 <span class="tt">_create_locale</span> 还拒绝长于 130 个字符的名字，两三个类别不同的 复合名字就超过了。复合名字（<span class="tt">"LC_COLLATE=…;LC_CTYPE=…"</span>）须五个类别 各给一次、每个都是 CRT 认得的名字，否则拒绝：<span class="tt">setlocale</span> 自己只要有一个类别认得就接受，缺的 和不认得的类别沿用线程原来的 locale。交给 CRT 的是按 <span class="tt">clocale_categories</span> 顺序重新拼成的复合 名字；某个类别的名字达到 131 个字符的也拒绝，CRT 解析复合名字时会因此终止进程（Windows 自己的 名字没有一段超过 38 个字符）。<span class="tt">ctype_name()</span> 报的 <span class="tt">LC_CTYPE</span> 名字是窄的，由 <span class="tt">clocale_pick_ctype_name</span> 选一个 CRT 读得回、合乎 <span class="tt">clocale_simple_name_core</span> 的写法，而且只选 纯 ASCII 的：CRT 按调用线程的代码页把窄名字转成宽字符，含非 ASCII 字符的名字（如 <span class="tt">Norwegian Bokmål_Norway</span>）换一个代码页的线程就不认，甚至被当作无效参数而终止进程；上面这些 候选都不成的 locale 拒绝构造。同样的道理，调用方给的窄名字一进来就由 <span class="tt">clocale_widen_name</span> 照 CRT 的转法转成宽字符，该代码页下不合法的字节序列在这里拒绝，此后只用宽名字；只有纯 ASCII 的名字 例外，不论线程代码页都按 ASCII 逐字节加宽（与 CRT 只在 EBCDIC 代码页下不同）。</p>
+<p>解析时还一并保存 <span class="tt">LC_CTYPE</span> 与 <span class="tt">LC_COLLATE</span> 的 BCP-47 名字（如 <span class="tt">en-US</span>，取自内部结构的 <span class="tt">locale_name</span>，即 <span class="tt">___lc_locale_name_func</span> 报的那一份），供 facet 后端调用 <span class="tt">LCMapStringEx</span>、 <span class="tt">CompareStringEx</span> 等以名字定 locale 的 NLS 函数；<span class="tt">"C"</span> locale 没有此名字。<span class="tt">LC_COLLATE</span> 的 代码页也一并保存，<span class="tt">collate</span> 后端用它把窄字符串转成 UTF-16。<span class="tt">LC_CTYPE</span> 的代码页同样保存，用来 回答该 locale 的编码是否为 UTF-8。<span class="tt">LC_TIME</span> 的 BCP-47 名字与代码页供 <span class="tt">timeio</span> 后端读 NLS 的 日期时间数据并窄化；代码页取自内部结构的 <span class="tt">lc_time_cp</span>，即 <span class="tt">strftime</span> 窄化所用的那个，它可以是 <span class="tt">LC_CTYPE</span> 不接受的代码页。没有 NLS 名字的类别（<span class="tt">"C"</span>）代码页记作 0。</p>
+<p><span class="tt">clocale_native_name</span> 供 <span class="tt">ori_facet_buf</span> 解析初始 locale：取 <span class="tt">_wcreate_locale(LC_ALL, L"")</span> 的结果，即 <span class="tt">setlocale(LC_ALL, "")</span> 会得到的用户缺省 locale 加系统的 ANSI 代码页（UCRT 不读环境 变量，各类别都一样），名字的写法与 <span class="tt">ctype_name()</span> 相同。它同样不改线程、不起线程。   </p>
+</div></div><!-- contents -->
+</div><!-- doc-content -->
+<div id="page-nav" class="page-nav-panel">
+<div id="page-nav-resize-handle"></div>
+<div id="page-nav-tree">
+<div id="page-nav-contents">
+</div><!-- page-nav-contents -->
+</div><!-- page-nav-tree -->
+</div><!-- page-nav -->
+</div><!-- container -->
+<!-- start footer part -->
+<div id="nav-path" class="navpath"><!-- id is needed for treeview function! -->
+  <ul>
+    <li class="navelem"><a href="dir_d44c64559bbebec7f509842c48db8b23.html">include</a></li><li class="navelem"><a href="dir_1157f564aec2b3a7d6bde4eba89ab805.html">IOv2</a></li><li class="navelem"><a href="dir_98a4c929f2469063f0704c3ffa090255.html">common</a></li><li class="navelem"><a href="dir_28815559f51cab5d2fef5bbfdcd7f441.html">platform</a></li><li class="navelem"><a href="dir_02e7cc901d27b24101dcedc3aa9723e3.html">windows</a></li><li class="navelem"><a href="windows_2clocale__backend_8h.html">clocale_backend.h</a></li>
+    <li class="footer">制作者 <a href="https://www.doxygen.org/index.html"><img class="footer" src="doxygen.svg" width="104" height="31" alt="doxygen"/></a> 1.14.0 </li>
+  </ul>
+</div>
+</body>
+</html>
