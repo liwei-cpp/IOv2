@@ -12,11 +12,11 @@
  * 指向的 UCRT 内部结构 `__crt_locale_data` 读出（`clocale_ucrt_data`）。这个结构没有公开，但从
  * Windows SDK 10.0.10240 到 10.0.26100，UCRT 源码里的布局都一样；读它之前先核对，每个模块核对到相符
  * 为止（`clocale_check_layout`），不符就抛 `io_error`。构造 `"C"` 不读它，也就不核对。核对 en-US 的格式时
- * 比的是 NLS 当场给的值：en-US 是用户缺省 locale 时，UCRT 拿到的是用户在区域设置里改过的格式，
- * 代码页也随系统设置而变。Wine 自带的 `ucrtbase.dll` 布局不同，会被拒绝；
- * 静态链接 UCRT（`/MT`）的程序在 Wine 下跑的是 UCRT 自己的代码，不受影响。对象建好后不再改变，
- * 复制只是共享它、计数加一。本后端不切换任何线程的 locale：facet 后端把 `_locale_t` 交给 UCRT 的
- * `_l` 函数，或读它的内部数据，或按名字调 NLS。
+ * 比的是 NLS 当场给的值：en-US 是用户缺省 locale 时，UCRT 拿到的是用户在区域设置里改过的格式。
+ * 代码页也这样比；系统的 ANSI 代码页设为 UTF-8 时，en-US 的仍是 1252。Wine 自带的 `ucrtbase.dll`
+ * 布局不同，会被拒绝；静态链接 UCRT（`/MT`）的程序在 Wine 下跑的是 UCRT 自己的代码，不受影响。对象
+ * 建好后不再改变，复制只是共享它、计数加一。本后端不切换任何线程的 locale：facet 后端把 `_locale_t`
+ * 交给 UCRT 的 `_l` 函数，或读它的内部数据，或按名字调 NLS。
  *
  * `ctype_name()` 报的名字须在任何线程里都构造得回同一个 `LC_CTYPE`。CRT 读回的名字不一定做得到：
  * UCRT 按线程记着上一次解析的名字及其读回名，再交进其中任一个时不重新解析，于是有的读回名只在刚
@@ -77,12 +77,12 @@
  * until it has matched once in the module (`clocale_check_layout`); `io_error` if it does not.
  * Building `"C"` does not read it, and does not check it. en-US's formats are checked against
  * what NLS gives at the same moment: where en-US is the user's default locale, the UCRT gets the
- * formats the user set in the region settings, and its code page follows the system's settings.
- * Wine's own `ucrtbase.dll` lays it out otherwise and is refused; a program linking the UCRT
- * statically (`/MT`) runs the UCRT's own code under Wine and is not. A locale never changes once
- * built, and a copy shares it, counted once more. This backend switches no thread's locale: the
- * facet backends hand the `_locale_t` to the UCRT's `_l` functions, read its internal data, or
- * call NLS by name.
+ * formats the user set in the region settings. So is its code page, 1252 also where the system's
+ * ANSI code page is set to UTF-8. Wine's own `ucrtbase.dll` lays it out otherwise and is refused;
+ * a program linking the UCRT statically (`/MT`) runs the UCRT's own code under Wine and is not. A
+ * locale never changes once built, and a copy shares it, counted once more. This backend switches
+ * no thread's locale: the facet backends hand the `_locale_t` to the UCRT's `_l` functions, read
+ * its internal data, or call NLS by name.
  *
  * The name `ctype_name()` reports has to build the same `LC_CTYPE` again in any thread. The name
  * the CRT reads back need not: the UCRT remembers, per thread, the last name it parsed and the
@@ -659,9 +659,9 @@ inline std::wstring clocale_nls_item(const wchar_t* nls, unsigned long item)
 // "C": every field read here holds what the UCRT's own functions, or NLS, say it must. en-US's
 // values are what NLS gives at the same moment, not fixed ones: the UCRT asks NLS without
 // LOCALE_NOUSEROVERRIDE, so where en-US is the user's default locale they are the formats the
-// user set (a space for the thousands separator, say), and its code page follows the system's
-// (65001 under the "Beta: Use Unicode UTF-8" setting). std::bad_alloc if the CRT fails to
-// allocate.
+// user set (a space for the thousands separator, say). Its code page is asked for too: 1252, also
+// where the system's is 65001 (the "Beta: Use Unicode UTF-8" setting; seen on Windows Server 2022
+// and 2025). std::bad_alloc if the CRT fails to allocate.
 inline bool clocale_layout_matches()
 {
     const clocale_crt_locale c = clocale_crt_create(LC_ALL, L"C");
