@@ -79,3 +79,43 @@ Windows、Wine、libc++、GenMC 的探针做法见该文件的「方法提示」
      - 模块钉住 15 种装载方式：glibc 2.31、2.35、2.36、2.44 都正常；钉住失败时退回没有钉住的行为。
      - 支持下限 GCC 15.3、Clang 19.1.7 + libstdc++ 15.3 跑 `test/common/`，各 166 条通过。
      - Windows 上 `iov2.dll` 随未钉住的插件卸载：源码里没有进程级登记、线程或 `thread_local`，不会留下悬空回调（仅读码，2026-12-25 检索）。
+
+## `20261225-1456-review-diff-common`（diff，`4ad7b395..844b94a6`），处理见 PR #675
+
+没有 P0、P1、P2。记录与探针在 `.review/runs/20261225-1456-review-diff-common/`。
+
+### 已修复
+
+205. **Linux 的 CI 查不出"libiov2 钉住自己"在 glibc 上的回退**（-1，fork 与模块钉住，P3 测试缺口，修复引入 `1e46e18d`）
+     - `install-paths` 作业用 g++ 建库，`STB_GNU_UNIQUE` 符号让它本来就不会卸载；同一用例只有旧 clang++ 的库会失败。
+     - 不加 CI 构建，只写明限制（190）。放弃另建一份 `-fno-gnu-unique` 的库：只为这一支多一个构建，不值得。`c9efb04c`。
+206. **`AUserDefaultWithTheSystemsCodePageIsBuilt` 报跳过时会盖住失败**（-2，clocale，P3 测试缺口，修复引入 `b7471a00`、`024e121f`）
+     - `/MD` 上换导入表的办法在 Server 2025 不起作用，一个区域也没测到就以 77 退出，最后一段失败也被盖住。
+     - 改为有失败先报失败，注释写明何时跳过。`5d8f550e`。`/MD` 上真正测到的只有 CI 的 `Set-Culture` 步骤。
+207. **两处新行为没有用例**（-3，clocale，P3 测试缺口，修复不完整，189、187）
+     - 自检"不符"后要重查：加了 `ALayoutCheckThatFailedIsAskedAgain`。`03efd564`。
+     - 系统代码页为 65001 时报 `".utf8"`：不加用例，靠真机探针（187）。若要加：声明 `activeCodePage=UTF-8` 的程序，不必重启机器，做法见该次运行的 `tmp/P/repo/`。
+208. **注释与文档 11 处**（P3，第一处修复不完整，其余修复引入）：宽字符流的编码写成用户区域的代码页，实为**系统**的；`""` 的代码页差别归因于 Wine，实为 UCRT
+     的版本；自检"每个模块一次"实为核对到相符为止；漏写复合名字的 `LC_CTYPE`；`IOV2_EXPORTS` 在 Linux、macOS 上的作用；几处折行。`9e7a1262`、`c9efb04c`。
+
+### 已裁决（2026-12-25，维护者），代码不改
+
+209. **钉住失败时不报错，照样登记 fork 回调**（-G1，fork 与模块钉住，契约缺口）：已写进契约。glibc 上只有载入途中内存耗尽才会失败
+     （库文件被删除、改名、替换，`chroot`，memfd，`dlmopen` 等都钉得住：`tmp/B/probe_fail.cpp`、`probe_oom.cpp`）。不登记则子进程里不重建锁，未必更好。
+
+### 确认无误（commit `844b94a6`；没有注明的都是运行验证）
+
+210. `windows/clocale_backend.h`
+     - 布局自检：真机 2 × 150 个进程、各 16 线程同时首次构造；首次构造的 288 个分配点都抛 `bad_alloc`，随后都能成功；首个线程停在自检里时，`DllMain` 与 `ExitProcess`
+       途中的构造都不等待。relaxed 足够、cl.exe 下标志没有守卫：仅读码。
+     - 候选名：系统代码页换成 65001、932、936、1251、1256、874、1258，全部区域都建成、交得回；用户区域改变后代码页不变。新旧对照只有"抛异常 → 成功"，没有一个名字改报别的。
+     - 用户恰在一次构造的几毫秒内改区域，可能抛 `io_error`，再构造一次即可，不会报错名字。
+211. `posix/fork_backend.h` 的三处条件：glibc 2.31、2.35、2.36、2.44 上改前卸载、改后留下；macOS CI 一种情形通过。macOS 上库文件改名、删除后仍钉得住：仅读码（dyld 源码）。
+
+## `20261225-1640-review-decide-common`（判断终止时的补充验证，`c9efb04c`）
+
+212. **Windows：系统级的 UTF-8 代码页（"Beta: 使用 Unicode UTF-8"）下布局自检通过**（178 留下的存疑，clocale；确认无误，运行验证）
+     - 容器 servercore ltsc2022、ltsc2025，注册表 `Nls\CodePage` 的 `ACP`、`OEMCP`、`MACCP` 写成 65001：`GetACP()` 为 65001，全部 871、927 个用户缺省区域都建成，拒绝 0。
+     - 这时 NLS 报出的 en-US 代码页仍是 1252；没有 ANSI 代码页的区域由 0 变成 65001。清单声明 `activeCodePage` 不会改变 NLS 的回答，代替不了这个测法。
+     - 限制：改的是那个选项写入的注册表值，不是勾选后重启；en-US、de-DE 没有单独经 `clocale_wrapper` 构造，与 `""` 用同一次自检。
+     - 做法（`Dockerfile`、`probe.yml`、`p.cpp`）与日志在该次运行的 `tmp/`，远端的分支与运行记录已删。
